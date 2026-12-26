@@ -200,9 +200,8 @@ func TestMovesAtTheSameHeightWhileTheChainStandsStill(t *testing.T) {
 	h.polls(3) // both seen at 100 for 4 s
 	h.a.down.Store(true)
 	h.polls(3)
-	h.want(t, "a", "the chain has not stood still for long: a may have served later blocks")
-	if h.Failed() != 1 {
-		t.Fatalf("%d failed changes, want 1", h.Failed())
+	if st, _ := h.State(); !st[0].InUse || h.Failed() != 1 {
+		t.Fatalf("moved before the chain had stood still for long (%d failed changes, want 1): a may have served later blocks", h.Failed())
 	}
 	h.polls(5)
 	h.want(t, "b", "no node has had a new block for 20 s")
