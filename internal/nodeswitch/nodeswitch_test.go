@@ -30,6 +30,7 @@ type fakeNode struct {
 	served  []string
 	started chan string
 	noIndex atomic.Bool
+	noState atomic.Bool // restarted while the chain stands still
 }
 
 func newFake(t *testing.T, name string, height uint64, secure bool) *fakeNode {
@@ -51,6 +52,14 @@ func newFake(t *testing.T, name string, height uint64, secure bool) *fakeNode {
 				index = "off"
 			}
 			fmt.Fprintf(w, `{"result":{"node_info":{"network":%q,"other":{"tx_index":%q}}}}`, f.chain.Load(), index)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, statePath) {
+			if f.noState.Load() {
+				http.Error(w, `{"code":13,"message":"invalid height: context did not contain latest block height"}`, http.StatusInternalServerError)
+				return
+			}
+			fmt.Fprint(w, `{"params":{}}`)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -184,6 +193,80 @@ func TestNeverMovesToALowerHeight(t *testing.T) {
 	h.a.height.Store(105)
 	h.polls(5)
 	h.want(t, "a", "the first node has every block")
+}
+
+func TestMovesAtTheSameHeightWhileTheChainStandsStill(t *testing.T) {
+	h := setup(t, 100, 100)
+	h.polls(3) // both seen at 100 for 4 s
+	h.a.down.Store(true)
+	h.polls(3)
+	h.want(t, "a", "the chain has not stood still for long: a may have served later blocks")
+	if h.Failed() != 1 {
+		t.Fatalf("%d failed changes, want 1", h.Failed())
+	}
+	h.polls(5)
+	h.want(t, "b", "no node has had a new block for 20 s")
+
+	// The chain still stands. The first node comes back at that height, and is
+	// used again only after the usual wait; then the other goes and comes.
+	h.a.down.Store(false)
+	h.polls(60)
+	h.want(t, "b", "the first node has not been back for two minutes")
+	h.polls(2)
+	h.want(t, "a", "the first node has been back for two minutes")
+	for i := 0; i < 20; i++ { // no two bad polls in a row are three
+		h.a.down.Store(i%3 != 2)
+		h.polls(1)
+	}
+	h.a.down.Store(false)
+	if _, n := h.State(); n != 2 {
+		t.Fatalf("%d changes for a node that keeps coming back, want 2\n%s", n, h.log.String())
+	}
+}
+
+func TestStillChainNeverMovesToALowerHeight(t *testing.T) {
+	h := setup(t, 101, 100) // b has not taken the last block
+	h.polls(20)
+	h.a.down.Store(true)
+	h.polls(20)
+	if st, _ := h.State(); !st[0].InUse {
+		t.Fatalf("moved to a node without the last block\n%s", h.log.String())
+	}
+	h.b.height.Store(101)
+	h.polls(20)
+	if st, _ := h.State(); !st[1].InUse {
+		t.Fatalf("did not move once the other had the last block\n%s", h.log.String())
+	}
+}
+
+func TestLeavesANodeThatCannotServeItsState(t *testing.T) {
+	h := setup(t, 100, 100)
+	h.polls(3)
+	h.a.noState.Store(true)
+	h.polls(12) // seen by the check every 30 s at the latest
+	h.polls(3)
+	h.want(t, "b", "the first node answers its height but no state query")
+	if !strings.Contains(h.log.String(), "context did not contain latest block height") && !strings.Contains(h.log.String(), "it does not answer a query of its state") {
+		t.Fatalf("the reason is not logged: %s", h.log.String())
+	}
+	h.polls(100)
+	h.want(t, "b", "the first node still cannot serve its state")
+	if _, n := h.State(); n != 1 {
+		t.Fatalf("%d changes, want 1", n)
+	}
+	h.a.noState.Store(false)
+	h.a.height.Store(101)
+	h.b.height.Store(101)
+	h.polls(62)
+	h.want(t, "a", "the first node serves again since two minutes")
+
+	// Neither can: stay, whatever the reason.
+	h.a.noState.Store(true)
+	h.b.noState.Store(true)
+	h.polls(60)
+	if _, n := h.State(); n != 2 {
+		t.Fatalf("%d changes with no node able to serve, want 2", n)
+	}
 }
 
 func TestStaysWhenNoNodeIsBetter(t *testing.T) {

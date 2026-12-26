@@ -8,7 +8,8 @@
 // a node that stops answering or falls more than MaxLag blocks behind the best
 // configured node, and goes back to the first one after it has kept up for
 // ReturnAfter. It moves only to a node that has every block the node in use is
-// known to have, so a reader does not see the chain go back. When no node is
+// known to have, so a reader does not see the chain go back; when the chain
+// stands still, a node at the same height will do. When no node is
 // better, it stays: what the process does about a chain node that is behind
 // (it stops taking work) is unchanged.
 package nodeswitch
@@ -54,6 +55,14 @@ const (
 	// unseenBlocks is added to the last height read from a node that no longer
 	// answers: it may have served a few more blocks after that reading.
 	unseenBlocks = 5
+	// stillAfter is how long a node must have stayed at one height before it is
+	// taken to have no new block to give. Then nothing unseen is allowed for: a
+	// chain that has stopped would otherwise hold every reader on a dead node.
+	stillAfter = 15 * time.Second
+	// statePath is a small query of the committed state. A node that was
+	// restarted while the chain stands still answers /abci_info but no state
+	// query until its next block.
+	statePath = "/cosmos/auth/v1beta1/params"
 )
 
 // Node is one chain node: its CometBFT RPC and Cosmos REST base URLs and the
@@ -86,7 +95,8 @@ type node struct {
 	leave      context.CancelFunc
 	rpc, rest  *url.URL
 	inflight   atomic.Int64
-	height     uint64 // last height read from it
+	height     uint64    // last height read from it
+	since      time.Time // when that height was first read
 	readAt     time.Time
 	answered   bool // the last poll got a height
 	identityAt time.Time
@@ -359,8 +369,8 @@ func (s *Switch) poll(ctx context.Context) {
 
 func near(n *node, best uint64) bool { return n.answered && best-n.height <= closeLag }
 
-// read updates n's height. A node of another chain, or without a transaction
-// index, counts as not answering.
+// read updates n's height. A node of another chain, without a transaction index
+// or unable to serve its state counts as not answering.
 func (s *Switch) read(ctx context.Context, n *node) {
 	h, err := s.height(ctx, n)
 	now := s.cfg.Now()
@@ -377,6 +387,9 @@ func (s *Switch) read(ctx context.Context, n *node) {
 	}
 	n.answered, n.err = err == nil, err
 	if err == nil {
+		if h != n.height {
+			n.since = now
+		}
 		n.height, n.readAt = h, now
 	}
 }
@@ -391,6 +404,9 @@ func (s *Switch) move(ctx context.Context, to int, why string) bool {
 		time.Sleep(5 * time.Millisecond)
 	}
 	floor := from.height + unseenBlocks
+	if !target.since.IsZero() && s.cfg.Now().Sub(target.since) >= stillAfter {
+		floor = from.height
+	}
 	if h, err := s.height(ctx, from); err == nil {
 		floor = max(from.height, h)
 	}
@@ -504,13 +520,21 @@ func (s *Switch) identify(ctx context.Context, n *node) error {
 	if got := r.Result.NodeInfo.Other.TxIndex; got != "on" {
 		return fmt.Errorf("it does not index transactions (tx_index is %q, not \"on\"), so the result of a submission cannot be read from it", got)
 	}
+	var state struct{}
+	if err := getFrom(ctx, n, n.rest, statePath, &state); err != nil {
+		return fmt.Errorf("it does not answer a query of its state: %w", err)
+	}
 	return nil
 }
 
 func get(ctx context.Context, n *node, path string, out any) error {
+	return getFrom(ctx, n, n.rpc, path, out)
+}
+
+func getFrom(ctx context.Context, n *node, base *url.URL, path string, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.rpc.String()+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String()+path, nil)
 	if err != nil {
 		return err
 	}
