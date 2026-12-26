@@ -557,10 +557,8 @@ func TestPreviousBuilderKeyIsAcceptedOnlyBeforeItsRetirement(t *testing.T) {
 	}
 }
 
-// Every Task Builder refuses the bundle: the Worker cannot tell a lie from a
-// bad bundle, so it keeps the upload open with a growing wait (a really bad
-// bundle is not resent every retry interval), and a Task Builder that comes to
-// its senses, or the late window, still gets a receipt out of it.
+// Every Task Builder refuses the bundle: the Worker keeps the upload open with a growing wait (the
+// bundle is not resent every retry interval) and still gets a receipt later.
 func TestBundleRefusedByEveryTaskBuilderIsRetriedWithBackoff(t *testing.T) {
 	f := newFixture(t)
 	second := f.addBuilder(0x24)
@@ -586,37 +584,37 @@ func TestBundleRefusedByEveryTaskBuilderIsRetriedWithBackoff(t *testing.T) {
 	second.with(func(b *fakeBuilder) { b.failItem = 0 })
 	f.advance(maxRefusedRetry)
 	if err := f.step(); err != nil || f.heldReceipts() != 1 {
-		t.Fatalf("no receipt once a Task Builder answers honestly: %v", err)
+		t.Fatalf("no receipt once a Task Builder accepts it: %v", err)
 	}
 }
 
-// One lying Task Builder does not end the phase: the next one takes the same
+// One refusal does not end the phase: the next one takes the same
 // bytes in the same step, well inside the upload window.
-func TestALyingTaskBuilderDoesNotStopTheUpload(t *testing.T) {
+func TestOneRefusalDoesNotStopTheUpload(t *testing.T) {
 	f := newFixture(t)
-	honest := f.addBuilder(0x26)
-	f.chain.builders[f.task.TaskID] = []string{f.builder.operator, honest.operator}
+	second := f.addBuilder(0x26)
+	f.chain.builders[f.task.TaskID] = []string{f.builder.operator, second.operator}
 	f.builder.with(func(b *fakeBuilder) { b.failItem = 3 })
 	if err := f.step(); err != nil {
 		t.Fatal(err)
 	}
-	if puts, confirms := honest.counts(); puts != 1 || confirms != 1 || f.heldReceipts() != 1 {
-		t.Fatalf("honest Task Builder puts=%d confirms=%d receipts=%d", puts, confirms, f.heldReceipts())
+	if puts, confirms := second.counts(); puts != 1 || confirms != 1 || f.heldReceipts() != 1 {
+		t.Fatalf("second Task Builder puts=%d confirms=%d receipts=%d", puts, confirms, f.heldReceipts())
 	}
-	if !bytes.Equal(f.builder.bodies[0], honest.bodies[0]) {
+	if !bytes.Equal(f.builder.bodies[0], second.bodies[0]) {
 		t.Fatal("the Task Builders were sent different envelopes")
 	}
-	// The honest one is down for a moment: the liar neither ends the phase nor
+	// The second one is down for a moment: the refusal neither ends the phase nor
 	// takes the retry before it.
 	g := newFixture(t)
-	honest = g.addBuilder(0x26)
-	g.chain.builders[g.task.TaskID] = []string{g.builder.operator, honest.operator}
+	second = g.addBuilder(0x26)
+	g.chain.builders[g.task.TaskID] = []string{g.builder.operator, second.operator}
 	g.builder.with(func(b *fakeBuilder) { b.failItem = 3 })
-	honest.with(func(b *fakeBuilder) { b.unavailable = true })
+	second.with(func(b *fakeBuilder) { b.unavailable = true })
 	if err := g.step(); err == nil || errors.Is(err, errAllRefused) {
 		t.Fatalf("one refusal, one outage: %v", err)
 	}
-	honest.with(func(b *fakeBuilder) { b.unavailable = false })
+	second.with(func(b *fakeBuilder) { b.unavailable = false })
 	g.advance(time.Minute)
 	if err := g.step(); err != nil || g.heldReceipts() != 1 {
 		t.Fatalf("no receipt after the outage: %v", err)
@@ -1041,7 +1039,7 @@ func TestReuploadIsResealedFromTheRetainedEnvelope(t *testing.T) {
 	}
 }
 
-// A holder that rules an honest bundle bad does not get the next one while
+// A past holder does not get the next bundle while
 // another selected Task Builder has not ruled: the re-upload goes elsewhere,
 // and the late upload to the third.
 func TestReuploadAvoidsTheHoldersThatRuled(t *testing.T) {

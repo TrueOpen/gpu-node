@@ -1109,7 +1109,7 @@ func (e *Engine) fetchFailed(ctx context.Context, rec *Record, id [32]byte, heig
 	// A transport failure may be the network's or a passing overload, so it is
 	// not reported on the first tries; but a seat whose report comes too late
 	// is charged a miss for a material nobody served, so it does not wait for
-	// the deadline either. Reporting early costs an honest seat nothing: the
+	// the deadline either. Reporting early costs a seat nothing: the
 	// holder rules a report false only when it delivered the whole object
 	// before it, and a later commit withdraws the report. A material that
 	// fails a check against the chain fails the same way on every try and is

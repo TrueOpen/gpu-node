@@ -52,9 +52,9 @@ func TestForgedCopyIsSkippedAndNotHeldAgainstTheHolder(t *testing.T) {
 		return d
 	}
 	f := newFixture(t)
-	liar, honest := addr(t, 0xB2), addr(t, 0xB3)
-	f.chain.builders = []string{liar, honest, f.holder}
-	f.fetch.serve = map[string]Download{liar: forged(f), honest: f.download}
+	bad, good := addr(t, 0xB2), addr(t, 0xB3)
+	f.chain.builders = []string{bad, good, f.holder}
+	f.fetch.serve = map[string]Download{bad: forged(f), good: f.download}
 	f.track()
 	f.step()
 	if len(f.tx.commits) != 1 || len(f.tx.reports) != 0 {
@@ -62,8 +62,8 @@ func TestForgedCopyIsSkippedAndNotHeldAgainstTheHolder(t *testing.T) {
 	}
 
 	g := newFixture(t)
-	g.chain.builders = []string{liar, g.holder}
-	g.fetch.serve = map[string]Download{liar: forged(g)}
+	g.chain.builders = []string{bad, g.holder}
+	g.fetch.serve = map[string]Download{bad: forged(g)}
 	g.track()
 	g.step()
 	if r := g.record(); r.LastFailureKind != FailureUnavailable || len(g.tx.reports) != 0 || len(g.tx.commits) != 0 {
@@ -73,7 +73,7 @@ func TestForgedCopyIsSkippedAndNotHeldAgainstTheHolder(t *testing.T) {
 	// The holder's own mismatching answer keeps its meaning when nobody else
 	// serves, and does no harm when somebody does.
 	k := newFixture(t)
-	k.chain.builders = []string{honest, k.holder}
+	k.chain.builders = []string{good, k.holder}
 	k.fetch.serve = map[string]Download{k.holder: forged(k)}
 	k.track()
 	k.step()
@@ -81,8 +81,8 @@ func TestForgedCopyIsSkippedAndNotHeldAgainstTheHolder(t *testing.T) {
 		t.Fatalf("the holder's corrupt material: %+v reports=%v", r, k.tx.reports)
 	}
 	m := newFixture(t)
-	m.chain.builders = []string{honest, m.holder}
-	m.fetch.serve = map[string]Download{m.holder: forged(m), honest: m.download}
+	m.chain.builders = []string{good, m.holder}
+	m.fetch.serve = map[string]Download{m.holder: forged(m), good: m.download}
 	m.track()
 	m.step()
 	if len(m.tx.commits) != 1 || len(m.tx.reports) != 0 {

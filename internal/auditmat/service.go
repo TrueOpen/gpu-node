@@ -169,8 +169,8 @@ type Service struct {
 type taskState struct {
 	lastAttempt time.Time
 	// refused holds the Task Builders that answered the bundle of refusedPhase
-	// with a failed check; refusals counts the rounds all of them did. A
-	// refusal is one Task Builder's word: the others are still asked.
+	// with a failed check; refusals counts the rounds all of them did. The
+	// others are still asked.
 	refused      map[string]bool
 	refusals     int
 	refusedPhase string
@@ -657,8 +657,7 @@ func (s *Service) upload(ctx context.Context, st *taskState, task TaskRef, m *ta
 	}
 	last := maps.Clone(st.refused)
 	if reupload {
-		// The holder ruled the last bundle bad. The ruling is its word alone,
-		// so the new bundle goes to a Task Builder that has not ruled yet: the
+		// The new bundle goes first to a Task Builder that has not held one: the
 		// holder of the new lock is the only one who can rule on it.
 		if err := s.addPastHolders(task.TaskID, m, last); err != nil {
 			return err
