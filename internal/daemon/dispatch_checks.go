@@ -61,6 +61,9 @@ const (
 	// would refuse the record, and it confirms a LIABILITY_EXHAUSTED reject.
 	classBondBelowOrderMultiple = "bond_below_order_value_multiple"
 	classBuilderRetiring        = "builder_retiring"
+	// classBuilderStopped: a penalty stopped the Builder and the chain would
+	// refuse the record (builder_stop.go).
+	classBuilderStopped = "builder_stopped"
 	// classAnchorAdmission: the anchor sidecar admits no new audit obligation
 	// right now (ADR-0040); a moment, like no_free_slot.
 	classAnchorAdmission = "anchor_admission"
