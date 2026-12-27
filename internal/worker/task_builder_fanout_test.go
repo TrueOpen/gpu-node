@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -301,6 +302,23 @@ func TestWorkerWithoutADispatchingBuilderKey(t *testing.T) {
 				t.Fatalf("the dispatching Builder stored %d confirmations, want none", got)
 			}
 		})
+	}
+}
+
+// Before the record there is nothing to sign: the task keeps waiting for it.
+func TestWorkerWithoutADispatchingBuilderKeyAwaitsTheRecord(t *testing.T) {
+	h := newHarness(t)
+	event := finalizedTask()
+	set := withTaskBuilderSet(t, h)
+	h.seedPreparedOutput(t, event)
+	gate := &fakeGate{}
+	h.worker.cfg.Dispatch = gate
+	h.worker.cfg.ReceivingBuilder = revokedDispatcherProvider{taskBuilderSetProvider{set: set}, fmt.Errorf("Builder: %w at height 7", builderdirectory.ErrServiceKeyRevoked)}
+	if _, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event); !errors.Is(err, ErrAwaitingDispatchRecord) {
+		t.Fatalf("err = %v, want ErrAwaitingDispatchRecord", err)
+	}
+	if len(gate.receipts) != 0 {
+		t.Fatal("a receipt was signed before the record")
 	}
 }
 
