@@ -26,17 +26,20 @@ type rosterFetcher struct {
 	sign              dispatchwire.DigestSigner
 	now               func() time.Time
 	ttlBlocks         uint64
+	timeout           time.Duration // of one Builder's answer; 0: the source's own
 	mu                sync.Mutex
 	nonce             uint64
 }
 
 // fetch asks the dispatching Builder first, then the other configured
-// Builders, and keeps the first answer whose every round hashes to the
-// record's roster_hash and handraise_root_digest. miss joins the Builder-side
-// failures (transport, NotFound, a mismatching roster); err is a local
+// Builders, until every round of the record has a roster that hashes to the
+// record's roster_hash and handraise_root_digest. rounds holds the ones found.
+// miss joins the Builder-side failures (transport, NotFound, a missing or
+// mismatching roster) when a round is still without one; err is a local
 // failure (signing, cancellation), which is never a roster miss.
 func (f *rosterFetcher) fetch(ctx context.Context, builder string, session layout.StoredHash, rec chainclient.DispatchRecordSnapshot, height uint64) (rounds map[uint32]*nexusv1.DispatchRosterRoundV1, miss, err error) {
 	order := append([]string{builder}, slices.DeleteFunc(slices.Clone(f.builders), func(b string) bool { return b == builder })...)
+	rounds = map[uint32]*nexusv1.DispatchRosterRoundV1{}
 	var misses []error
 	for _, b := range order {
 		if err := ctx.Err(); err != nil {
@@ -46,7 +49,7 @@ func (f *rosterFetcher) fetch(ctx context.Context, builder string, session layou
 		if err != nil {
 			return nil, nil, err
 		}
-		resp, err := f.source.GetDispatchRoster(ctx, b, req)
+		resp, err := f.ask(ctx, b, req)
 		if ctxErr := ctx.Err(); err != nil && ctxErr != nil {
 			return nil, nil, ctxErr
 		}
@@ -54,45 +57,64 @@ func (f *rosterFetcher) fetch(ctx context.Context, builder string, session layou
 			return nil, nil, err // this node's failure: never a roster miss
 		}
 		if err == nil {
-			if rounds, err = f.check(resp, rec); err == nil {
-				return rounds, nil, nil
-			}
+			err = f.check(resp, rec, rounds)
+		}
+		if len(rounds) == len(rec.Rounds) {
+			return rounds, nil, nil
 		}
 		misses = append(misses, fmt.Errorf("%s: %w", b, err))
 	}
-	return nil, errors.Join(misses...), nil
+	return rounds, errors.Join(misses...), nil
 }
 
-// check binds a GetDispatchRoster response to the chain. The response
+func (f *rosterFetcher) ask(ctx context.Context, builder string, req *nexusv1.GetDispatchRosterRequest) (*nexusv1.GetDispatchRosterResponse, error) {
+	if f.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, f.timeout)
+		defer cancel()
+	}
+	return f.source.GetDispatchRoster(ctx, builder, req)
+}
+
+// check binds a GetDispatchRoster response to the chain and adds the rounds it
+// proves to into; the error names the ones it does not. The response
 // is not run through dispatch.ValidateMessage: the connect client hands over
 // decoded messages, not the raw bytes, and wire has no table for the response
 // itself. Every part this node relies on is bound instead: each round's roster
 // must hash (dispatchwire.RosterHash, over its canonical encoding) to the
 // record's roster_hash, and its handraise root must digest to the round's
 // bound root. Anything else in the response is ignored.
-func (f *rosterFetcher) check(resp *nexusv1.GetDispatchRosterResponse, rec chainclient.DispatchRecordSnapshot) (map[uint32]*nexusv1.DispatchRosterRoundV1, error) {
+func (f *rosterFetcher) check(resp *nexusv1.GetDispatchRosterResponse, rec chainclient.DispatchRecordSnapshot, into map[uint32]*nexusv1.DispatchRosterRoundV1) error {
 	if len(resp.GetDispatchRecordHash()) != 0 && !bytes.Equal(resp.GetDispatchRecordHash(), rec.RecordHash) {
-		return nil, fmt.Errorf("roster answers another record")
+		return fmt.Errorf("roster answers another record")
 	}
 	byRound := map[uint32]*nexusv1.DispatchRosterRoundV1{}
 	for _, r := range resp.GetRounds() {
 		byRound[r.GetDispatchRound()] = r
 	}
+	var errs []error
 	for _, want := range rec.Rounds {
+		if _, ok := into[want.Round]; ok {
+			continue
+		}
 		got, ok := byRound[want.Round]
 		if !ok {
-			return nil, fmt.Errorf("round %d missing", want.Round)
+			errs = append(errs, fmt.Errorf("round %d missing", want.Round))
+			continue
 		}
 		h, err := dispatchwire.RosterHash(f.chainID, got.GetRoster())
 		if err != nil || !bytes.Equal(h[:], want.RosterHash) {
-			return nil, fmt.Errorf("round %d roster does not hash to roster_hash", want.Round)
+			errs = append(errs, fmt.Errorf("round %d roster does not hash to roster_hash", want.Round))
+			continue
 		}
 		d, err := dispatchwire.Digest(got.GetHandraiseRoot())
 		if err != nil || !bytes.Equal(d[:], want.HandraiseRootDigest) {
-			return nil, fmt.Errorf("round %d root is not the bound root", want.Round)
+			errs = append(errs, fmt.Errorf("round %d root is not the bound root", want.Round))
+			continue
 		}
+		into[want.Round] = got
 	}
-	return byRound, nil
+	return errors.Join(errs...)
 }
 
 // request signs a roster request for builder (S8 Q5). The nonce is

@@ -186,38 +186,45 @@ func (c *DrawCheck) lowerRank(n int) uint64 {
 	return uint64(prev[len(prev)-1].GetRank()) + 1
 }
 
-// DrawEvidence is what the chain's own state says about a record's draw.
-type DrawEvidence uint8
+// DrawSuspect is a round the chain's own state does not clear. Judging it takes
+// the rosters of round 0 and of the round itself, as the chain's challenge does.
+type DrawSuspect struct {
+	Round uint32
+	// Broken: the round is wrong whatever the rosters hold. Otherwise ranks
+	// were passed over, and only the rosters tell why.
+	Broken bool
+	// PassedOver are the operators of those ranks.
+	PassedOver []string
+}
 
-const (
-	DrawFollows      DrawEvidence = iota // no challenge can be upheld
-	DrawNeedsRosters                     // a rank was passed over: only the rosters tell why
-	DrawBroken                           // wrong whatever the rosters hold
-)
-
-// FromChain judges the record without its rosters.
-func (c *DrawCheck) FromChain() DrawEvidence {
+// Suspects judges the record without its rosters. None: no challenge can be
+// upheld on what the chain shows.
+func (c *DrawCheck) Suspects() []DrawSuspect {
 	// A last winner absent from the first roster only makes a claim worse, so
 	// taking the whole pool as that roster never invents a fault.
 	order, sticky := c.expected(c.pool.Members)
 	if c.commitmentsWrong(sticky) {
-		return DrawBroken
+		return []DrawSuspect{{Broken: true}}
 	}
-	out := DrawFollows
+	var out []DrawSuspect
 	asked := map[uint32]bool{}
 	for n, r := range c.record.GetRounds() {
+		s := DrawSuspect{Round: uint32(n)}
 		ranks := map[uint64]bool{}
 		for _, a := range r.GetAttempts() {
-			if !c.attemptAtRank(order, a) {
-				return DrawBroken
-			}
+			s.Broken = s.Broken || !c.attemptAtRank(order, a)
 			ranks[uint64(a.GetRank())] = true
 		}
 		last := uint64(r.GetAttempts()[len(r.GetAttempts())-1].GetRank())
-		for rank := c.lowerRank(n); rank <= last; rank++ {
+		for rank := c.lowerRank(n); rank <= last && rank < uint64(len(order)); rank++ {
 			if !ranks[rank] && !asked[order[rank]] {
-				out = DrawNeedsRosters
+				if m, ok := c.pool.member(order[rank]); ok {
+					s.PassedOver = append(s.PassedOver, m.OperatorAddress)
+				}
 			}
+		}
+		if s.Broken || len(s.PassedOver) != 0 {
+			out = append(out, s)
 		}
 		for _, a := range r.GetAttempts() {
 			asked[a.GetMember().GetSlot()] = true
@@ -227,26 +234,30 @@ func (c *DrawCheck) FromChain() DrawEvidence {
 }
 
 // Wrong returns the first round whose draw a challenge would be upheld on.
-// rosters holds the committed roster of every round, already bound to the
-// record's roster hashes.
-func (c *DrawCheck) Wrong(rosters [][]dispatch.RosterMember) (round uint32, reason string, wrong bool, err error) {
-	if len(rosters) != len(c.record.GetRounds()) {
-		return 0, "", false, fmt.Errorf("%w: %d rosters for %d rounds", errDrawIncomplete, len(rosters), len(c.record.GetRounds()))
+// rosters holds committed rosters by round, already bound to the record's
+// roster hashes. A round without its roster is not judged, and none is without
+// that of round 0.
+func (c *DrawCheck) Wrong(rosters map[uint32][]dispatch.RosterMember) (round uint32, reason string, wrong bool) {
+	first, ok := rosters[0]
+	if !ok {
+		return 0, "", false
 	}
-	order, sticky := c.expected(rosters[0])
+	order, sticky := c.expected(first)
 	if c.commitmentsWrong(sticky) {
-		return 0, "the sticky commitments do not follow the session", true, nil
+		return 0, "the sticky commitments do not follow the session", true
 	}
 	asked := map[uint32]bool{}
-	for n := range rosters {
-		if reason := c.roundWrong(n, rosters[n], order, asked); reason != "" {
-			return uint32(n), reason, true, nil
+	for n, r := range c.record.GetRounds() {
+		if roster, ok := rosters[uint32(n)]; ok {
+			if reason := c.roundWrong(n, roster, order, asked); reason != "" {
+				return uint32(n), reason, true
+			}
 		}
-		for _, a := range c.record.GetRounds()[n].GetAttempts() {
+		for _, a := range r.GetAttempts() {
 			asked[a.GetMember().GetSlot()] = true
 		}
 	}
-	return 0, "", false, nil
+	return 0, "", false
 }
 
 func (c *DrawCheck) roundWrong(n int, roster []dispatch.RosterMember, order []uint32, asked map[uint32]bool) string {

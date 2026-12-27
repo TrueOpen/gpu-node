@@ -520,7 +520,10 @@ Core sections:
   compensation claim, receipt rescue or omission challenge.
   `draw_challenge.enabled` (off by default) also checks the Worker draw of
   every order those Builders record and challenges one that does not follow
-  it. Each stream is a
+  it. When a Builder does not serve a roster the check needs, the node may
+  report the round, and goes on with the roster the Builder then puts on the
+  chain. Several nodes act in turn. `draw_challenge.max_per_day` bounds the
+  transactions (default 200); it needs `tx.shared_sequences`. Each stream is a
   `dispatch_stream:<builder>` readiness row; `/readyz` needs at least one bound.
 - `tx`: fee, gas, retry, inclusion, and Keeper-confirmation settings.
 - `evidence` and `store`: durable local evidence root and Pebble `path`.

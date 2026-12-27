@@ -8,13 +8,40 @@ import (
 	"github.com/TrueOpen/cortex/internal/store"
 )
 
-// Draw checks, one row per recorded task still to be judged:
+// Draw checks, one row per recorded task still to be judged, and what they sent:
 //
 //	draw-case/<task_id> DrawCase
+//	draw-ledger         DrawLedger
 //
 // A judged task has no row. A redelivered record event may open it again,
 // which only repeats the check: the chain holds the challenges.
-const drawCasePrefix = "draw-case/"
+const (
+	drawCasePrefix = "draw-case/"
+	drawLedgerKey  = "draw-ledger"
+)
+
+// DrawLedger bounds what draw checks may send, across restarts.
+type DrawLedger struct {
+	SchemaVersion uint16 `json:"schema_version"`
+	Day           int64  `json:"day"` // days since the Unix epoch, UTC
+	Sent          uint64 `json:"sent"`
+	// StoppedUntil (Unix seconds): nothing is sent before it.
+	StoppedUntil int64 `json:"stopped_until,omitempty"`
+}
+
+// UpdateDrawLedger applies fn to the ledger and returns the result.
+func UpdateDrawLedger(ctx context.Context, s *store.Store, fn func(*DrawLedger)) (l DrawLedger, err error) {
+	err = s.ApplyBatch(ctx, func(b *store.Batch) error {
+		l = DrawLedger{}
+		if err := getBatchJSON(b, []byte(drawLedgerKey), &l); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		fn(&l)
+		l.SchemaVersion = 1
+		return putBatchJSON(b, []byte(drawLedgerKey), l)
+	})
+	return l, err
+}
 
 func drawCaseKey(taskID StoredHash) []byte { return join([]byte(drawCasePrefix), taskID[:]) }
 
@@ -32,7 +59,38 @@ type DrawCase struct {
 	ChallengeID StoredHash `json:"challenge_id"`
 	// RosterMissSince is the height of the first failed roster read.
 	RosterMissSince uint64 `json:"roster_miss_since,omitempty"`
-	Reported        bool   `json:"reported,omitempty"` // roster reported unavailable
+	// Reports are the roster-unavailable reports known for this record, this
+	// node's and others': at most one for each round.
+	Reports []DrawReport `json:"reports,omitempty"`
+	// Sent counts the transactions sent for this record, PaidRefusals those a
+	// block refused, which cost their fee.
+	Sent         uint32 `json:"sent,omitempty"`
+	PaidRefusals uint32 `json:"paid_refusals,omitempty"`
+}
+
+// DrawReport is one roster-unavailable report. AnsweredHeight is the block that
+// holds the Builder's answer with the roster, 0 while there is none.
+type DrawReport struct {
+	Round          uint32     `json:"round"`
+	ID             StoredHash `json:"id"`
+	AnsweredHeight uint64     `json:"answered_height,omitempty"`
+}
+
+// Report returns the report of round, if any.
+func (c DrawCase) Report(round uint32) (DrawReport, bool) {
+	for _, r := range c.Reports {
+		if r.Round == round {
+			return r, true
+		}
+	}
+	return DrawReport{}, false
+}
+
+// AddReport records r unless its round has a report.
+func (c *DrawCase) AddReport(r DrawReport) {
+	if _, ok := c.Report(r.Round); !ok {
+		c.Reports = append(c.Reports, r)
+	}
 }
 
 // PutDrawCase stores c unless its task has a row.

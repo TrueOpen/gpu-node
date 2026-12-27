@@ -250,7 +250,10 @@ A node without `tx.enabled` submits none of them. With
 `dispatch.draw_challenge.enabled` it also needs
 `/task.v1.MsgChallengeDispatchDraw`, and the node reads
 `/task.v1.Query/TaskFrozenParams` and `/hub.v1.Query/{CandidatePoolSnapshot,
-CandidatePoolMembers,CandidatePoolSnapshotMember}`.
+CandidatePoolMembers,CandidatePoolSnapshotMember}`. A roster a Builder answers
+a report with is not kept in state: the node reads it from the
+`/task.v1.MsgRespondDispatchChallenge` of the block that dismissed the report,
+through the RPC method `block`.
 
 The signing service must decode them at b30fba8 too:
 `MsgChallengeDispatchOmission` gained `bound_handraise_root` (field 9).

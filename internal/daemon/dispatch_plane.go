@@ -168,7 +168,7 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 	if d.DrawChallenge.Enabled && cfg.Submitter != nil && cfg.DrawChain != nil && cfg.Rosters != nil {
 		dw, err := NewDrawWatcher(DrawConfig{ChainID: cfg.ChainID, Operator: cfg.Operator, Builders: s.order, Chain: cfg.DrawChain, Rosters: cfg.Rosters,
 			Sign: cfg.Sign, Store: cfg.Store, Submitter: cfg.Submitter, RosterGraceBlocks: d.Omission.RosterGraceBlocks, ChallengeMarginBlocks: d.Omission.ChallengeMarginBlocks,
-			SweepEvery: cfg.SweepEvery, Now: cfg.Now, Logger: cfg.Logger})
+			MaxPerDay: d.DrawChallenge.PerDay(), SweepEvery: cfg.SweepEvery, Now: cfg.Now, Logger: cfg.Logger})
 		if err != nil {
 			return nil, err
 		}

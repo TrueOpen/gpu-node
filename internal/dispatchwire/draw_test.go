@@ -3,7 +3,9 @@ package dispatchwire
 import (
 	"bufio"
 	"encoding/json"
+	"maps"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/TrueOpen/wire/dispatch"
@@ -53,18 +55,18 @@ func vecRoster(ms []vecMember) []dispatch.RosterMember {
 	return out
 }
 
-func (v drawVector) check(t *testing.T) (*DrawCheck, [][]dispatch.RosterMember) {
+func (v drawVector) check(t *testing.T) (*DrawCheck, map[uint32][]dispatch.RosterMember) {
 	t.Helper()
 	r := &taskv1.DispatchRecordState{VrfOutput: v.VRF, EarliestSubmitHeight: v.Earliest, StickyApplied: v.Applied, StickyAnchorSequence: v.Anchor, StickyRunCount: v.Run,
 		StickySnapshot: &taskv1.DispatchStickySnapshotV1{LastRecordWinner: &v.LastWinner, AnchorSequence: v.SnapAnchor, AnchorHeight: v.SnapHeight, RunCount: v.SnapRun},
 		Winner:         &taskv1.CandidateMemberRefV1{OperatorAddress: v.Winner}}
-	rosters := make([][]dispatch.RosterMember, len(v.Rounds))
+	rosters := map[uint32][]dispatch.RosterMember{}
 	for i, rd := range v.Rounds {
 		x := &taskv1.DispatchRoundV1{DispatchRound: uint32(i), Pass: rd.Pass}
 		for _, a := range rd.Attempts {
 			x.Attempts = append(x.Attempts, &taskv1.DispatchAttemptV1{Rank: a.Rank, Member: &taskv1.CandidateMemberRefV1{Slot: a.Member.Slot, SlotVersion: a.Member.SlotVersion, OperatorAddress: a.Member.Operator}})
 		}
-		r.Rounds, rosters[i] = append(r.Rounds, x), vecRoster(rd.Roster)
+		r.Rounds, rosters[uint32(i)] = append(r.Rounds, x), vecRoster(rd.Roster)
 	}
 	pool := DrawPool{Members: vecRoster(v.Pool), Stakeless: v.Stakeless, Unbonded: map[uint32]bool{}}
 	for _, s := range v.Unbonded {
@@ -92,8 +94,7 @@ func TestDrawCheckAgreesWithTheChain(t *testing.T) {
 	defer f.Close()
 	in := bufio.NewScanner(f)
 	in.Buffer(nil, 1<<20)
-	var cases, wrongs int
-	evidence := map[DrawEvidence]int{}
+	var cases, wrongs, broken, gaps int
 	for in.Scan() {
 		var v drawVector
 		if err := json.Unmarshal(in.Bytes(), &v); err != nil {
@@ -101,34 +102,50 @@ func TestDrawCheckAgreesWithTheChain(t *testing.T) {
 		}
 		cases++
 		c, rosters := v.check(t)
-		first := -1
-		for i, w := range v.Wrong {
-			if w {
-				first = i
-				wrongs++
-				break
-			}
-		}
-		round, why, wrong, err := c.Wrong(rosters)
-		if err != nil {
-			t.Fatal(err)
+		first := slices.Index(v.Wrong, true)
+		round, why, wrong := c.Wrong(rosters)
+		if wrong {
+			wrongs++
 		}
 		if wrong != (first >= 0) || (wrong && int(round) != first) {
 			t.Fatalf("case %d (%s): node says wrong=%v round %d (%s), chain says %v", cases, v.Kind, wrong, round, why, v.Wrong)
 		}
-		e := c.FromChain()
-		evidence[e]++
-		if e == DrawBroken && !wrong {
-			t.Fatalf("case %d (%s): broken by the chain's state, but no round is wrong", cases, v.Kind)
+		suspects := c.Suspects()
+		for _, s := range suspects {
+			if s.Broken {
+				broken++
+				if !v.Wrong[s.Round] {
+					t.Fatalf("case %d (%s): round %d is broken by the chain's state, the chain says %v", cases, v.Kind, s.Round, v.Wrong)
+				}
+			} else {
+				gaps++
+			}
 		}
 		// Only a roster that is not the pool's escapes the chain's own state:
 		// the asked members still stand where the draw put them.
-		if e == DrawFollows && wrong && v.Kind != "roster-add" && v.Kind != "roster-drop" && v.Kind != "roster-weight" {
+		if len(suspects) == 0 && wrong && v.Kind != "roster-add" && v.Kind != "roster-drop" && v.Kind != "roster-weight" {
 			t.Fatalf("case %d (%s): follows the draw by the chain's state, but round %d is wrong: %s", cases, v.Kind, round, why)
+		}
+		// With one roster missing, a finding still is one of the chain's, and
+		// it is found whenever its own roster and that of round 0 are there.
+		for missing := range v.Wrong {
+			part := maps.Clone(rosters)
+			delete(part, uint32(missing))
+			round, why, wrong := c.Wrong(part)
+			if wrong && !v.Wrong[round] {
+				t.Fatalf("case %d (%s) without roster %d: node says round %d (%s), chain says %v", cases, v.Kind, missing, round, why, v.Wrong)
+			}
+			due := false
+			for n, w := range v.Wrong {
+				due = due || w && n != missing && missing != 0
+			}
+			if wrong != due && !(wrong && missing != 0) {
+				t.Fatalf("case %d (%s) without roster %d: wrong=%v, chain says %v", cases, v.Kind, missing, wrong, v.Wrong)
+			}
 		}
 	}
 	if err := in.Err(); err != nil || cases == 0 || wrongs == 0 || wrongs == cases {
 		t.Fatalf("%d cases, %d wrong: %v", cases, wrongs, err)
 	}
-	t.Logf("%d cases, %d wrong, evidence %v", cases, wrongs, evidence)
+	t.Logf("%d cases, %d wrong; suspect rounds: %d broken, %d with a gap", cases, wrongs, broken, gaps)
 }

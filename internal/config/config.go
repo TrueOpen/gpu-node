@@ -926,10 +926,24 @@ type DispatchOmissionConfig struct {
 // DrawChallengeConfig switches the check of every order the configured
 // Builders record against the chain's Worker draw. A record that does not
 // follow the draw is challenged with MsgChallengeDispatchDraw, paced by
-// dispatch.omission. Off by default. It needs tx.enabled and a signing service
-// that knows the message.
+// dispatch.omission. Off by default. It needs tx.enabled, tx.shared_sequences
+// and a signing service that knows the message.
 type DrawChallengeConfig struct {
 	Enabled bool `yaml:"enabled"`
+	// MaxPerDay bounds the transactions the check sends in one UTC day, each of
+	// which costs its fee. 0 is DefaultDrawChallengesPerDay.
+	MaxPerDay uint64 `yaml:"max_per_day"`
+}
+
+// DefaultDrawChallengesPerDay is the default dispatch.draw_challenge.max_per_day.
+const DefaultDrawChallengesPerDay = 200
+
+// PerDay is MaxPerDay with its default.
+func (c DrawChallengeConfig) PerDay() uint64 {
+	if c.MaxPerDay == 0 {
+		return DefaultDrawChallengesPerDay
+	}
+	return c.MaxPerDay
 }
 
 // Enabled reports whether this node runs Phase 1 dispatch at all.
@@ -1143,6 +1157,9 @@ func (c *Config) dispatchProblems() []string {
 	}
 	if d.DrawChallenge.Enabled && !c.Tx.Enabled {
 		problems = append(problems, "dispatch.draw_challenge.enabled needs tx.enabled: a draw challenge is a transaction of this node")
+	}
+	if d.DrawChallenge.Enabled && c.Tx.Enabled && !c.Tx.SharedSequences {
+		problems = append(problems, "dispatch.draw_challenge.enabled needs tx.shared_sequences: a challenge must not take the account sequence of a commit or reveal that has a deadline")
 	}
 	if c.Mode == ModeReal {
 		if profiles, err := c.LocalIdentity.ModelProfiles(); err == nil {

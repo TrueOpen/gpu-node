@@ -119,6 +119,7 @@ type omRosters struct {
 	t     *testing.T
 	resp  map[string]*nexusv1.GetDispatchRosterResponse
 	asked []string
+	onAsk func()
 }
 
 func (s *omRosters) GetDispatchRoster(_ context.Context, builder string, req *nexusv1.GetDispatchRosterRequest) (*nexusv1.GetDispatchRosterResponse, error) {
@@ -133,6 +134,9 @@ func (s *omRosters) GetDispatchRoster(_ context.Context, builder string, req *ne
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, builder)
+	if s.onAsk != nil {
+		s.onAsk()
+	}
 	if r, ok := s.resp[builder]; ok {
 		return r, nil
 	}
@@ -154,6 +158,7 @@ type omTx struct {
 	reqs   []txclient.Request
 	reject string
 	land   func(txclient.Request)
+	paid   bool // a refusal happens in a block
 	lost   bool // the Tx lands but its result is lost (a crash after broadcast)
 }
 
@@ -166,7 +171,11 @@ func (f *omTx) Submit(_ context.Context, r txclient.Request) (txclient.Observati
 	reject, land := f.reject, f.land
 	f.mu.Unlock()
 	if reject != "" {
-		return txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, RejectReason: reject, Status: txclient.LifecycleRejected}, nil
+		obs := txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, RejectReason: reject, Status: txclient.LifecycleRejected}
+		if f.paid {
+			obs.IncludedHeight = 1
+		}
+		return obs, nil
 	}
 	if land != nil {
 		land(r)
