@@ -918,7 +918,8 @@ Upgrade in this order:
    the endpoints it already has as well:
    - `endpoint_kind`: `SERVICE_ENDPOINT_KIND_WORKER_MATERIAL`
    - `uri`: `audit_material.key_service_endpoint`. It must be `https`, and
-     Verifiers must be able to reach it from the public internet.
+     Verifiers must be able to reach it from the public internet: a host
+     with only loopback or private addresses does not count as published.
    - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
      (SubjectPublicKeyInfo).
 4. Governance sets `material_lock_rule` to 1.
@@ -930,6 +931,11 @@ new orders until they match.
 
 `audit_material.lifecycle_cap_blocks` must be at least 194,475 (default
 195,000); the node does not start with less.
+
+`key_service_listen` is the local address the node binds, `key_service_endpoint`
+the one others connect to. Behind a port mapping or a proxy that passes TLS
+through, they differ. A proxy that terminates TLS does not work: the pinned key
+is this node's.
 
 The generated certificate is kept in `<artifacts.root>/audit-tls`. Back that
 directory up: with a new key the published hash no longer matches, and Verifiers

@@ -342,6 +342,9 @@ type AuditMaterialPlaneConfig struct {
 	TLSCertFile string
 	TLSKeyFile  string
 	TLSDir      string
+	// AllowPrivateHosts accepts a published endpoint with a loopback or
+	// private address (a dev stack, whose Verifiers dial those as well).
+	AllowPrivateHosts bool
 	// Limits bound the key directory (ramfs).
 	Limits      auditmat.Limits
 	Keeper      AuditMaterialKeeper

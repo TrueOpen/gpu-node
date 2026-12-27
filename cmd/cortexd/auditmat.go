@@ -41,7 +41,7 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 		ReconcileEvery: time.Duration(a.ReconcileIntervalMS) * time.Millisecond, WatchLimit: a.WatchLimit,
 		LifecycleCap: a.LifecycleCapBlocks, KeyListen: a.KeyServiceListen,
 		KeyEndpoint: a.KeyServiceEndpoint, TLSCertFile: a.KeyServiceTLSCertFile, TLSKeyFile: a.KeyServiceTLSKeyFile,
-		TLSDir: filepath.Join(cfg.Artifacts.Root, "audit-tls"),
+		TLSDir: filepath.Join(cfg.Artifacts.Root, "audit-tls"), AllowPrivateHosts: cfg.V1Verify.AllowPrivateDownloadHosts,
 		Limits: auditmat.Limits{MaxBytes: a.MaxKeyDirBytes, MaxTasks: a.MaxKeyDirTasks, BrakeBPS: a.AdmissionBrakeBPS},
 		Keeper: keeper, Store: rt.Store, Evidence: ev, Endpoints: rt.BuilderEndpoints,
 		Transport: builderclient.TaskDataTransport{

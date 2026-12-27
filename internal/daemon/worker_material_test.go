@@ -166,7 +166,18 @@ func TestPublishedMaterialEndpointIsCompared(t *testing.T) {
 	keeper.publish(t, p.cfg.KeyEndpoint, &other)
 	check("not this node's certificate")
 	keeper.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
+	check("cannot reach 127.0.0.1")
+	p.cfg.AllowPrivateHosts = true
 	check("")
+}
+
+func TestOnlyAPublicHostIsPubliclyDialable(t *testing.T) {
+	for host, want := range map[string]bool{"8.8.8.8": true, "2001:4860:4860::8888": true, "127.0.0.1": false, "::1": false,
+		"localhost": false, "10.1.2.3": false, "192.168.0.4": false, "100.64.0.1": false, "169.254.169.254": false, "fd00::1": false} {
+		if err := publiclyDialable(context.Background(), host); (err == nil) != want {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
 }
 
 type ruledKeeper struct {
@@ -180,7 +191,7 @@ func (k *ruledKeeper) MaterialLockRule(context.Context) (uint32, error) { return
 // Under rule 1 a Worker whose endpoint is missing takes no new orders; a chain
 // that cannot be read neither stops nor starts them.
 func TestUnpublishedMaterialEndpointStopsNewOrders(t *testing.T) {
-	p := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{KeyListen: "127.0.0.1:0"})
+	p := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{KeyListen: "127.0.0.1:0", AllowPrivateHosts: true})
 	k := &ruledKeeper{describedKeeper: describedKeeper{err: chainclient.ErrNotFound}}
 	brake := p.AdmissionBrake()
 	check := func(what string, want bool) {

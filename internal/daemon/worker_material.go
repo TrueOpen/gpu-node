@@ -37,7 +37,7 @@ type ServiceDescriptorReader interface {
 	ServiceDescriptor(ctx context.Context, participantType, operatorAddress string, snapshotHeight uint64) (chainclient.ServiceDescriptorSnapshot, error)
 }
 
-var errDescriptorUnread = errors.New("the service descriptor could not be read")
+var errEndpointUnread = errors.New("the published endpoint could not be read")
 
 // errNoMaterialEndpoint: the Worker's descriptor names no usable one.
 var errNoMaterialEndpoint = errors.New("the Worker publishes no usable material endpoint")
@@ -51,7 +51,7 @@ func workerMaterialEndpoint(ctx context.Context, r ServiceDescriptorReader, work
 		return nil, pin, fmt.Errorf("%w: no service descriptor", errNoMaterialEndpoint)
 	}
 	if err != nil {
-		return nil, pin, fmt.Errorf("%w: %v", errDescriptorUnread, err)
+		return nil, pin, fmt.Errorf("%w: %v", errEndpointUnread, err)
 	}
 	ep, err := d.Endpoint(chainclient.EndpointKindWorkerMaterial)
 	if err != nil {
@@ -257,7 +257,7 @@ func (p *AuditMaterialPlane) checkMaterialEndpoint(ctx context.Context, reader S
 		p.unreachable.Store(false)
 		return nil
 	}
-	if errors.Is(problem, errDescriptorUnread) {
+	if errors.Is(problem, errEndpointUnread) {
 		return problem
 	}
 	if rules, ok := reader.(materialRuleReader); ok {
@@ -266,6 +266,28 @@ func (p *AuditMaterialPlane) checkMaterialEndpoint(ctx context.Context, reader S
 		}
 	}
 	return problem
+}
+
+// publiclyDialable refuses a host whose addresses the Verifiers do not dial
+// (pinnedClient): loopback, private and other addresses that are not public.
+func publiclyDialable(ctx context.Context, host string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	var dns *net.DNSError
+	if errors.As(err, &dns) && !dns.IsNotFound {
+		return fmt.Errorf("%w: resolve %s: %v", errEndpointUnread, host, err)
+	}
+	if err != nil {
+		return fmt.Errorf("the endpoint's host does not resolve: %w", err)
+	}
+	refused := errors.New("no address")
+	for _, a := range addrs {
+		if refused = modelmanifest.CheckPublicAddr(a); refused == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("Verifiers cannot reach %s from the internet: %w", host, refused)
 }
 
 func (p *AuditMaterialPlane) materialEndpointProblem(ctx context.Context, reader ServiceDescriptorReader) error {
@@ -278,6 +300,11 @@ func (p *AuditMaterialPlane) materialEndpointProblem(ctx context.Context, reader
 	}
 	if pin != p.tls.SPKISHA256 {
 		return errors.New("the descriptor's tls_pubkey_hash is not this node's certificate")
+	}
+	if !p.cfg.AllowPrivateHosts {
+		if err := publiclyDialable(ctx, u.Hostname()); err != nil {
+			return err
+		}
 	}
 	port := u.Port()
 	if port == "" {
