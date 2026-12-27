@@ -1,0 +1,115 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/chainclient"
+	"github.com/TrueOpen/cortex/internal/dispatchwire"
+	"github.com/TrueOpen/cortex/internal/store/layout"
+	nexusv1 "github.com/TrueOpen/cortex/proto/nexus/v1"
+)
+
+// rosterFetcher reads the committed rosters of a recorded order from the
+// configured Builders and binds them to the chain's record.
+type rosterFetcher struct {
+	chainID, operator string
+	builders          []string
+	source            DispatchRosterSource
+	sign              dispatchwire.DigestSigner
+	now               func() time.Time
+	ttlBlocks         uint64
+	mu                sync.Mutex
+	nonce             uint64
+}
+
+// fetch asks the dispatching Builder first, then the other configured
+// Builders, and keeps the first answer whose every round hashes to the
+// record's roster_hash and handraise_root_digest. miss joins the Builder-side
+// failures (transport, NotFound, a mismatching roster); err is a local
+// failure (signing, cancellation), which is never a roster miss.
+func (f *rosterFetcher) fetch(ctx context.Context, builder string, session layout.StoredHash, rec chainclient.DispatchRecordSnapshot, height uint64) (rounds map[uint32]*nexusv1.DispatchRosterRoundV1, miss, err error) {
+	order := append([]string{builder}, slices.DeleteFunc(slices.Clone(f.builders), func(b string) bool { return b == builder })...)
+	var misses []error
+	for _, b := range order {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		req, err := f.request(ctx, b, session, rec.TaskID, height)
+		if err != nil {
+			return nil, nil, err
+		}
+		resp, err := f.source.GetDispatchRoster(ctx, b, req)
+		if ctxErr := ctx.Err(); err != nil && ctxErr != nil {
+			return nil, nil, ctxErr
+		}
+		if errors.Is(err, ErrRosterSourceLocal) {
+			return nil, nil, err // this node's failure: never a roster miss
+		}
+		if err == nil {
+			if rounds, err = f.check(resp, rec); err == nil {
+				return rounds, nil, nil
+			}
+		}
+		misses = append(misses, fmt.Errorf("%s: %w", b, err))
+	}
+	return nil, errors.Join(misses...), nil
+}
+
+// check binds a GetDispatchRoster response to the chain. The response
+// is not run through dispatch.ValidateMessage: the connect client hands over
+// decoded messages, not the raw bytes, and wire has no table for the response
+// itself. Every part this node relies on is bound instead: each round's roster
+// must hash (dispatchwire.RosterHash, over its canonical encoding) to the
+// record's roster_hash, and its handraise root must digest to the round's
+// bound root. Anything else in the response is ignored.
+func (f *rosterFetcher) check(resp *nexusv1.GetDispatchRosterResponse, rec chainclient.DispatchRecordSnapshot) (map[uint32]*nexusv1.DispatchRosterRoundV1, error) {
+	if len(resp.GetDispatchRecordHash()) != 0 && !bytes.Equal(resp.GetDispatchRecordHash(), rec.RecordHash) {
+		return nil, fmt.Errorf("roster answers another record")
+	}
+	byRound := map[uint32]*nexusv1.DispatchRosterRoundV1{}
+	for _, r := range resp.GetRounds() {
+		byRound[r.GetDispatchRound()] = r
+	}
+	for _, want := range rec.Rounds {
+		got, ok := byRound[want.Round]
+		if !ok {
+			return nil, fmt.Errorf("round %d missing", want.Round)
+		}
+		h, err := dispatchwire.RosterHash(f.chainID, got.GetRoster())
+		if err != nil || !bytes.Equal(h[:], want.RosterHash) {
+			return nil, fmt.Errorf("round %d roster does not hash to roster_hash", want.Round)
+		}
+		d, err := dispatchwire.Digest(got.GetHandraiseRoot())
+		if err != nil || !bytes.Equal(d[:], want.HandraiseRootDigest) {
+			return nil, fmt.Errorf("round %d root is not the bound root", want.Round)
+		}
+	}
+	return byRound, nil
+}
+
+// request signs a roster request for builder (S8 Q5). The nonce is
+// max(last+1, wall clock in ns): it stays strictly increasing within this
+// process, and across restarts only as long as the wall clock does not step
+// back past the last nonce issued (nothing persists it).
+func (f *rosterFetcher) request(ctx context.Context, builder string, session layout.StoredHash, task []byte, height uint64) (*nexusv1.GetDispatchRosterRequest, error) {
+	f.mu.Lock()
+	f.nonce = max(f.nonce+1, uint64(f.now().UnixNano()))
+	nonce := f.nonce
+	f.mu.Unlock()
+	m := &nexusv1.DispatchRosterRequestV1{TaskId: bytes.Clone(task), Requester: f.operator, Nonce: nonce,
+		ExpiryHeight: hrAddSat(height, f.ttlBlocks), ChainId: f.chainID, BuilderOperator: builder}
+	if err := dispatchwire.SignRosterRequest(ctx, m, f.sign); err != nil {
+		return nil, builderclient.Retryable(err)
+	}
+	return &nexusv1.GetDispatchRosterRequest{SessionId: builderclient.ToIngressHash32(hex.EncodeToString(session[:])),
+		TaskId:         builderclient.ToIngressHash32(hex.EncodeToString(task)),
+		Authentication: &nexusv1.GetDispatchRosterRequest_RosterRequest{RosterRequest: m}}, nil
+}

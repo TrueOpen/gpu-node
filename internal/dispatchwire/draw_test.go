@@ -1,0 +1,134 @@
+package dispatchwire
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/TrueOpen/wire/dispatch"
+
+	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
+)
+
+type vecMember struct {
+	Slot        uint32 `json:"slot"`
+	SlotVersion uint64 `json:"slot_version"`
+	Operator    string `json:"operator"`
+	Weight      uint64 `json:"weight"`
+}
+
+// drawVector is one record judged by the chain's own code: Wrong holds its
+// verdict on each round. Kind says how the record was made.
+type drawVector struct {
+	VRF                    []byte      `json:"vrf"`
+	Pool                   []vecMember `json:"pool"`
+	Stakeless              bool        `json:"stakeless"`
+	Unbonded               []uint32    `json:"unbonded"`
+	Sequence, Earliest     uint64
+	LastWinner             string
+	SnapAnchor, SnapHeight uint64
+	SnapRun                uint32
+	Applied                bool
+	Anchor                 uint64
+	Run                    uint32
+	Winner                 string
+	Rounds                 []struct {
+		Pass     uint32
+		Attempts []struct {
+			Rank   uint32
+			Member vecMember
+		}
+		Roster []vecMember
+	}
+	Wrong []bool
+	Kind  string
+}
+
+func vecRoster(ms []vecMember) []dispatch.RosterMember {
+	out := make([]dispatch.RosterMember, len(ms))
+	for i, m := range ms {
+		out[i] = dispatch.RosterMember{Slot: m.Slot, SlotVersion: m.SlotVersion, OperatorAddress: m.Operator, CandidateWeight: m.Weight}
+	}
+	return out
+}
+
+func (v drawVector) check(t *testing.T) (*DrawCheck, [][]dispatch.RosterMember) {
+	t.Helper()
+	r := &taskv1.DispatchRecordState{VrfOutput: v.VRF, EarliestSubmitHeight: v.Earliest, StickyApplied: v.Applied, StickyAnchorSequence: v.Anchor, StickyRunCount: v.Run,
+		StickySnapshot: &taskv1.DispatchStickySnapshotV1{LastRecordWinner: &v.LastWinner, AnchorSequence: v.SnapAnchor, AnchorHeight: v.SnapHeight, RunCount: v.SnapRun},
+		Winner:         &taskv1.CandidateMemberRefV1{OperatorAddress: v.Winner}}
+	rosters := make([][]dispatch.RosterMember, len(v.Rounds))
+	for i, rd := range v.Rounds {
+		x := &taskv1.DispatchRoundV1{DispatchRound: uint32(i), Pass: rd.Pass}
+		for _, a := range rd.Attempts {
+			x.Attempts = append(x.Attempts, &taskv1.DispatchAttemptV1{Rank: a.Rank, Member: &taskv1.CandidateMemberRefV1{Slot: a.Member.Slot, SlotVersion: a.Member.SlotVersion, OperatorAddress: a.Member.Operator}})
+		}
+		r.Rounds, rosters[i] = append(r.Rounds, x), vecRoster(rd.Roster)
+	}
+	pool := DrawPool{Members: vecRoster(v.Pool), Stakeless: v.Stakeless, Unbonded: map[uint32]bool{}}
+	for _, s := range v.Unbonded {
+		pool.Unbonded[s] = true
+	}
+	c, err := NewDrawCheck("trueopen-test-1", r, v.Sequence, pool, DrawParams{MaxDrawAttempts: 64, StickyWindowBlocks: 50, StickyMaxOrders: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, rosters
+}
+
+// The vectors come from the chain's challenge handler. The node must name the
+// first round the chain would uphold a challenge on, and nothing else.
+// DRAW_VECTORS names a larger file to compare.
+func TestDrawCheckAgreesWithTheChain(t *testing.T) {
+	path := "testdata/draw_vectors.jsonl"
+	if p := os.Getenv("DRAW_VECTORS"); p != "" {
+		path = p
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	in := bufio.NewScanner(f)
+	in.Buffer(nil, 1<<20)
+	var cases, wrongs int
+	evidence := map[DrawEvidence]int{}
+	for in.Scan() {
+		var v drawVector
+		if err := json.Unmarshal(in.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		cases++
+		c, rosters := v.check(t)
+		first := -1
+		for i, w := range v.Wrong {
+			if w {
+				first = i
+				wrongs++
+				break
+			}
+		}
+		round, why, wrong, err := c.Wrong(rosters)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wrong != (first >= 0) || (wrong && int(round) != first) {
+			t.Fatalf("case %d (%s): node says wrong=%v round %d (%s), chain says %v", cases, v.Kind, wrong, round, why, v.Wrong)
+		}
+		e := c.FromChain()
+		evidence[e]++
+		if e == DrawBroken && !wrong {
+			t.Fatalf("case %d (%s): broken by the chain's state, but no round is wrong", cases, v.Kind)
+		}
+		// Only a roster that is not the pool's escapes the chain's own state:
+		// the asked members still stand where the draw put them.
+		if e == DrawFollows && wrong && v.Kind != "roster-add" && v.Kind != "roster-drop" && v.Kind != "roster-weight" {
+			t.Fatalf("case %d (%s): follows the draw by the chain's state, but round %d is wrong: %s", cases, v.Kind, round, why)
+		}
+	}
+	if err := in.Err(); err != nil || cases == 0 || wrongs == 0 || wrongs == cases {
+		t.Fatalf("%d cases, %d wrong: %v", cases, wrongs, err)
+	}
+	t.Logf("%d cases, %d wrong, evidence %v", cases, wrongs, evidence)
+}

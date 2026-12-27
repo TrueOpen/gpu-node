@@ -42,7 +42,8 @@ const (
 
 // PhaseOneMsgKinds are the Msgs Phase 1 dispatch submits under this node's
 // service key (CD §6.2 V9/V14, §8.6, §8.7). The remote signer must register
-// each type URL (proto/CHAIN_BINDINGS.md "Phase 1 dispatch").
+// each type URL (proto/CHAIN_BINDINGS.md "Phase 1 dispatch"). A node with
+// dispatch.draw_challenge.enabled also submits MsgChallengeDispatchDraw.
 var PhaseOneMsgKinds = []Kind{
 	MsgReportDataUnavailable,
 	MsgClaimDispatchCompensation,

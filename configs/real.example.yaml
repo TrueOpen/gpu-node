@@ -305,6 +305,12 @@ dispatch:
   omission:
     roster_grace_blocks: 20
     challenge_margin_blocks: 5
+  # Check the draw of every order the configured Builders record and challenge
+  # one that does not follow it (MsgChallengeDispatchDraw). Off by default. It
+  # needs tx.enabled, uses the two omission settings above, and the signing
+  # service must register the message. The node pays the transaction's fee.
+  # draw_challenge:
+  #   enabled: true
   # Only on a Worker whose engine runs the anchor sidecar (ADR-0040). The
   # sidecar writes {"accept": bool, "reason": string, "updated": unix seconds}
   # to this file; while it says no, or the file is missing, unreadable or

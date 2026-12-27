@@ -54,6 +54,7 @@ func TestDispatchS9EverySettingIsRequired(t *testing.T) {
 		"backoff":         {func(c *Config) { c.Dispatch.Stream.ReconnectMinMS, c.Dispatch.Stream.ReconnectMaxMS = 500, 100 }, "dispatch.stream.reconnect_min_ms must not exceed"},
 		"rescue":          {func(c *Config) { c.Dispatch.ReceiptRescueMarginBlocks = 0 }, "dispatch.receipt_rescue_margin_blocks is required with tx.enabled"},
 		"omission":        {func(c *Config) { c.Dispatch.Omission.RosterGraceBlocks = 0 }, "dispatch.omission.roster_grace_blocks and dispatch.omission.challenge_margin_blocks are required"},
+		"draw challenge":  {func(c *Config) { c.Dispatch.DrawChallenge.Enabled, c.Tx.Enabled = true, false }, "dispatch.draw_challenge.enabled needs tx.enabled"},
 		"capacity":        {func(c *Config) { c.ModelManagement.MaxConcurrency = 0 }, "model_management.max_concurrency must be greater than zero when dispatch.builders is set"},
 		"price":           {func(c *Config) { c.Dispatch.MinPriceBid = nil }, `dispatch.min_price_bid["` + s9Model + `@1"] is required in real mode`},
 		"address":         {func(c *Config) { c.Dispatch.Builders = []string{"trueopen1notabech32"} }, `dispatch.builders entry "trueopen1notabech32" is not a bech32 operator address`},

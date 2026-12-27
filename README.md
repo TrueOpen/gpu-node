@@ -517,7 +517,10 @@ Core sections:
   per supported profile, and the stream's `keepalive_ms` and `max_missed` have
   no built-in default; with `tx.enabled`, `receipt_rescue_margin_blocks` and
   `omission.*` are required too. Without `tx.enabled` the node submits no
-  compensation claim, receipt rescue or omission challenge. Each stream is a
+  compensation claim, receipt rescue or omission challenge.
+  `draw_challenge.enabled` (off by default) also checks the Worker draw of
+  every order those Builders record and challenges one that does not follow
+  it. Each stream is a
   `dispatch_stream:<builder>` readiness row; `/readyz` needs at least one bound.
 - `tx`: fee, gas, retry, inclusion, and Keeper-confirmation settings.
 - `evidence` and `store`: durable local evidence root and Pebble `path`.

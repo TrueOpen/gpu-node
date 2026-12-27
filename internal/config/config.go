@@ -798,6 +798,7 @@ type DispatchConfig struct {
 	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11).
 	ReceiptRescueMarginBlocks uint64                 `yaml:"receipt_rescue_margin_blocks"`
 	Omission                  DispatchOmissionConfig `yaml:"omission"`
+	DrawChallenge             DrawChallengeConfig    `yaml:"draw_challenge"`
 	AnchorAdmission           AnchorAdmissionConfig  `yaml:"anchor_admission"`
 	IntakeGate                IntakeGateConfig       `yaml:"intake_gate"`
 }
@@ -920,6 +921,15 @@ type DispatchStreamConfig struct {
 type DispatchOmissionConfig struct {
 	RosterGraceBlocks     uint64 `yaml:"roster_grace_blocks"`
 	ChallengeMarginBlocks uint64 `yaml:"challenge_margin_blocks"`
+}
+
+// DrawChallengeConfig switches the check of every order the configured
+// Builders record against the chain's Worker draw. A record that does not
+// follow the draw is challenged with MsgChallengeDispatchDraw, paced by
+// dispatch.omission. Off by default. It needs tx.enabled and a signing service
+// that knows the message.
+type DrawChallengeConfig struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // Enabled reports whether this node runs Phase 1 dispatch at all.
@@ -1130,6 +1140,9 @@ func (c *Config) dispatchProblems() []string {
 		if d.Omission.RosterGraceBlocks == 0 || d.Omission.ChallengeMarginBlocks == 0 {
 			problems = append(problems, "dispatch.omission.roster_grace_blocks and dispatch.omission.challenge_margin_blocks are required with tx.enabled (no built-in default)")
 		}
+	}
+	if d.DrawChallenge.Enabled && !c.Tx.Enabled {
+		problems = append(problems, "dispatch.draw_challenge.enabled needs tx.enabled: a draw challenge is a transaction of this node")
 	}
 	if c.Mode == ModeReal {
 		if profiles, err := c.LocalIdentity.ModelProfiles(); err == nil {
