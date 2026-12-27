@@ -472,6 +472,10 @@ func (d *DiskCopy) copyFile(id [32]byte, from, to, name string) error {
 		return err
 	}
 	if isKey {
+		if !d.isKey(id, fp, raw) {
+			auditmaterial.ZeroBytes(raw)
+			return nil // still being written; it is copied when the store is done
+		}
 		sealed, err := d.sealKey(id, fp, raw)
 		auditmaterial.ZeroBytes(raw)
 		if err != nil {
@@ -484,6 +488,16 @@ func (d *DiskCopy) copyFile(id [32]byte, from, to, name string) error {
 		}
 	}
 	return writeReplace(path, raw)
+}
+
+// isKey reports whether raw is the whole key with this fingerprint.
+func (d *DiskCopy) isKey(id [32]byte, fp string, raw []byte) bool {
+	key, err := auditmaterial.KeyFromBytes(raw)
+	if err != nil {
+		return false
+	}
+	defer key.Zero()
+	return fpName(auditmaterial.Fingerprint(d.cfg.ChainID, id, key)) == fp
 }
 
 // remove deletes a task from the disk; its sealed keys are overwritten first.

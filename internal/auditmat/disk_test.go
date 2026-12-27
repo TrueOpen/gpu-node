@@ -127,6 +127,40 @@ func TestMaterialSurvivesAReboot(t *testing.T) {
 	}
 }
 
+// The copy runs beside the store: it may find a key file that is created and
+// not written yet. That is not the key, and must not take its place on disk.
+func TestAHalfWrittenKeyIsNotCopied(t *testing.T) {
+	r := newDiskRig(t)
+	ks, task := r.open(), testTask(1)
+	key, err := auditmaterial.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := ks.taskDir(task)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, fpName(auditmaterial.Fingerprint(testChain, task, key))+keySuffix)
+	for _, part := range [][]byte{nil, key.Bytes()[:7]} {
+		if err := os.WriteFile(path, part, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ks.toDisk(task)
+		ks.disk.flush()
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := auditmaterial.Seal(testChain, task, key, []byte("the material"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ks.PreparePhase(testChain, task, "p", key, envelope); err != nil {
+		t.Fatal(err)
+	}
+	r.holds(r.reboot(), task, key, envelope)
+}
+
 // Without its secret the copy is neither used nor changed; the right secret
 // opens it later.
 func TestMaterialOnDiskWithoutItsSecret(t *testing.T) {
