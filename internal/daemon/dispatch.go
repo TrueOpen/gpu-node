@@ -257,6 +257,8 @@ type Dispatcher struct {
 	// head is the newest committed height RunWarm read; it judges whether the
 	// held read-ahead height is fresh enough to answer an offer at.
 	head atomic.Uint64
+	// stops is what the chain last said about penalties of the Builders.
+	stops builderStops
 
 	// work serialises the store-side state machine: offer answers, revokes,
 	// input responses and sweeps. It is a semaphore so a waiter gives up with

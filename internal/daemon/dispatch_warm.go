@@ -62,6 +62,7 @@ func (d *Dispatcher) warmOnce(ctx context.Context) {
 	if height > d.head.Load() {
 		d.head.Store(height)
 	}
+	d.refreshBuilderStops(ctx, height)
 	d.chain.Warm(height, d.warmReads(ctx, height))
 }
 

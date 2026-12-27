@@ -531,6 +531,10 @@ func (d *Dispatcher) evaluateOfferAt(ctx context.Context, builder string, t *tas
 		ev.verdict = v
 		return ev, nil, nil
 	}
+	if v := d.builderStopped(builder, so.GetOrder(), height); v != nil {
+		ev.verdict = v
+		return ev, nil, nil
+	}
 	// Checks 2, 2a, 3, 4, 6, 7.
 	checksWall := time.Now()
 	ev.verdict, ev.anchor, ev.diffusion, err = d.prechecks(ctx, t, so, ev.oraw, session, height)
