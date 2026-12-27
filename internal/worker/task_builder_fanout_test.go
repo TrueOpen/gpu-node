@@ -13,6 +13,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/builderdirectory"
 )
 
 // taskBuilderSet is the three Task Builders of one task, each with its own
@@ -228,6 +229,59 @@ func TestWorkerFinalizesOnTheTaskBuildersThatRemain(t *testing.T) {
 			}
 			if got := countEndpoint(h.taskData.endpoints[before:], down.Endpoint); got != want {
 				t.Fatalf("the resumed relay sent %d calls to %s, want %d", got, down.OperatorAddress, want)
+			}
+		})
+	}
+}
+
+// revokedDispatcherProvider is a set whose first member, the dispatching
+// Builder, has no active service key.
+type revokedDispatcherProvider struct {
+	taskBuilderSetProvider
+	err error
+}
+
+func (p revokedDispatcherProvider) ResolveReceivingBuilder(context.Context, ReceivingBuilderRef) (BuilderEndpoint, error) {
+	return BuilderEndpoint{}, p.err
+}
+
+func (p revokedDispatcherProvider) ResolveReceivingBuilders(context.Context, ReceivingBuilderRef) ([]BuilderEndpoint, error) {
+	return append([]BuilderEndpoint(nil), p.set.endpoints[1:]...), nil
+}
+
+// Without its dispatching Builder a task still leaves its evidence on the other
+// Task Builders. Only a revoked key skips the receipt relay.
+func TestWorkerUploadsWithoutARevokedDispatchingBuilder(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		ok   bool
+	}{
+		{"revoked", fmt.Errorf("Builder: %w at height 7", builderdirectory.ErrServiceKeyRevoked), true},
+		{"unreachable", builderclient.Retryable(fmt.Errorf("connection refused")), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			event := finalizedTask()
+			set := withTaskBuilderSet(t, h)
+			h.seedPreparedOutput(t, event)
+			relays := len(h.taskData.relays)
+			h.worker.cfg.ReceivingBuilder = revokedDispatcherProvider{taskBuilderSetProvider{set: set}, tc.err}
+			_, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event)
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want success %t", err, tc.ok)
+			}
+			if got := len(h.taskData.relays); got != relays {
+				t.Fatalf("relayed %d receipts to a Builder that cannot be resolved", got-relays)
+			}
+			want := map[bool]int{true: 3, false: 0}[tc.ok]
+			for _, builder := range set.endpoints[1:] {
+				if got := confirmationsFor(h.persistence.confirmations, builder.OperatorAddress); got != want {
+					t.Fatalf("Task Builder %s stored %d confirmations, want %d", builder.OperatorAddress, got, want)
+				}
+			}
+			if got := confirmationsFor(h.persistence.confirmations, set.endpoints[0].OperatorAddress); got != 0 {
+				t.Fatalf("the dispatching Builder stored %d confirmations, want none", got)
 			}
 		})
 	}
