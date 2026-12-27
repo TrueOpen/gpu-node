@@ -126,8 +126,9 @@ type GRPCNode struct {
 }
 
 // HoldNode returns the index of the chain node in use, a context that ends when
-// that node is left, and what to call when the read is over.
-type HoldNode func() (node int, left context.Context, done func())
+// that node is left, and what to call when the read is over, with the height it
+// was answered at (0: no answer).
+type HoldNode func() (node int, left context.Context, done func(height uint64))
 
 // EnableGRPCNodes is EnableGRPC for several chain nodes of which one is in use
 // at a time, so that gRPC reads come from the same node as everything else. A
@@ -296,10 +297,10 @@ func (g *keeperGRPC) invoke(ctx context.Context, serviceMethod string, height ui
 	}
 	callCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	conn, node := g.conns[0], 0
+	conn, node, answeredAt := g.conns[0], 0, uint64(0)
 	if g.hold != nil {
 		i, left, done := g.hold()
-		defer done()
+		defer func() { done(answeredAt) }()
 		var err error
 		if conn, err = g.connOf(i); err != nil {
 			return nil, 0, err
@@ -331,6 +332,7 @@ func (g *keeperGRPC) invoke(ctx context.Context, serviceMethod string, height ui
 		// request; let the RPC path answer instead.
 		return nil, 0, fmt.Errorf("%w: Keeper %s: %v", errGRPCNoAnswer, serviceMethod, err)
 	}
+	answeredAt = served
 	return response.data, served, nil
 }
 

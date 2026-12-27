@@ -3,6 +3,8 @@ package nodeswitch
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,22 +23,25 @@ import (
 // fakeNode serves RPC under / and REST under /rest.
 type fakeNode struct {
 	*httptest.Server
-	name    string
-	height  atomic.Uint64
-	chain   atomic.Value
-	down    atomic.Bool
-	hold    chan struct{} // /slow waits for it
-	mu      sync.Mutex
-	served  []string
-	started chan string
-	noIndex atomic.Bool
-	noState atomic.Bool // restarted while the chain stands still
+	name       string
+	height     atomic.Uint64
+	chain      atomic.Value
+	down       atomic.Bool
+	hold       chan struct{} // /slow waits for it
+	mu         sync.Mutex
+	served     []string
+	started    chan string
+	noIndex    atomic.Bool
+	noState    atomic.Bool  // restarted while the chain stands still
+	committing atomic.Bool  // the next state query meets a commit
+	hash       atomic.Value // application hash at every height
 }
 
 func newFake(t *testing.T, name string, height uint64, secure bool) *fakeNode {
 	f := &fakeNode{name: name, hold: make(chan struct{}), started: make(chan string, 16)}
 	f.height.Store(height)
 	f.chain.Store("chain-1")
+	f.hash.Store("AB01")
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.down.Load() {
 			http.Error(w, "down", http.StatusBadGateway)
@@ -44,7 +49,11 @@ func newFake(t *testing.T, name string, height uint64, secure bool) *fakeNode {
 		}
 		switch r.URL.Path {
 		case "/abci_info":
-			fmt.Fprintf(w, `{"result":{"response":{"last_block_height":"%d"}}}`, f.height.Load())
+			hash, _ := hex.DecodeString(f.hash.Load().(string))
+			fmt.Fprintf(w, `{"result":{"response":{"last_block_height":"%d","last_block_app_hash":%q}}}`, f.height.Load(), base64.StdEncoding.EncodeToString(hash))
+			return
+		case "/header":
+			fmt.Fprintf(w, `{"result":{"header":{"height":%q,"app_hash":%q}}}`, r.URL.Query().Get("height"), f.hash.Load())
 			return
 		case "/status":
 			index := "on"
@@ -55,13 +64,14 @@ func newFake(t *testing.T, name string, height uint64, secure bool) *fakeNode {
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, statePath) {
-			if f.noState.Load() {
+			if f.committing.Swap(false) || f.noState.Load() {
 				http.Error(w, `{"code":13,"message":"invalid height: context did not contain latest block height"}`, http.StatusInternalServerError)
 				return
 			}
 			fmt.Fprint(w, `{"params":{}}`)
 			return
 		}
+		w.Header().Set("X-Cosmos-Block-Height", fmt.Sprint(f.height.Load()))
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.served = append(f.served, r.Method+" "+r.URL.RequestURI()+" "+string(body))
@@ -235,6 +245,49 @@ func TestStillChainNeverMovesToALowerHeight(t *testing.T) {
 	h.polls(20)
 	if st, _ := h.State(); !st[1].InUse {
 		t.Fatalf("did not move once the other had the last block\n%s", h.log.String())
+	}
+}
+
+// The first node serves block 101 and goes before a poll has read that height:
+// the other must have the block too, however long the chain stands.
+func TestStillChainKeepsWhatWasServed(t *testing.T) {
+	h := setup(t, 100, 100)
+	h.polls(10)
+	h.a.height.Store(101)
+	h.want(t, "a", "in use")
+	h.a.down.Store(true)
+	h.polls(60)
+	if st, _ := h.State(); !st[0].InUse || h.Failed() == 0 {
+		t.Fatalf("moved to a node without a block that was served\n%s", h.log.String())
+	}
+	h.b.height.Store(101)
+	h.polls(20)
+	h.want(t, "b", "the other has the block")
+}
+
+func TestNeverMovesToAnotherState(t *testing.T) {
+	for _, later := range []uint64{0, 7} { // the other at the same height, and beyond it
+		h := setup(t, 100, 100)
+		h.b.hash.Store("AB02")
+		h.polls(10)
+		h.a.down.Store(true)
+		h.b.height.Store(100 + later)
+		h.polls(30)
+		if st, _ := h.State(); !st[0].InUse || !strings.Contains(h.log.String(), "chain_node_state_differs") {
+			t.Fatalf("%d blocks later: moved to a node with another state, or not reported\n%s", later, h.log.String())
+		}
+		h.b.hash.Store("AB01")
+		h.polls(30)
+		h.want(t, "b", "the states agree")
+	}
+}
+
+func TestStateQueryDuringACommitIsAskedAgain(t *testing.T) {
+	h := setup(t, 100, 100)
+	h.a.committing.Store(true)
+	h.polls(1)
+	if h.a.committing.Load() || strings.Contains(h.log.String(), "chain_node_unusable") {
+		t.Fatalf("a query during a commit makes the node unusable\n%s", h.log.String())
 	}
 }
 
@@ -455,14 +508,14 @@ func TestHoldFollowsTheNodeInUse(t *testing.T) {
 	}
 	h.b.height.Store(200)
 	h.a.height.Store(120)
-	go func() { time.Sleep(200 * time.Millisecond); done() }()
+	go func() { time.Sleep(200 * time.Millisecond); done(0) }()
 	start := time.Now()
 	h.polls(3)
 	if left.Err() == nil || time.Since(start) < 200*time.Millisecond {
 		t.Fatalf("the node was left without waiting for the read, or the read was not told: %v", left.Err())
 	}
 	i, left, done = h.Hold()
-	defer done()
+	defer done(0)
 	if i != 1 || left.Err() != nil {
 		t.Fatalf("held node %d after the change, left %v\n%s", i, left.Err(), h.log.String())
 	}

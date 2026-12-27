@@ -514,9 +514,9 @@ func TestGRPCStateReadsFollowTheNodeInUse(t *testing.T) {
 		conns = append(conns, conn)
 	}
 	inUse, left, held := 0, context.Background(), 0
-	client.grpcReads = newKeeperGRPCNodes("test", append(conns, nil), func() (int, context.Context, func()) {
+	client.grpcReads = newKeeperGRPCNodes("test", append(conns, nil), func() (int, context.Context, func(uint64)) {
 		held++
-		return inUse, left, func() { held-- }
+		return inUse, left, func(uint64) { held-- }
 	})
 	t.Cleanup(func() { _ = client.Close() })
 	read := func(want uint64) {
@@ -556,7 +556,7 @@ func TestGRPCStateReadsDoNotWaitForANodeThatDoesNotAnswer(t *testing.T) {
 	}
 	inUse := 0
 	client := NewKeeperABCIClient(rpc.server.URL)
-	client.grpcReads = newKeeperGRPCNodes("test", []*grpc.ClientConn{dropped, silent}, func() (int, context.Context, func()) { return inUse, context.Background(), func() {} })
+	client.grpcReads = newKeeperGRPCNodes("test", []*grpc.ClientConn{dropped, silent}, func() (int, context.Context, func(uint64)) { return inUse, context.Background(), func(uint64) {} })
 	t.Cleanup(func() { close(wake); _ = client.Close() })
 	read := func(limit time.Duration) {
 		t.Helper()
