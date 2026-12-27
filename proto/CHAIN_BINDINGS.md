@@ -3,10 +3,11 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`43e9a6eeffd1bead5ffc6f29917b999f809f379a70e7bb7e1c2633cb91cdea9b`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire main at `ff745bd3b5d3`, which has the
-audit material commitment (wire #94). go.mod pins the same commit; it is not a
-release tag.
+`94e367f5d6f70651308d7caabd1ac103eb7eb0eda9ce0ef088a5564792c3cc54`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire `feat/input-receipt-attestation` at
+`19d45044cc9b`: wire main `d6ab588` with the input attestation fields (wire
+#109). go.mod pins the same commit; it is not a release tag. Before this is
+merged both move to the wire main commit that has #109.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 

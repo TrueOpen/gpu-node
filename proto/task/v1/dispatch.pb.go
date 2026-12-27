@@ -158,6 +158,10 @@ const (
 	// cap. The chain checks the claim at record height and counts the reject
 	// only when it does not hold.
 	DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED DispatchRejectReasonV1 = 5
+	// INPUT_NOT_RECEIVED means the complete order input was not at the Worker when
+	// it had to answer. Used only for orders under a row of
+	// DispatchParamsV1.input_attestation_schedule.
+	DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED DispatchRejectReasonV1 = 6
 )
 
 // Enum value maps for DispatchRejectReasonV1.
@@ -169,6 +173,7 @@ var (
 		3: "DISPATCH_REJECT_REASON_V1_EXPIRED",
 		4: "DISPATCH_REJECT_REASON_V1_INVALID_TICKET",
 		5: "DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED",
+		6: "DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED",
 	}
 	DispatchRejectReasonV1_value = map[string]int32{
 		"DISPATCH_REJECT_REASON_V1_UNSPECIFIED":         0,
@@ -177,6 +182,7 @@ var (
 		"DISPATCH_REJECT_REASON_V1_EXPIRED":             3,
 		"DISPATCH_REJECT_REASON_V1_INVALID_TICKET":      4,
 		"DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED": 5,
+		"DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED":  6,
 	}
 )
 
@@ -1461,8 +1467,17 @@ type DispatchTicketV1 struct {
 	StickyRunCount            uint32                     `protobuf:"varint,23,opt,name=sticky_run_count,json=stickyRunCount,proto3" json:"sticky_run_count,omitempty"`
 	BuilderServiceSignature   []byte                     `protobuf:"bytes,25,opt,name=builder_service_signature,json=builderServiceSignature,proto3" json:"builder_service_signature,omitempty"`
 	ServiceAuthorizationNonce uint64                     `protobuf:"varint,27,opt,name=service_authorization_nonce,json=serviceAuthorizationNonce,proto3" json:"service_authorization_nonce,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// The committed height the Task Builder read when it issued the ticket, and the
+	// time by which it asks for an answer, before accept_deadline_ms. Both are set
+	// or neither: set only for an order under a row of
+	// DispatchParamsV1.input_attestation_schedule whose mode is not 0, and a Worker
+	// that announced support. They follow the other fields in the signing
+	// projection and are left out of it when unset, so tickets without them keep
+	// their digest. An encoded zero is rejected.
+	IssueHeight   uint64 `protobuf:"varint,28,opt,name=issue_height,json=issueHeight,proto3" json:"issue_height,omitempty"`
+	AnswerByMs    uint64 `protobuf:"varint,29,opt,name=answer_by_ms,json=answerByMs,proto3" json:"answer_by_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DispatchTicketV1) Reset() {
@@ -1666,6 +1681,20 @@ func (x *DispatchTicketV1) GetBuilderServiceSignature() []byte {
 func (x *DispatchTicketV1) GetServiceAuthorizationNonce() uint64 {
 	if x != nil {
 		return x.ServiceAuthorizationNonce
+	}
+	return 0
+}
+
+func (x *DispatchTicketV1) GetIssueHeight() uint64 {
+	if x != nil {
+		return x.IssueHeight
+	}
+	return 0
+}
+
+func (x *DispatchTicketV1) GetAnswerByMs() uint64 {
+	if x != nil {
+		return x.AnswerByMs
 	}
 	return 0
 }
@@ -2071,8 +2100,22 @@ type DispatchAcceptV1 struct {
 	Member                    *CandidateMemberRefV1  `protobuf:"bytes,6,opt,name=member,proto3" json:"member,omitempty"`
 	ServiceAuthorizationNonce uint64                 `protobuf:"varint,7,opt,name=service_authorization_nonce,json=serviceAuthorizationNonce,proto3" json:"service_authorization_nonce,omitempty"`
 	ServiceSignature          []byte                 `protobuf:"bytes,8,opt,name=service_signature,json=serviceSignature,proto3" json:"service_signature,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Committed height the Worker read when it signed; set only for a Session
+	// whose frozen accept_expiry_blocks is positive and a Builder that announced
+	// support for it. Never an expiry: the chain derives that from the parameter.
+	// It follows the other fields in the signing projection and is left out of it
+	// when unset, so accepts without it keep their digest. An encoded zero is
+	// rejected.
+	AcceptHeight uint64 `protobuf:"varint,9,opt,name=accept_height,json=acceptHeight,proto3" json:"accept_height,omitempty"`
+	// The Worker states that it holds the complete order input: every part the
+	// Task Builder provides has arrived, its size and hash match the ticket and the
+	// order, and it is stored durably. Set only for a ticket that carries
+	// issue_height. It follows the other fields in the signing projection and is
+	// left out of it when unset, so accepts without it keep their digest. An
+	// encoded false is rejected.
+	InputHeld     bool `protobuf:"varint,10,opt,name=input_held,json=inputHeld,proto3" json:"input_held,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DispatchAcceptV1) Reset() {
@@ -2159,6 +2202,20 @@ func (x *DispatchAcceptV1) GetServiceSignature() []byte {
 		return x.ServiceSignature
 	}
 	return nil
+}
+
+func (x *DispatchAcceptV1) GetAcceptHeight() uint64 {
+	if x != nil {
+		return x.AcceptHeight
+	}
+	return 0
+}
+
+func (x *DispatchAcceptV1) GetInputHeld() bool {
+	if x != nil {
+		return x.InputHeld
+	}
+	return false
 }
 
 // DispatchRejectV1 defines the canonical DispatchRejectV1 fields.
@@ -2534,7 +2591,7 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"epoch_seed\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\tepochSeed\x12#\n" +
 	"\n" +
 	"session_id\x18\x04 \x01(\fB\x04\xc8\xf3\x18\x02R\tsessionId\x12%\n" +
-	"\x0eorder_sequence\x18\x05 \x01(\x04R\rorderSequence\"\x9e\t\n" +
+	"\x0eorder_sequence\x18\x05 \x01(\x04R\rorderSequence\"\xe3\t\n" +
 	"\x10DispatchTicketV1\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bchain_id\x18\x02 \x01(\tR\achainId\x12\x1d\n" +
@@ -2565,7 +2622,10 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"\x16sticky_anchor_sequence\x18\x16 \x01(\x04R\x14stickyAnchorSequence\x12(\n" +
 	"\x10sticky_run_count\x18\x17 \x01(\rR\x0estickyRunCount\x12@\n" +
 	"\x19builder_service_signature\x18\x19 \x01(\fB\x04\xc8\xf3\x18\x01R\x17builderServiceSignature\x12>\n" +
-	"\x1bservice_authorization_nonce\x18\x1b \x01(\x04R\x19serviceAuthorizationNonceJ\x04\b\x18\x10\x19J\x04\b\x1a\x10\x1bR\x0esticky_applied\"\x87\x03\n" +
+	"\x1bservice_authorization_nonce\x18\x1b \x01(\x04R\x19serviceAuthorizationNonce\x12!\n" +
+	"\fissue_height\x18\x1c \x01(\x04R\vissueHeight\x12 \n" +
+	"\fanswer_by_ms\x18\x1d \x01(\x04R\n" +
+	"answerByMsJ\x04\b\x18\x10\x19J\x04\b\x1a\x10\x1bR\x0esticky_applied\"\x87\x03\n" +
 	"\x11DispatchAttemptV1\x126\n" +
 	"\x14dispatch_ticket_hash\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\x12\x12\n" +
 	"\x04rank\x18\x02 \x01(\rR\x04rank\x125\n" +
@@ -2605,7 +2665,7 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"\x06rounds\x18\x12 \x03(\v2\x18.task.v1.DispatchRoundV1R\x06rounds\x126\n" +
 	"\x14dispatch_ticket_hash\x18\x13 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\x12@\n" +
 	"\x19builder_service_signature\x18\x14 \x01(\fB\x04\xc8\xf3\x18\x01R\x17builderServiceSignature\x12>\n" +
-	"\x1bservice_authorization_nonce\x18\x16 \x01(\x04R\x19serviceAuthorizationNonceJ\x04\b\x15\x10\x16\"\xf8\x02\n" +
+	"\x1bservice_authorization_nonce\x18\x16 \x01(\x04R\x19serviceAuthorizationNonceJ\x04\b\x15\x10\x16\"\xbc\x03\n" +
 	"\x10DispatchAcceptV1\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bchain_id\x18\x02 \x01(\tR\achainId\x12\x1d\n" +
@@ -2614,7 +2674,11 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"\x14dispatch_ticket_hash\x18\x05 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\x125\n" +
 	"\x06member\x18\x06 \x01(\v2\x1d.task.v1.CandidateMemberRefV1R\x06member\x12>\n" +
 	"\x1bservice_authorization_nonce\x18\a \x01(\x04R\x19serviceAuthorizationNonce\x121\n" +
-	"\x11service_signature\x18\b \x01(\fB\x04\xc8\xf3\x18\x01R\x10serviceSignature\"\xbe\x03\n" +
+	"\x11service_signature\x18\b \x01(\fB\x04\xc8\xf3\x18\x01R\x10serviceSignature\x12#\n" +
+	"\raccept_height\x18\t \x01(\x04R\facceptHeight\x12\x1d\n" +
+	"\n" +
+	"input_held\x18\n" +
+	" \x01(\bR\tinputHeld\"\xbe\x03\n" +
 	"\x10DispatchRejectV1\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bchain_id\x18\x02 \x01(\tR\achainId\x12\x1d\n" +
@@ -2645,14 +2709,15 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"$DISPATCH_ATTEMPT_OUTCOME_V1_REJECTED\x10\x02\x12'\n" +
 	"#DISPATCH_ATTEMPT_OUTCOME_V1_TIMEOUT\x10\x03\x12&\n" +
 	"\"DISPATCH_ATTEMPT_OUTCOME_V1_VOIDED\x10\x04\x12'\n" +
-	"#DISPATCH_ATTEMPT_OUTCOME_V1_REVOKED\x10\x05*\xa9\x02\n" +
+	"#DISPATCH_ATTEMPT_OUTCOME_V1_REVOKED\x10\x05*\xdb\x02\n" +
 	"\x16DispatchRejectReasonV1\x12)\n" +
 	"%DISPATCH_REJECT_REASON_V1_UNSPECIFIED\x10\x00\x12)\n" +
 	"%DISPATCH_REJECT_REASON_V1_NO_CAPACITY\x10\x01\x121\n" +
 	"-DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE\x10\x02\x12%\n" +
 	"!DISPATCH_REJECT_REASON_V1_EXPIRED\x10\x03\x12,\n" +
 	"(DISPATCH_REJECT_REASON_V1_INVALID_TICKET\x10\x04\x121\n" +
-	"-DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED\x10\x05*\x9c\x02\n" +
+	"-DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED\x10\x05\x120\n" +
+	",DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED\x10\x06*\x9c\x02\n" +
 	"\x13AdmitRejectReasonV1\x12&\n" +
 	"\"ADMIT_REJECT_REASON_V1_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bADMIT_REJECT_REASON_V1_NONE\x10\x01\x12-\n" +

@@ -1068,8 +1068,20 @@ type VerificationParamsV1 struct {
 	// Rule 1: distinct reference Verifiers that must agree before a bundle that
 	// matches its commitment but fails bundle checks 1-4 is a hard reject.
 	MaterialFaultMinReferences uint32 `protobuf:"varint,215,opt,name=material_fault_min_references,json=materialFaultMinReferences,proto3" json:"material_fault_min_references,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// V1 protocol: receipts that the winner Worker submits itself. Each of 230
+	// and 231 set to 0 keeps the earlier rule. They are framed in the params hash
+	// only when at least one of them is set, and frozen per task.
+	// The Task Builders' receipt window ends this many blocks before
+	// infer_deadline_height, that height included. After it the Worker may submit
+	// the receipt of every task class; a Task Builder still may as well. 0: no
+	// such window.
+	ReceiptWorkerWindowBlocks uint64 `protobuf:"varint,230,opt,name=receipt_worker_window_blocks,json=receiptWorkerWindowBlocks,proto3" json:"receipt_worker_window_blocks,omitempty"`
+	// Where the gateway share of the fee goes when the Worker submitted the
+	// receipt after the Task Builders' window, or recorded the order itself.
+	// 0: to the recording Task Builder, as before. 1: to the security fund.
+	UnsubmittedGatewayShareRule uint32 `protobuf:"varint,231,opt,name=unsubmitted_gateway_share_rule,json=unsubmittedGatewayShareRule,proto3" json:"unsubmitted_gateway_share_rule,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *VerificationParamsV1) Reset() {
@@ -1948,6 +1960,20 @@ func (x *VerificationParamsV1) GetMaterialFaultMinReferences() uint32 {
 	return 0
 }
 
+func (x *VerificationParamsV1) GetReceiptWorkerWindowBlocks() uint64 {
+	if x != nil {
+		return x.ReceiptWorkerWindowBlocks
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetUnsubmittedGatewayShareRule() uint32 {
+	if x != nil {
+		return x.UnsubmittedGatewayShareRule
+	}
+	return 0
+}
+
 // EvidenceLimitParamsV1 bounds evidence payloads and supported version catalogs.
 type EvidenceLimitParamsV1 struct {
 	state                                 protoimpl.MessageState `protogen:"open.v1"`
@@ -2775,8 +2801,29 @@ type DispatchParamsV1 struct {
 	// including takeover registration. Positive and at most 10800 blocks in V1;
 	// the Session freezes this policy. Compensation does not reauthorize orders.
 	MaxOrderLifetimeBlocks uint64 `protobuf:"varint,23,opt,name=max_order_lifetime_blocks,json=maxOrderLifetimeBlocks,proto3" json:"max_order_lifetime_blocks,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// How long an accept is good for, and how long after that the Worker may put
+	// the order on chain itself. Both are zero (the earlier rule: an accept is
+	// good until the record deadline and only Task Builders record it) or both
+	// positive; the Session freezes them. They are framed in the params hash only
+	// when at least one of them is set.
+	// An accept without accept_height keeps the earlier rule. One that carries it
+	// expires at min(accept_height + accept_expiry_blocks, record deadline).
+	AcceptExpiryBlocks uint64 `protobuf:"varint,24,opt,name=accept_expiry_blocks,json=acceptExpiryBlocks,proto3" json:"accept_expiry_blocks,omitempty"`
+	// The Worker may record the order after its accept expired and up to
+	// min(accept expiry + worker_record_window_blocks, record deadline,
+	// order_expire_height). The sum of both parameters is at most
+	// record_deadline_blocks.
+	WorkerRecordWindowBlocks uint64 `protobuf:"varint,25,opt,name=worker_record_window_blocks,json=workerRecordWindowBlocks,proto3" json:"worker_record_window_blocks,omitempty"`
+	// From which height an order is dispatched with an input attestation. Rows are
+	// in strictly increasing order of effective_height. The row of an order is the
+	// last one at or below max(earliest_submit_height, bound_change_height); an
+	// order before the first row is under mode 0. The chain, Task Builders and
+	// Workers read the current list, never the one a Session froze. Outside genesis
+	// rows are only appended, with notice; see docs/PHASE1_CONTRACT.md. The list is
+	// framed in the params hash only when it is not empty.
+	InputAttestationSchedule []*InputAttestationRowV1 `protobuf:"bytes,32,rep,name=input_attestation_schedule,json=inputAttestationSchedule,proto3" json:"input_attestation_schedule,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *DispatchParamsV1) Reset() {
@@ -2970,6 +3017,112 @@ func (x *DispatchParamsV1) GetMaxOrderLifetimeBlocks() uint64 {
 	return 0
 }
 
+func (x *DispatchParamsV1) GetAcceptExpiryBlocks() uint64 {
+	if x != nil {
+		return x.AcceptExpiryBlocks
+	}
+	return 0
+}
+
+func (x *DispatchParamsV1) GetWorkerRecordWindowBlocks() uint64 {
+	if x != nil {
+		return x.WorkerRecordWindowBlocks
+	}
+	return 0
+}
+
+func (x *DispatchParamsV1) GetInputAttestationSchedule() []*InputAttestationRowV1 {
+	if x != nil {
+		return x.InputAttestationSchedule
+	}
+	return nil
+}
+
+// InputAttestationRowV1 is one row of DispatchParamsV1.input_attestation_schedule.
+type InputAttestationRowV1 struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	EffectiveHeight uint64                 `protobuf:"varint,1,opt,name=effective_height,json=effectiveHeight,proto3" json:"effective_height,omitempty"`
+	// 0: no attestation. 1: a Worker may attest that it holds the order input.
+	// 2: only an accept that attests it can be recorded.
+	Mode uint32 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Largest number of passed-over members of an order that carry no statement of
+	// a second Task Builder. 0: not limited by this rule.
+	MaxUnwitnessedSkips uint32 `protobuf:"varint,3,opt,name=max_unwitnessed_skips,json=maxUnwitnessedSkips,proto3" json:"max_unwitnessed_skips,omitempty"`
+	// Largest distance between a ticket's issue_height and the height that records
+	// it for the attestation to count toward the inference deadline.
+	AttestedRecordLagBlocks uint64 `protobuf:"varint,4,opt,name=attested_record_lag_blocks,json=attestedRecordLagBlocks,proto3" json:"attested_record_lag_blocks,omitempty"`
+	// How far before the winner ticket's issue_height the dispatch of an order may
+	// have begun.
+	DispatchWalkMaxBlocks uint64 `protobuf:"varint,5,opt,name=dispatch_walk_max_blocks,json=dispatchWalkMaxBlocks,proto3" json:"dispatch_walk_max_blocks,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *InputAttestationRowV1) Reset() {
+	*x = InputAttestationRowV1{}
+	mi := &file_task_v1_params_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InputAttestationRowV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InputAttestationRowV1) ProtoMessage() {}
+
+func (x *InputAttestationRowV1) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_params_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InputAttestationRowV1.ProtoReflect.Descriptor instead.
+func (*InputAttestationRowV1) Descriptor() ([]byte, []int) {
+	return file_task_v1_params_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *InputAttestationRowV1) GetEffectiveHeight() uint64 {
+	if x != nil {
+		return x.EffectiveHeight
+	}
+	return 0
+}
+
+func (x *InputAttestationRowV1) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+func (x *InputAttestationRowV1) GetMaxUnwitnessedSkips() uint32 {
+	if x != nil {
+		return x.MaxUnwitnessedSkips
+	}
+	return 0
+}
+
+func (x *InputAttestationRowV1) GetAttestedRecordLagBlocks() uint64 {
+	if x != nil {
+		return x.AttestedRecordLagBlocks
+	}
+	return 0
+}
+
+func (x *InputAttestationRowV1) GetDispatchWalkMaxBlocks() uint64 {
+	if x != nil {
+		return x.DispatchWalkMaxBlocks
+	}
+	return 0
+}
+
 // PrefillCompensationV1 defines the canonical PrefillCompensationV1 fields.
 type PrefillCompensationV1 struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2981,7 +3134,7 @@ type PrefillCompensationV1 struct {
 
 func (x *PrefillCompensationV1) Reset() {
 	*x = PrefillCompensationV1{}
-	mi := &file_task_v1_params_proto_msgTypes[15]
+	mi := &file_task_v1_params_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2993,7 +3146,7 @@ func (x *PrefillCompensationV1) String() string {
 func (*PrefillCompensationV1) ProtoMessage() {}
 
 func (x *PrefillCompensationV1) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_params_proto_msgTypes[15]
+	mi := &file_task_v1_params_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3006,7 +3159,7 @@ func (x *PrefillCompensationV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrefillCompensationV1.ProtoReflect.Descriptor instead.
 func (*PrefillCompensationV1) Descriptor() ([]byte, []int) {
-	return file_task_v1_params_proto_rawDescGZIP(), []int{15}
+	return file_task_v1_params_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PrefillCompensationV1) GetResourceTier() uint32 {
@@ -3034,7 +3187,7 @@ type DispatchFaultPenaltyV1 struct {
 
 func (x *DispatchFaultPenaltyV1) Reset() {
 	*x = DispatchFaultPenaltyV1{}
-	mi := &file_task_v1_params_proto_msgTypes[16]
+	mi := &file_task_v1_params_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3046,7 +3199,7 @@ func (x *DispatchFaultPenaltyV1) String() string {
 func (*DispatchFaultPenaltyV1) ProtoMessage() {}
 
 func (x *DispatchFaultPenaltyV1) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_params_proto_msgTypes[16]
+	mi := &file_task_v1_params_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3059,7 +3212,7 @@ func (x *DispatchFaultPenaltyV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchFaultPenaltyV1.ProtoReflect.Descriptor instead.
 func (*DispatchFaultPenaltyV1) Descriptor() ([]byte, []int) {
-	return file_task_v1_params_proto_rawDescGZIP(), []int{16}
+	return file_task_v1_params_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DispatchFaultPenaltyV1) GetKind() v1.DispatchChallengeKindV1 {
@@ -3087,7 +3240,7 @@ type DispatchChallengeGasCapV1 struct {
 
 func (x *DispatchChallengeGasCapV1) Reset() {
 	*x = DispatchChallengeGasCapV1{}
-	mi := &file_task_v1_params_proto_msgTypes[17]
+	mi := &file_task_v1_params_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3099,7 +3252,7 @@ func (x *DispatchChallengeGasCapV1) String() string {
 func (*DispatchChallengeGasCapV1) ProtoMessage() {}
 
 func (x *DispatchChallengeGasCapV1) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_params_proto_msgTypes[17]
+	mi := &file_task_v1_params_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3112,7 +3265,7 @@ func (x *DispatchChallengeGasCapV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchChallengeGasCapV1.ProtoReflect.Descriptor instead.
 func (*DispatchChallengeGasCapV1) Descriptor() ([]byte, []int) {
-	return file_task_v1_params_proto_rawDescGZIP(), []int{17}
+	return file_task_v1_params_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DispatchChallengeGasCapV1) GetKind() v1.DispatchChallengeKindV1 {
@@ -3204,7 +3357,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\ak_stake\x18\t \x01(\rR\x06kStake\x127\n" +
 	"\x18candidate_weight_ppm_max\x18\n" +
 	" \x01(\rR\x15candidateWeightPpmMax\x12U\n" +
-	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xe3=\n" +
+	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xeb>\n" +
 	"\x14VerificationParamsV1\x12B\n" +
 	"\x1eworker_infer_timeout_slash_bps\x18\x01 \x01(\rR\x1aworkerInferTimeoutSlashBps\x12D\n" +
 	"\x1fresult_reveal_missing_slash_bps\x18\x04 \x01(\rR\x1bresultRevealMissingSlashBps\x125\n" +
@@ -3326,7 +3479,9 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x12material_lock_rule\x18\xc7\x01 \x01(\rR\x10materialLockRule\x12>\n" +
 	"\x1bmaterial_no_progress_blocks\x18\xc8\x01 \x01(\x04R\x18materialNoProgressBlocks\x12;\n" +
 	"\x19escalation_extensions_max\x18\xd6\x01 \x01(\rR\x17escalationExtensionsMax\x12B\n" +
-	"\x1dmaterial_fault_min_references\x18\xd7\x01 \x01(\rR\x1amaterialFaultMinReferences:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
+	"\x1dmaterial_fault_min_references\x18\xd7\x01 \x01(\rR\x1amaterialFaultMinReferences\x12@\n" +
+	"\x1creceipt_worker_window_blocks\x18\xe6\x01 \x01(\x04R\x19receiptWorkerWindowBlocks\x12D\n" +
+	"\x1eunsubmitted_gateway_share_rule\x18\xe7\x01 \x01(\rR\x1bunsubmittedGatewayShareRule:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
 	"\x15EvidenceLimitParamsV1\x12A\n" +
 	"\x1dmax_evidence_retention_blocks\x18\x02 \x01(\x04R\x1amaxEvidenceRetentionBlocks\x12Y\n" +
 	"*max_infer_evidence_commitments_per_receipt\x18\x03 \x01(\rR%maxInferEvidenceCommitmentsPerReceipt\x12J\n" +
@@ -3401,7 +3556,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x14commit_window_blocks\x18\n" +
 	" \x01(\x04R\x12commitWindowBlocks\x120\n" +
 	"\x14reveal_window_blocks\x18\v \x01(\x04R\x12revealWindowBlocks\x12E\n" +
-	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\xa1\r\n" +
+	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\xf0\x0e\n" +
 	"\x10DispatchParamsV1\x124\n" +
 	"\x16record_deadline_blocks\x18\x01 \x01(\x04R\x14recordDeadlineBlocks\x12D\n" +
 	"\x1fmax_dispatch_entries_per_record\x18\x02 \x01(\rR\x1bmaxDispatchEntriesPerRecord\x129\n" +
@@ -3426,7 +3581,16 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"(builder_compensation_account_min_balance\x18\x14 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R$builderCompensationAccountMinBalance\x12K\n" +
 	"\"dispatch_evidence_retention_blocks\x18\x15 \x01(\x04R\x1fdispatchEvidenceRetentionBlocks\x12T\n" +
 	"'worker_dispatch_contradiction_slash_bps\x18\x16 \x01(\rR#workerDispatchContradictionSlashBps\x129\n" +
-	"\x19max_order_lifetime_blocks\x18\x17 \x01(\x04R\x16maxOrderLifetimeBlocks:\x04\xe8\xa0\x1f\x01\"s\n" +
+	"\x19max_order_lifetime_blocks\x18\x17 \x01(\x04R\x16maxOrderLifetimeBlocks\x120\n" +
+	"\x14accept_expiry_blocks\x18\x18 \x01(\x04R\x12acceptExpiryBlocks\x12=\n" +
+	"\x1bworker_record_window_blocks\x18\x19 \x01(\x04R\x18workerRecordWindowBlocks\x12\\\n" +
+	"\x1ainput_attestation_schedule\x18  \x03(\v2\x1e.task.v1.InputAttestationRowV1R\x18inputAttestationSchedule:\x04\xe8\xa0\x1f\x01\"\x86\x02\n" +
+	"\x15InputAttestationRowV1\x12)\n" +
+	"\x10effective_height\x18\x01 \x01(\x04R\x0feffectiveHeight\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\rR\x04mode\x122\n" +
+	"\x15max_unwitnessed_skips\x18\x03 \x01(\rR\x13maxUnwitnessedSkips\x12;\n" +
+	"\x1aattested_record_lag_blocks\x18\x04 \x01(\x04R\x17attestedRecordLagBlocks\x127\n" +
+	"\x18dispatch_walk_max_blocks\x18\x05 \x01(\x04R\x15dispatchWalkMaxBlocks:\x04\xe8\xa0\x1f\x01\"s\n" +
 	"\x15PrefillCompensationV1\x12#\n" +
 	"\rresource_tier\x18\x01 \x01(\rR\fresourceTier\x12/\n" +
 	"\x06amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount:\x04\xe8\xa0\x1f\x01\"\x87\x01\n" +
@@ -3449,7 +3613,7 @@ func file_task_v1_params_proto_rawDescGZIP() []byte {
 	return file_task_v1_params_proto_rawDescData
 }
 
-var file_task_v1_params_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_task_v1_params_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_task_v1_params_proto_goTypes = []any{
 	(*TaskParamsV1)(nil),              // 0: task.v1.TaskParamsV1
 	(*TaskParamsMetaState)(nil),       // 1: task.v1.TaskParamsMetaState
@@ -3466,12 +3630,13 @@ var file_task_v1_params_proto_goTypes = []any{
 	(*TaskFeeParamsV1)(nil),           // 12: task.v1.TaskFeeParamsV1
 	(*ChallengeParamsV1)(nil),         // 13: task.v1.ChallengeParamsV1
 	(*DispatchParamsV1)(nil),          // 14: task.v1.DispatchParamsV1
-	(*PrefillCompensationV1)(nil),     // 15: task.v1.PrefillCompensationV1
-	(*DispatchFaultPenaltyV1)(nil),    // 16: task.v1.DispatchFaultPenaltyV1
-	(*DispatchChallengeGasCapV1)(nil), // 17: task.v1.DispatchChallengeGasCapV1
-	(*v1.Amount)(nil),                 // 18: shared.v1.Amount
-	(SessionFunderKindV1)(0),          // 19: task.v1.SessionFunderKindV1
-	(v1.DispatchChallengeKindV1)(0),   // 20: shared.v1.DispatchChallengeKindV1
+	(*InputAttestationRowV1)(nil),     // 15: task.v1.InputAttestationRowV1
+	(*PrefillCompensationV1)(nil),     // 16: task.v1.PrefillCompensationV1
+	(*DispatchFaultPenaltyV1)(nil),    // 17: task.v1.DispatchFaultPenaltyV1
+	(*DispatchChallengeGasCapV1)(nil), // 18: task.v1.DispatchChallengeGasCapV1
+	(*v1.Amount)(nil),                 // 19: shared.v1.Amount
+	(SessionFunderKindV1)(0),          // 20: task.v1.SessionFunderKindV1
+	(v1.DispatchChallengeKindV1)(0),   // 21: shared.v1.DispatchChallengeKindV1
 }
 var file_task_v1_params_proto_depIdxs = []int32{
 	2,  // 0: task.v1.TaskParamsV1.session:type_name -> task.v1.SessionParamsV1
@@ -3487,30 +3652,31 @@ var file_task_v1_params_proto_depIdxs = []int32{
 	13, // 10: task.v1.TaskParamsV1.challenge:type_name -> task.v1.ChallengeParamsV1
 	14, // 11: task.v1.TaskParamsV1.dispatch:type_name -> task.v1.DispatchParamsV1
 	3,  // 12: task.v1.TaskParamsV1.isolated_session:type_name -> task.v1.IsolatedSessionParamsV1
-	18, // 13: task.v1.SessionParamsV1.session_min_prefund:type_name -> shared.v1.Amount
-	19, // 14: task.v1.IsolatedSessionParamsV1.isolated_session_funder_types:type_name -> task.v1.SessionFunderKindV1
-	18, // 15: task.v1.IsolatedSessionParamsV1.isolated_session_admin_reserve:type_name -> shared.v1.Amount
-	18, // 16: task.v1.VerificationParamsV1.default_floor_tier_amount:type_name -> shared.v1.Amount
-	18, // 17: task.v1.VerificationParamsV1.audit_pool_target_reserve:type_name -> shared.v1.Amount
-	18, // 18: task.v1.VerificationParamsV1.audit_pool_auto_topup_max_per_block:type_name -> shared.v1.Amount
-	18, // 19: task.v1.VerificationParamsV1.audit_pool_treasury_min_reserve:type_name -> shared.v1.Amount
-	18, // 20: task.v1.TaskFeeParamsV1.max_reimbursement_per_tx:type_name -> shared.v1.Amount
-	18, // 21: task.v1.TaskFeeParamsV1.max_reimbursement_per_task:type_name -> shared.v1.Amount
-	18, // 22: task.v1.TaskFeeParamsV1.renewal_max_amount:type_name -> shared.v1.Amount
-	18, // 23: task.v1.ChallengeParamsV1.challenge_open_bond:type_name -> shared.v1.Amount
-	15, // 24: task.v1.DispatchParamsV1.prefill_compensation_by_model_tier:type_name -> task.v1.PrefillCompensationV1
-	16, // 25: task.v1.DispatchParamsV1.dispatch_fault_penalty_by_kind:type_name -> task.v1.DispatchFaultPenaltyV1
-	17, // 26: task.v1.DispatchParamsV1.dispatch_challenge_gas_cap_by_kind:type_name -> task.v1.DispatchChallengeGasCapV1
-	18, // 27: task.v1.DispatchParamsV1.builder_compensation_account_min_balance:type_name -> shared.v1.Amount
-	18, // 28: task.v1.PrefillCompensationV1.amount:type_name -> shared.v1.Amount
-	20, // 29: task.v1.DispatchFaultPenaltyV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
-	18, // 30: task.v1.DispatchFaultPenaltyV1.amount:type_name -> shared.v1.Amount
-	20, // 31: task.v1.DispatchChallengeGasCapV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
-	32, // [32:32] is the sub-list for method output_type
-	32, // [32:32] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	19, // 13: task.v1.SessionParamsV1.session_min_prefund:type_name -> shared.v1.Amount
+	20, // 14: task.v1.IsolatedSessionParamsV1.isolated_session_funder_types:type_name -> task.v1.SessionFunderKindV1
+	19, // 15: task.v1.IsolatedSessionParamsV1.isolated_session_admin_reserve:type_name -> shared.v1.Amount
+	19, // 16: task.v1.VerificationParamsV1.default_floor_tier_amount:type_name -> shared.v1.Amount
+	19, // 17: task.v1.VerificationParamsV1.audit_pool_target_reserve:type_name -> shared.v1.Amount
+	19, // 18: task.v1.VerificationParamsV1.audit_pool_auto_topup_max_per_block:type_name -> shared.v1.Amount
+	19, // 19: task.v1.VerificationParamsV1.audit_pool_treasury_min_reserve:type_name -> shared.v1.Amount
+	19, // 20: task.v1.TaskFeeParamsV1.max_reimbursement_per_tx:type_name -> shared.v1.Amount
+	19, // 21: task.v1.TaskFeeParamsV1.max_reimbursement_per_task:type_name -> shared.v1.Amount
+	19, // 22: task.v1.TaskFeeParamsV1.renewal_max_amount:type_name -> shared.v1.Amount
+	19, // 23: task.v1.ChallengeParamsV1.challenge_open_bond:type_name -> shared.v1.Amount
+	16, // 24: task.v1.DispatchParamsV1.prefill_compensation_by_model_tier:type_name -> task.v1.PrefillCompensationV1
+	17, // 25: task.v1.DispatchParamsV1.dispatch_fault_penalty_by_kind:type_name -> task.v1.DispatchFaultPenaltyV1
+	18, // 26: task.v1.DispatchParamsV1.dispatch_challenge_gas_cap_by_kind:type_name -> task.v1.DispatchChallengeGasCapV1
+	19, // 27: task.v1.DispatchParamsV1.builder_compensation_account_min_balance:type_name -> shared.v1.Amount
+	15, // 28: task.v1.DispatchParamsV1.input_attestation_schedule:type_name -> task.v1.InputAttestationRowV1
+	19, // 29: task.v1.PrefillCompensationV1.amount:type_name -> shared.v1.Amount
+	21, // 30: task.v1.DispatchFaultPenaltyV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
+	19, // 31: task.v1.DispatchFaultPenaltyV1.amount:type_name -> shared.v1.Amount
+	21, // 32: task.v1.DispatchChallengeGasCapV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
+	33, // [33:33] is the sub-list for method output_type
+	33, // [33:33] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_params_proto_init() }
@@ -3526,7 +3692,7 @@ func file_task_v1_params_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_params_proto_rawDesc), len(file_task_v1_params_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
