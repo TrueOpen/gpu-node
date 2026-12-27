@@ -204,6 +204,27 @@ func TestUnclaimedStickinessIsNoFault(t *testing.T) {
 	}
 }
 
+// The limits of stickiness were lowered between the draw and the record. A last
+// winner that was asked first and did not take the order is no fault, the order in
+// which the others were asked still counts.
+func TestClaimedStickinessOutlivesLoweredLimits(t *testing.T) {
+	for name, next := range map[string]uint32{"follows the claimed order": 0, "passes a member over": 1} {
+		t.Run(name, func(t *testing.T) {
+			x := newDraw(t, []uint32{2, next})
+			r := x.chain.record.Record
+			winner := x.order[2].OperatorAddress
+			r.StickyApplied, r.StickySnapshot = true, &taskv1.DispatchStickySnapshotV1{LastRecordWinner: &winner, AnchorSequence: 6, AnchorHeight: 100, RunCount: 9}
+			r.Rounds[0].Attempts[0].Rank, r.Rounds[0].Attempts[1].Rank = 0, 1+next
+			x.landDraw()
+			x.see()
+			_ = x.sweeps(201, 224)
+			if got := len(x.tx.requests()); got != int(next) {
+				t.Fatalf("%d challenges sent, want %d", got, next)
+			}
+		})
+	}
+}
+
 func (x *drawFixture) landDraw() {
 	x.tx.setLand(func(r txclient.Request) {
 		x.putChallenge([32]byte(r.MaterialDigest), chainclient.DispatchChallengeSnapshot{Kind: sharedv1.DispatchChallengeKindV1_DISPATCH_CHALLENGE_KIND_V1_DRAW, Status: omUpheld, ResolvedHeight: 205})

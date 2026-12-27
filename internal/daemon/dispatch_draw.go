@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -277,7 +278,14 @@ func (w *DrawWatcher) examine(ctx context.Context, c layout.DrawCase, height uin
 	if err != nil {
 		return err
 	}
-	check, err := dispatchwire.NewDrawCheck(w.cfg.ChainID, rec.Record, c.OrderSequence, pool, params.Draw)
+	draw := params.Draw
+	if rec.Record.GetStickyApplied() {
+		// A Builder draws with the limits of stickiness it knows, the chain holds
+		// the task to those of the block that records it. A change in between is
+		// not the Builder's doing: the claim is taken, the order it gives is not.
+		draw.StickyWindowBlocks, draw.StickyMaxOrders = math.MaxUint64, math.MaxUint32
+	}
+	check, err := dispatchwire.NewDrawCheck(w.cfg.ChainID, rec.Record, c.OrderSequence, pool, draw)
 	if err != nil {
 		return err
 	}
