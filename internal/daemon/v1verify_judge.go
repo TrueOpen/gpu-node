@@ -12,6 +12,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/diagnostics"
+	"github.com/TrueOpen/cortex/internal/modelmanifest"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 )
 
@@ -95,6 +96,9 @@ func (j V1Judge) Profile(ctx context.Context, modelID string, version uint32) er
 		}
 		if j.ChatTemplate != nil {
 			text, err := j.ChatTemplate(ctx, snap)
+			if modelmanifest.ChatTemplateUnusable(err) {
+				return fmt.Errorf("%w: model %s profile %d: %w", v1verify.ErrNotJudgeable, modelID, version, err)
+			}
 			if err != nil {
 				return fmt.Errorf("read the chat template of %s@%d: %w", modelID, version, err)
 			}
