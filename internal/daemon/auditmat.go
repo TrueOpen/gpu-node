@@ -82,6 +82,7 @@ func (c auditMaterialChain) ServiceKey(ctx context.Context, role, operator strin
 		prev, err := hex.DecodeString(snap.Previous.ServicePubkey)
 		if err == nil && len(prev) == 33 {
 			key.Previous, key.PreviousNonce, key.PreviousRetiredHeight = prev, snap.Previous.AuthorizationNonce, snap.Previous.RetiredHeight
+			key.PreviousRevoked = snap.Previous.Revoked
 		}
 	}
 	return key, nil

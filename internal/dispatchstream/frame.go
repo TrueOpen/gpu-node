@@ -31,6 +31,9 @@ const (
 	variantVerifyResultSubmitted variant = 16
 	variantAck                   variant = 17
 	variantKeepalive             variant = 18
+	// variantDispatchRecord is not handled yet: it belongs to neither direction,
+	// and a frame that carries it is refused like any unknown one.
+	variantDispatchRecord variant = 23
 )
 
 // Frame field numbers outside the oneof.

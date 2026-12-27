@@ -20,7 +20,7 @@ import (
 // descriptorSHA256 pins the exact bytes the bindings were generated from.
 //
 // It is `buf build` (buf v1.71.0, the version wire's contract workflow pins)
-// of TrueOpen/wire main at ff745bd3b5d3, the commit go.mod pins. It is not a
+// of TrueOpen/wire#106 at 0169c9ad028c, the commit go.mod pins. It is not a
 // release tag; see proto/CHAIN_BINDINGS.md.
 //
 // Predecessors built with the same toolchain, which is how a digest change can
@@ -28,12 +28,12 @@ import (
 // a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c, and the
 // v0.6.3 release 603bb7e86042 to
 // 5b46a8a041992811e6cf2be799d41bddf12856c03f268382bc72b14dddab18be.
-const descriptorSHA256 = "43e9a6eeffd1bead5ffc6f29917b999f809f379a70e7bb7e1c2633cb91cdea9b"
+const descriptorSHA256 = "8696dd5c527f066ab80278a198a2d9c0f91db6fb53554510fc26f576cfa81583"
 
 // nexusFiles are the nexus/v1 contracts Cortex is a client of: the ingress
 // (connect-go) and the audit material plane (C4, connect-go). Their imports
-// (dispatch, sdk_auth) follow transitively. builder_sync and shield_relay are
-// Builder-side contracts Cortex is not a party to.
+// (dispatch, sdk_auth) follow transitively. builder_sync, audit_replica and
+// shield_relay are Builder-side contracts Cortex is not a party to.
 var nexusFiles = []string{
 	"nexus/v1/audit_material.proto",
 	"nexus/v1/ingress.proto",

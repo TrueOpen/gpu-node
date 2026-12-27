@@ -590,6 +590,19 @@ func TestPreviousBuilderKeyIsAcceptedOnlyBeforeItsRetirement(t *testing.T) {
 	}
 }
 
+func TestPreviousBuilderKeyEnding(t *testing.T) {
+	newPriv, _ := secp256k1.GeneratePrivateKey()
+	for revoked, want := range map[bool]int{false: 1, true: 0} {
+		f := newFixture(t)
+		name := "BUILDER/" + f.task.Builder
+		f.chain.keys[name] = ServiceKey{Current: newPriv.PubKey().SerializeCompressed(), CurrentNonce: 10, CurrentActive: true,
+			Previous: f.chain.keys[name].Current, PreviousNonce: 9, PreviousRetiredHeight: 101, PreviousRevoked: revoked}
+		if err := f.step(); (err == nil) != (want == 1) || f.heldReceipts() != want {
+			t.Fatalf("revoked %v: %d receipts held, want %d (%v)", revoked, f.heldReceipts(), want, err)
+		}
+	}
+}
+
 // Every Task Builder refuses the bundle: the Worker keeps the upload open with a growing wait (the
 // bundle is not resent every retry interval) and still gets a receipt later.
 func TestBundleRefusedByEveryTaskBuilderIsRetriedWithBackoff(t *testing.T) {

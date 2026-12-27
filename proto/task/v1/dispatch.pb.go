@@ -2071,8 +2071,15 @@ type DispatchAcceptV1 struct {
 	Member                    *CandidateMemberRefV1  `protobuf:"bytes,6,opt,name=member,proto3" json:"member,omitempty"`
 	ServiceAuthorizationNonce uint64                 `protobuf:"varint,7,opt,name=service_authorization_nonce,json=serviceAuthorizationNonce,proto3" json:"service_authorization_nonce,omitempty"`
 	ServiceSignature          []byte                 `protobuf:"bytes,8,opt,name=service_signature,json=serviceSignature,proto3" json:"service_signature,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Committed height the Worker read when it signed; set only for a Session
+	// whose frozen accept_expiry_blocks is positive and a Builder that announced
+	// support for it. Never an expiry: the chain derives that from the parameter.
+	// It follows the other fields in the signing projection and is left out of it
+	// when unset, so accepts without it keep their digest. An encoded zero is
+	// rejected.
+	AcceptHeight  uint64 `protobuf:"varint,9,opt,name=accept_height,json=acceptHeight,proto3" json:"accept_height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DispatchAcceptV1) Reset() {
@@ -2159,6 +2166,13 @@ func (x *DispatchAcceptV1) GetServiceSignature() []byte {
 		return x.ServiceSignature
 	}
 	return nil
+}
+
+func (x *DispatchAcceptV1) GetAcceptHeight() uint64 {
+	if x != nil {
+		return x.AcceptHeight
+	}
+	return 0
 }
 
 // DispatchRejectV1 defines the canonical DispatchRejectV1 fields.
@@ -2605,7 +2619,7 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"\x06rounds\x18\x12 \x03(\v2\x18.task.v1.DispatchRoundV1R\x06rounds\x126\n" +
 	"\x14dispatch_ticket_hash\x18\x13 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\x12@\n" +
 	"\x19builder_service_signature\x18\x14 \x01(\fB\x04\xc8\xf3\x18\x01R\x17builderServiceSignature\x12>\n" +
-	"\x1bservice_authorization_nonce\x18\x16 \x01(\x04R\x19serviceAuthorizationNonceJ\x04\b\x15\x10\x16\"\xf8\x02\n" +
+	"\x1bservice_authorization_nonce\x18\x16 \x01(\x04R\x19serviceAuthorizationNonceJ\x04\b\x15\x10\x16\"\x9d\x03\n" +
 	"\x10DispatchAcceptV1\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bchain_id\x18\x02 \x01(\tR\achainId\x12\x1d\n" +
@@ -2614,7 +2628,8 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"\x14dispatch_ticket_hash\x18\x05 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\x125\n" +
 	"\x06member\x18\x06 \x01(\v2\x1d.task.v1.CandidateMemberRefV1R\x06member\x12>\n" +
 	"\x1bservice_authorization_nonce\x18\a \x01(\x04R\x19serviceAuthorizationNonce\x121\n" +
-	"\x11service_signature\x18\b \x01(\fB\x04\xc8\xf3\x18\x01R\x10serviceSignature\"\xbe\x03\n" +
+	"\x11service_signature\x18\b \x01(\fB\x04\xc8\xf3\x18\x01R\x10serviceSignature\x12#\n" +
+	"\raccept_height\x18\t \x01(\x04R\facceptHeight\"\xbe\x03\n" +
 	"\x10DispatchRejectV1\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bchain_id\x18\x02 \x01(\tR\achainId\x12\x1d\n" +

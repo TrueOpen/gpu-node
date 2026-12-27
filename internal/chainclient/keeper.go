@@ -447,6 +447,7 @@ func serviceKeySnapshotFromWire(binding *hubv1.CurrentServiceKeyViewV1) (Service
 			ServicePubkey:      hex.EncodeToString(binding.PreviousServicePubkey),
 			AuthorizationNonce: binding.GetPreviousServiceAuthorizationNonce(),
 			RetiredHeight:      binding.GetPreviousRetiredHeight(),
+			Revoked:            binding.GetPreviousKeyRevoked(),
 		}
 	}
 	return snapshot, nil
