@@ -182,6 +182,11 @@ type DispatcherConfig struct {
 	// (rescueMargin).
 	ReceiptRescueMarginBlocks uint64
 
+	// OutputConfirmation returns the dispatching Builder's stored confirmation
+	// of a ticket's output, nil when there is none. Nil: receipts are
+	// self-submitted without it.
+	OutputConfirmation func(ctx context.Context, rec layout.DispatchRecord) (*builderclient.StorageConfirmation, error)
+
 	// Evidence retires the evidence scope of a never-recorded ticket at GC
 	// (S6). Nil: store rows only.
 	Evidence DispatchEvidenceDropper

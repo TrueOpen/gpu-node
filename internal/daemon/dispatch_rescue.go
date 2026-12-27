@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
+	"github.com/TrueOpen/cortex/internal/evidence"
 	"github.com/TrueOpen/cortex/internal/nodewire"
+	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	"github.com/TrueOpen/cortex/internal/txclient"
 )
@@ -126,6 +129,7 @@ func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord
 	if err != nil {
 		return txclient.Observation{}, err
 	}
+	msg.OutputConfirmation = d.rescueConfirmation(ctx, rec, receipt)
 	payload, err := txclient.MarshalMessage(txclient.MsgSubmitInferReceipt, msg)
 	if err != nil {
 		return txclient.Observation{}, err
@@ -138,6 +142,69 @@ func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord
 		CallerRetries:  true,
 		MaterialDigest: codec.HashWithDomain("TRUEOPEN_INFER_RECEIPT_SELF_RESCUE_V1", []byte(taskID), payload),
 	})
+}
+
+// ReceiptWaitReader reports whether a self-submitted receipt of the task waits
+// for the recording Builder's check (receipt_pending_blocks in the parameters
+// frozen for it).
+type ReceiptWaitReader interface {
+	TaskReceiptWaits(ctx context.Context, taskID string) (bool, error)
+}
+
+var _ ReceiptWaitReader = (*chainclient.KeeperABCIClient)(nil)
+
+// rescueConfirmation is the dispatching Builder's confirmation that it stored
+// the output, for a receipt that will wait for that Builder's check. It is only
+// an addition: whatever keeps it from being read, the receipt goes out without it.
+func (d *Dispatcher) rescueConfirmation(ctx context.Context, rec layout.DispatchRecord, receipt builderclient.SignedInferReceipt) *txclient.OutputStorageConfirmationMessage {
+	reader, ok := d.cfg.Chain.(ReceiptWaitReader)
+	if !ok || d.cfg.OutputConfirmation == nil {
+		return nil
+	}
+	waits, err := reader.TaskReceiptWaits(ctx, hex.EncodeToString(rec.TaskID[:]))
+	if err != nil {
+		d.cfg.Logger.Warn("receipt self-rescue without the output confirmation: the task's parameters are not readable", "ticket", rec.TicketHash.String(), "error", err)
+		return nil
+	}
+	if !waits {
+		return nil
+	}
+	c, err := d.cfg.OutputConfirmation(ctx, rec)
+	if err != nil {
+		d.cfg.Logger.Warn("receipt self-rescue without the output confirmation", "ticket", rec.TicketHash.String(), "error", err)
+		return nil
+	}
+	if c == nil || c.SizeBytes != receipt.OutputSizeBytes || c.Key.ContentHash != receipt.OutputHash ||
+		c.ServiceAuthorizationNonce == 0 || c.RetentionUntilHeight == 0 || len(c.Signature) != 64 {
+		return nil
+	}
+	return &txclient.OutputStorageConfirmationMessage{ServiceAuthorizationNonce: txclient.ProtoUint64(c.ServiceAuthorizationNonce),
+		RetentionUntilHeight: txclient.ProtoUint64(c.RetentionUntilHeight), ServiceSignature: txclient.ProtoBytes(hex.EncodeToString(c.Signature))}
+}
+
+// storedOutputConfirmation reads the confirmation the infer executor checked
+// and kept in the ticket's evidence scope.
+func storedOutputConfirmation(ev *evidence.Store) func(context.Context, layout.DispatchRecord) (*builderclient.StorageConfirmation, error) {
+	if ev == nil {
+		return nil
+	}
+	return func(ctx context.Context, rec layout.DispatchRecord) (*builderclient.StorageConfirmation, error) {
+		p := &evidenceWorkerPersistence{evidence: ev, taskHash: codec.Hash(rec.TaskHash),
+			evidenceKey: codec.Hash(layout.DispatchEvidenceScope(rec.TaskHash, rec.TicketHash))}
+		records, err := p.StorageConfirmations(ctx, hex.EncodeToString(rec.TaskID[:]))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range records {
+			if c := r.Confirmation; c != nil && c.Key.Kind == builderclient.DataKindOutput && c.BuilderOperator == rec.Builder {
+				return c, nil
+			}
+		}
+		return nil, nil
+	}
 }
 
 // inferReceiptRescueMessage maps the signed receipt onto task.v1

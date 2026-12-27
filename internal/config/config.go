@@ -1461,6 +1461,12 @@ func (t TxConfig) GasPriceRat() *big.Rat {
 // is the recommended value.
 const MinFastJoinLookbackBlocks = 7200
 
+// MinEvidenceRetentionBlocks is the smallest artifacts.minimum_retention_blocks:
+// the longest time the chain lets a receipt wait for the recording Builder's
+// check (receipt_pending_blocks). The material of such a task is asked for only
+// after that wait.
+const MinEvidenceRetentionBlocks = 43200
+
 // DefaultSupportCheckIntervalMS is keeper.support_check_interval_ms when the
 // file leaves it out.
 const DefaultSupportCheckIntervalMS = 60_000
@@ -2438,6 +2444,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Artifacts.MinimumRetentionBlocks == 0 {
 		c.Artifacts.MinimumRetentionBlocks = 100800
+	}
+	if c.Artifacts.MinimumRetentionBlocks < MinEvidenceRetentionBlocks {
+		problems = append(problems, fmt.Sprintf("artifacts.minimum_retention_blocks must be at least %d", MinEvidenceRetentionBlocks))
 	}
 	if c.Keeper.SupportCheckIntervalMS > DefaultSupportCheckIntervalMS {
 		problems = append(problems, fmt.Sprintf("keeper.support_check_interval_ms must be at most %d", DefaultSupportCheckIntervalMS))
