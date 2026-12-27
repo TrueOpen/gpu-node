@@ -747,6 +747,11 @@ type DispatchConfig struct {
 	// refuse such an input INVALID_TICKET, which no one counts, instead of
 	// accepting it and timing out on it.
 	OfferInputCheckOff bool `yaml:"offer_input_check_off"`
+	// UnrecordedDeliveryLimitOff turns off the bound on output sent to a
+	// Builder before the order's record is on chain. On by default: above the
+	// bound an order is still accepted and generated, and its output is sent
+	// once the chain has recorded it.
+	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
 	// InlineInputMaxBytes is the largest order input this node takes inline
 	// in a dispatch offer (wire DispatchOfferV1.inline_input), so that a text
 	// order starts without a separate input read. 0, the default, takes
@@ -1397,6 +1402,9 @@ func (t PeerTLSConfig) Enabled() bool {
 // made every wait of a Verifier seat run out on a commit that was already in a block.
 const DefaultTxPollAttempts = 300
 
+// MaxTxRebroadcastBlocks bounds tx.rebroadcast_blocks.
+const MaxTxRebroadcastBlocks = 100
+
 type TxConfig struct {
 	Enabled      bool   `yaml:"enabled"`
 	MaxFeeAmount uint64 `yaml:"max_fee_amount"`
@@ -1409,7 +1417,16 @@ type TxConfig struct {
 	// cover how far the configured node can run behind the chain head: the node shows an
 	// included transaction only once it has executed its block.
 	PollAttempts int    `yaml:"poll_attempts"`
-	GasLimit     uint64 `yaml:"gas_limit"`
+	// RebroadcastBlocks is how many blocks a broadcast transaction that is in no block yet is
+	// waited for before the same signed bytes are sent again. Left out or 0, it is 5.
+	RebroadcastBlocks uint64 `yaml:"rebroadcast_blocks"`
+	// SharedSequences lets every path of this process that signs as one account take its sequence
+	// from one place, and have several transactions of the account in flight. Off (the default),
+	// each path reads the account from the node and a seat's transactions go one at a time.
+	// Another process that signs as the same account (cortexctl) is not covered: do not run one
+	// next to the node.
+	SharedSequences bool   `yaml:"shared_sequences"`
+	GasLimit        uint64 `yaml:"gas_limit"`
 	// GasPrice is fee_denom per unit of gas, a plain decimal (e.g. "0.005"): the least price a
 	// transaction pays. Every transaction pays its gas limit (its simulated gas with margin) ×
 	// max(gas_price, the node's minimum-gas-prices read from /cosmos/base/node/v1beta1/config),
@@ -2562,6 +2579,9 @@ func (c *Config) Validate() error {
 			}
 			if c.Tx.PollAttempts <= 0 {
 				problems = append(problems, "tx.poll_attempts must be above 0 (leave it out for the default)")
+			}
+			if c.Tx.RebroadcastBlocks > MaxTxRebroadcastBlocks {
+				problems = append(problems, fmt.Sprintf("tx.rebroadcast_blocks must be at most %d: past that a lost transaction can miss its window", MaxTxRebroadcastBlocks))
 			}
 		}
 		// Narrowed from "the whole feature is frozen" to "the deadline-risk

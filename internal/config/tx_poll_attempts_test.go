@@ -58,3 +58,30 @@ func TestExampleConfigsKeepTheTxPollWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestTxRebroadcastBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want uint64
+	}{{"", 0}, {"tx:\n  rebroadcast_blocks: 12\n", 12}} {
+		cfg, err := LoadFileWithOverrides(writeConfig(t, txPollAttemptsBase+tc.yaml), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Tx.RebroadcastBlocks != tc.want {
+			t.Fatalf("tx.rebroadcast_blocks = %d, want %d (0 is the broadcaster's default)", cfg.Tx.RebroadcastBlocks, tc.want)
+		}
+	}
+}
+
+func TestTxSharedSequences(t *testing.T) {
+	for yaml, want := range map[string]bool{"": false, "tx:\n  shared_sequences: true\n": true} {
+		cfg, err := LoadFileWithOverrides(writeConfig(t, txPollAttemptsBase+yaml), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Tx.SharedSequences != want {
+			t.Fatalf("tx.shared_sequences = %v with %q, want %v", cfg.Tx.SharedSequences, yaml, want)
+		}
+	}
+}

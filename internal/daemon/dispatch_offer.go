@@ -821,15 +821,19 @@ func (d *Dispatcher) accept(ctx context.Context, enq DispatchEnqueuer, rec layou
 		return err
 	}
 	need := d.liab.stagedNeed(rec.TicketHash)
+	deliverNow := d.unrecorded.admit(rec)
 	stored, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
 		r.State, r.Accept, r.AcceptDigest = layout.DispatchAccepted, raw, layout.StoredHash(digest)
 		if need != nil {
 			r.LiabilityNeed = need.String()
 		}
+		r.DeliverAfterRecord = !deliverNow
 		return nil
 	})
 	if err == nil {
 		d.liab.accepted(rec.TicketHash, d.cfg.Now())
+	} else {
+		d.unrecorded.drop(rec.TicketHash)
 	}
 	if errors.Is(err, layout.ErrConflict) {
 		if rerr := d.releaseLease(ctx, rec.TicketHash); rerr != nil {
@@ -842,7 +846,8 @@ func (d *Dispatcher) accept(ctx context.Context, enq DispatchEnqueuer, rec layou
 		return builderclient.Retryable(fmt.Errorf("persist accept: %w", err))
 	}
 	d.cfg.Handraise.Notify() // W4: one slot fewer; the standing handraise re-signs
-	d.cfg.Logger.Info("dispatch ticket accepted", "builder", rec.Builder, "ticket", rec.TicketHash.String(), "task_hash", rec.TaskHash.String())
+	d.cfg.Logger.Info("dispatch ticket accepted", "builder", rec.Builder, "ticket", rec.TicketHash.String(), "task_hash", rec.TaskHash.String(),
+		"deliver_after_record", stored.DeliverAfterRecord)
 	return d.sendAccept(ctx, enq, stored)
 }
 

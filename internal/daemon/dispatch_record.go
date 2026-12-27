@@ -256,6 +256,7 @@ func (d *Dispatcher) applyRecord(ctx context.Context, rec layout.DispatchRecord,
 			return builderclient.Retryable(fmt.Errorf("record ticket %s: %w", rec.TicketHash, err))
 		}
 		d.liab.recorded(rec.TicketHash, rec.RecordedHeight)
+		d.unrecorded.recorded(ctx, rec)
 		d.cfg.Logger.Info("dispatch recorded", "ticket", rec.TicketHash.String(), "recorded_height", rec.RecordedHeight, "infer_deadline_height", rec.InferDeadlineHeight)
 		if rec.FalseNotice {
 			d.cfg.Logger.Warn("REJECTED notice for a ticket the chain recorded", "alert", AlertDispatchFalseNotice,

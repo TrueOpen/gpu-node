@@ -154,6 +154,9 @@ type latencyConn struct {
 	acked    chan uint64
 	cursor   atomic.Uint64
 	done     chan struct{}
+	// silent drops the acks of business frames: the Builder sends the Cortex
+	// nothing but what the test pushes.
+	silent atomic.Bool
 
 	// Per-order telemetry reset before each measured dispatch.
 	downlinkOffers     atomic.Int64
@@ -293,10 +296,12 @@ func (s *latencyBuilderServer) DispatchStream(ctx context.Context, st *connect.B
 				}
 				business = f
 			}
-			select {
-			case c.outPipe <- delayedFrame{deliverAt: time.Now().Add(s.oneWay()), frame: reply}:
-			case <-c.done:
-				return
+			if business == nil || !c.silent.Load() {
+				select {
+				case c.outPipe <- delayedFrame{deliverAt: time.Now().Add(s.oneWay()), frame: reply}:
+				case <-c.done:
+					return
+				}
 			}
 			if business != nil {
 				select {
@@ -414,12 +419,26 @@ func newTimedInferExecutor(st *store.Store) *timedInferExecutor {
 	}
 }
 
+// RunInfer records when it was called, once the ticket's input is marked
+// committed. startCommittedInput wakes the runner before it records
+// InputCommitted, so the call can come first; it waits for the mark, since a
+// plain failure would be retried only after the default RetryDelay of a minute.
 func (e *timedInferExecutor) RunInfer(ctx context.Context, _ codec.Hash, task store.InferTask) (store.InferTask, bool, error) {
-	rec, err := layout.GetDispatchRecord(ctx, e.st, layout.StoredHash(task.DispatchTicketHash))
-	if err != nil || !rec.InputCommitted {
-		return task, false, fmt.Errorf("input of ticket %s not committed: %v", task.DispatchTicketHash, err)
-	}
 	now := time.Now()
+	for {
+		rec, err := layout.GetDispatchRecord(ctx, e.st, layout.StoredHash(task.DispatchTicketHash))
+		if err != nil {
+			return task, false, fmt.Errorf("read the record of ticket %s: %w", task.DispatchTicketHash, err)
+		}
+		if rec.InputCommitted {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return task, false, fmt.Errorf("input of ticket %s not committed: %w", task.DispatchTicketHash, ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
 	ticketHex := task.DispatchTicketHash.String()
 	e.mu.Lock()
 	if _, exists := e.started[ticketHex]; !exists {
@@ -713,7 +732,9 @@ func benchPayload(size int, seq uint64) []byte {
 // store), the inference executor only records its start, and the link is
 // shapedLink on loopback. "Off" is the same binary with the node's inline
 // bound at what the offer does not carry, not the code before this change.
-// Each figure is the mean of benchRuns consecutive orders.
+// Each figure is the mean of benchRuns consecutive orders. The figures are
+// logged, not compared: under load the processing time varies by more than the
+// round trip that inline input saves.
 func TestDispatchInlineHandshakeTimings(t *testing.T) {
 	const benchRuns = 5
 	srv := startLatencyBuilderServer(t)
@@ -759,8 +780,15 @@ func TestDispatchInlineHandshakeTimings(t *testing.T) {
 		onAccept, onEngine := mean(dispatch.RecommendedInlineInputMaxBytes)
 		t.Logf("[BENCH %s] mean of %d: inline OFF dispatch->accept=%v dispatch->engine=%v | inline ON dispatch->accept=%v dispatch->engine=%v",
 			tc.name, benchRuns, offAccept, offEngine, onAccept, onEngine)
-		if tc.rtt > 0 && onEngine >= offEngine {
-			t.Fatalf("%s: with inline input the engine started after %v, without it after %v", tc.name, onEngine, offEngine)
-		}
+	}
+
+	// What saves the round trip: the engine starts on the offer alone. Checked by
+	// a Builder that sends nothing after it, not even the ack of the accept; the
+	// figures above depend on the machine and are only logged. This is the last
+	// order, since the accept stays unacked.
+	conn.silent.Store(true)
+	seq++
+	if s := runSingleOrderSample(t, w, conn, seq, benchPayload(2208, seq), dispatch.RecommendedInlineInputMaxBytes, 256<<10); s.inputRequests != 0 || s.inputResponses != 0 {
+		t.Fatalf("silent Builder, inline on: sample = %+v, want no input request", s)
 	}
 }

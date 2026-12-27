@@ -58,6 +58,14 @@ func (r *Runtime) SetAuditMaterialObserver(fn func(context.Context, chainclient.
 	r.auditMaterialObserver.fn.Store(&fn)
 }
 
+// SetTaskSettledObserver registers the handler of EventTaskSettled.
+func (r *Runtime) SetTaskSettledObserver(fn func(context.Context, chainclient.KeeperEvent) error) {
+	if r == nil || r.taskSettledObserver == nil || fn == nil {
+		return
+	}
+	r.taskSettledObserver.fn.Store(&fn)
+}
+
 // Defaults of the event-driven loop.
 const (
 	defaultAuditMaterialPoll      = 2 * time.Second

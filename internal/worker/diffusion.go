@@ -212,6 +212,14 @@ func (w *Worker) handleDiffusionAssignment(ctx context.Context, event chainclien
 		}
 	}
 
+	// Nothing of a paused order leaves this node: the file stays held and the
+	// attempt is run again when the record is on chain.
+	if state, err := w.deliveryState(ctx, event); err != nil {
+		return InferResult{}, fmt.Errorf("read dispatch delivery state: %w", err)
+	} else if state.Paused {
+		return InferResult{}, fmt.Errorf("%w: %s", ErrDeliveryPaused, state.Reason)
+	}
+
 	// Inline media relay is a best-effort zero-chain-wait acceleration path. It runs beside
 	// the receipt path, never in front of it: the upload has its own short deadline and its
 	// outcome is only traced, so a slow or unreachable Builder cannot delay the receipt.

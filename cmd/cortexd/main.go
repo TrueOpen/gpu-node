@@ -569,6 +569,10 @@ func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *da
 			state.PanelDuties = &observability.PanelDutiesState{Open: p.Open, Max: p.Max, SkippedHandraises: p.SkippedHandraises}
 		}
 		state.ProfileTokenizers, state.VocabularyUnknownIDFallbacks, state.TokenizerWarmupRefusals = profileTokenizerMetrics(rt)
+		if rt.TxSequences != nil {
+			gaveUp := rt.TxSequences.GaveUp()
+			state.SequenceWaitsGivenUp = &gaveUp
+		}
 		if rt.Store != nil && rt.Dispatch != nil {
 			answers, err := layout.DispatchAnswerCounts(ctx, rt.Store)
 			if err != nil {
@@ -1127,6 +1131,7 @@ func newTaskRunnerWithDiffusion(cfg config.Config, rt *daemon.Runtime, diffusion
 			return nil, err
 		}
 		link.Bind(plane)
+		rt.SetTaskSettledObserver(plane.ObserveSettled)
 	}
 	return runner, nil
 }
