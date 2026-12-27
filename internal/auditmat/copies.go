@@ -104,6 +104,9 @@ func (s *Service) offerRound(ctx context.Context, task TaskRef, m *taskv1.Materi
 	}
 	var errs []error
 	for _, builder := range builders {
+		if s.isSlow(builder) {
+			continue // the next round offers it again
+		}
 		if err := s.offerTo(ctx, builder, task, m, nonce); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", builder, err))
 		}
@@ -117,17 +120,13 @@ func (s *Service) offerRound(ctx context.Context, task TaskRef, m *taskv1.Materi
 // offerTo asks one Task Builder for a ticket for exactly the locked envelope
 // and uploads it only when the Task Builder wants it.
 func (s *Service) offerTo(ctx context.Context, builder string, task TaskRef, m *taskv1.MaterialLockState, nonce uint64) error {
-	client, err := s.builders.AuditMaterialClient(ctx, builder)
-	if err != nil {
-		return err
-	}
 	req := &nexusv1.AuditUploadTicketRequestV1{SchemaVersion: 1, ChainId: s.cfg.ChainID, TaskId: task.TaskID[:], WorkerOperatorAddress: s.cfg.WorkerOperator,
 		BundleCipherSha256: m.GetBundleHash(), BundleSizeBytes: m.GetSizeBytes(), IsReupload: m.GetReuploadUsed(),
 		IssuedUnixMs: uint64(s.cfg.Now().UnixMilli()), ServiceAuthorizationNonce: nonce}
 	if err := s.signed(ctx, req, func(b []byte) { req.ServiceSignature = b }); err != nil {
 		return err
 	}
-	ticket, err := client.IssueAuditUploadTicket(ctx, connect.NewRequest(req))
+	client, ticket, err := s.ticket(ctx, builder, req)
 	switch connect.CodeOf(err) {
 	case connect.CodeAlreadyExists, connect.CodeFailedPrecondition:
 		if err != nil {
@@ -142,23 +141,23 @@ func (s *Service) offerTo(ctx context.Context, builder string, task TaskRef, m *
 		return err
 	}
 	defer key.Zero()
-	if err := s.put(ctx, ticket.Msg, envelope); err != nil {
+	if err := s.put(ctx, builder, ticket, envelope); err != nil {
 		return err
 	}
 	keyBytes := key.Bytes()
 	defer auditmaterial.ZeroBytes(keyBytes)
 	confirm := &nexusv1.AuditUploadConfirmRequestV1{SchemaVersion: 1, ChainId: s.cfg.ChainID, TaskId: task.TaskID[:], WorkerOperatorAddress: s.cfg.WorkerOperator,
-		UploadNonce: ticket.Msg.GetUploadNonce(), AuditKey: keyBytes, IssuedUnixMs: uint64(s.cfg.Now().UnixMilli()), ServiceAuthorizationNonce: nonce,
+		UploadNonce: ticket.GetUploadNonce(), AuditKey: keyBytes, IssuedUnixMs: uint64(s.cfg.Now().UnixMilli()), ServiceAuthorizationNonce: nonce,
 		KeyServiceEndpoint: s.cfg.KeyServiceEndpoint, KeyServiceTlsCertSha256: append([]byte(nil), s.cfg.KeyServiceCertSHA256[:]...)}
 	if err := s.signed(ctx, confirm, func(b []byte) { confirm.ServiceSignature = b }); err != nil {
 		return err
 	}
-	out, err := client.ConfirmAuditMaterialUpload(ctx, connect.NewRequest(confirm))
+	out, err := s.confirm(ctx, builder, client, confirm, len(envelope))
 	auditmaterial.ZeroBytes(confirm.AuditKey)
 	if err != nil {
 		return err
 	}
-	if item := out.Msg.GetFailedCheckItem(); item != 0 {
+	if item := out.GetFailedCheckItem(); item != 0 {
 		return fmt.Errorf("refused the copy (check %d)", item)
 	}
 	s.cfg.Log.Info("audit material copy uploaded to another Task Builder", "task", fmt.Sprintf("%x", task.TaskID), "builder", builder)

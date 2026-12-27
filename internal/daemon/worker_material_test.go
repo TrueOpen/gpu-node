@@ -168,3 +168,36 @@ func TestPublishedMaterialEndpointIsCompared(t *testing.T) {
 	keeper.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
 	check("")
 }
+
+type ruledKeeper struct {
+	describedKeeper
+	rule    uint32
+	ruleErr error
+}
+
+func (k *ruledKeeper) MaterialLockRule(context.Context) (uint32, error) { return k.rule, k.ruleErr }
+
+// Under rule 1 a Worker whose endpoint is missing takes no new orders; a chain
+// that cannot be read neither stops nor starts them.
+func TestUnpublishedMaterialEndpointStopsNewOrders(t *testing.T) {
+	p := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{KeyListen: "127.0.0.1:0"})
+	k := &ruledKeeper{describedKeeper: describedKeeper{err: chainclient.ErrNotFound}}
+	brake := p.AdmissionBrake()
+	check := func(what string, want bool) {
+		t.Helper()
+		_ = p.checkMaterialEndpoint(context.Background(), k)
+		if brake.AdmissionBrakeActive() != want {
+			t.Fatalf("%s: stopped=%v", what, !want)
+		}
+	}
+	check("rule 0", false)
+	k.rule, k.ruleErr = 1, errors.New("rpc down")
+	check("rule not read", false)
+	k.ruleErr = nil
+	check("rule 1", true)
+	k.err = errors.New("rpc down")
+	check("descriptor not read", true)
+	k.err = nil
+	k.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
+	check("published", false)
+}

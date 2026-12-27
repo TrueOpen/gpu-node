@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -368,6 +369,10 @@ type AuditMaterialPlane struct {
 	watch *auditWatch
 	wake  chan struct{}
 
+	// unreachable: the Verifiers could not fetch from this Worker although the
+	// chain counts on it (checkMaterialEndpoint).
+	unreachable atomic.Bool
+
 	keyAddrMu sync.Mutex
 	keyAddr   string
 }
@@ -442,9 +447,18 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	return p, nil
 }
 
-// AdmissionBrake reports a key directory at its admission threshold; the
+// AdmissionBrake reports a key directory at its admission threshold, or a
+// material endpoint that is not published while material_lock_rule 1 is on; the
 // handraise capability gate reads it so the node takes no new orders.
-func (p *AuditMaterialPlane) AdmissionBrake() interface{ AdmissionBrakeActive() bool } { return p.keys }
+func (p *AuditMaterialPlane) AdmissionBrake() interface{ AdmissionBrakeActive() bool } {
+	return planeBrake{p}
+}
+
+type planeBrake struct{ p *AuditMaterialPlane }
+
+func (b planeBrake) AdmissionBrakeActive() bool {
+	return b.p.unreachable.Load() || b.p.keys.AdmissionBrakeActive()
+}
 
 func nonEmpty(a, b string) string {
 	if a != "" {

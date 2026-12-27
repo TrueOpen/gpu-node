@@ -924,15 +924,24 @@ Upgrade in this order:
 4. Governance sets `material_lock_rule` to 1.
 
 The node compares the published endpoint with the one it serves at startup and
-every hour. When they differ it logs `material endpoint: publish it` with the
-three values to publish.
+every five minutes. When they differ it logs `material endpoint: publish it`
+with the three values to publish. Under `material_lock_rule` 1 it also takes no
+new orders until they match.
+
+`audit_material.lifecycle_cap_blocks` must be at least 194,475 (default
+195,000); the node does not start with less.
 
 The generated certificate is kept in `<artifacts.root>/audit-tls`. Back that
 directory up: with a new key the published hash no longer matches, and Verifiers
 refuse the connection until the descriptor is updated. A changed host name keeps
 the key.
 
-Keep the node online until its sampled tasks have concluded. A sampled task
+Keep the node online until its sampled tasks have concluded. The bundles and
+their keys are held in memory only: restarting the program keeps them, but
+rebooting the machine loses them. A bundle that the chain has locked cannot be
+replaced, so after a reboot a task whose bundle no Builder holds is refunded to
+the user and not paid. Before a planned reboot, stop taking orders and wait for
+the sampled tasks to conclude. A sampled task
 whose material could not be verified is refunded to the user and not paid. A node
 that is offline for a long time can lose all its unpaid income from that period.
 Its stake is not touched for this.

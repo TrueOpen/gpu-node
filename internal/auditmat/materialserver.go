@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -27,7 +28,9 @@ const (
 	materialAuthParallel = 16
 	// One caller runs materialPerCaller streams at most. The two roles have
 	// pools of their own, so neither can keep the other out.
-	materialPerCaller       = 2
+	materialPerCaller = 2
+	// One address runs materialAuthPerPeer of the unauthenticated checks.
+	materialAuthPerPeer     = 4
 	materialBuilderStreams  = 2
 	materialVerifierStreams = 6
 	// A caller starts materialBurst streams of one task at once and one more
@@ -55,6 +58,7 @@ type MaterialServer struct {
 
 	mu      sync.Mutex
 	auth    int
+	peers   map[string]int
 	streams map[sharedv1.ParticipantType]int
 	callers map[string]int
 	starts  map[string]*startBudget
@@ -104,11 +108,12 @@ func (k *MaterialServer) FetchWorkerMaterial(ctx context.Context, req *connect.R
 	if !k.Keys.Has(taskID) {
 		return connect.NewError(connect.CodeNotFound, errors.New("no material of this task is retained"))
 	}
-	if !k.beginAuth() {
+	peer := peerHost(req.Peer().Addr)
+	if !k.beginAuth(peer) {
 		return errMaterialBusy
 	}
 	lock, err := k.authorize(ctx, taskID, m)
-	k.endAuth()
+	k.endAuth(peer)
 	if err != nil {
 		return err
 	}
@@ -216,20 +221,34 @@ func (k *MaterialServer) send(ctx context.Context, taskID [32]byte, lock *taskv1
 	return nil
 }
 
-func (k *MaterialServer) beginAuth() bool {
+func peerHost(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
+}
+
+func (k *MaterialServer) beginAuth(peer string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.auth >= materialAuthParallel {
+	if k.auth >= materialAuthParallel || k.peers[peer] >= materialAuthPerPeer {
 		return false
 	}
+	if k.peers == nil {
+		k.peers = map[string]int{}
+	}
 	k.auth++
+	k.peers[peer]++
 	return true
 }
 
-func (k *MaterialServer) endAuth() {
+func (k *MaterialServer) endAuth(peer string) {
 	k.mu.Lock()
+	defer k.mu.Unlock()
 	k.auth--
-	k.mu.Unlock()
+	if k.peers[peer]--; k.peers[peer] <= 0 {
+		delete(k.peers, peer)
+	}
 }
 
 // admit takes a stream slot and one start of an authenticated caller.

@@ -75,7 +75,7 @@ const (
 	defaultAuditMaterialPollMS   = 2_000
 	defaultAuditRescueMargin     = 60
 	defaultAuditLifecycleCap     = 195_000
-	minAuditLifecycleCapBlocks   = 192_825
+	minAuditLifecycleCapBlocks   = 194_475
 	auditMaterialUploadWindowMax = 225
 	defaultAuditReservationGrace = 1_000
 )
@@ -128,7 +128,7 @@ func (a AuditMaterialConfig) Validate(txEnabled bool) error {
 		return fmt.Errorf("audit_material.rescue_margin_blocks must stay below the 225-block upload window")
 	}
 	if d.LifecycleCapBlocks < minAuditLifecycleCapBlocks {
-		return fmt.Errorf("audit_material.lifecycle_cap_blocks must cover the 192,825-block worst path")
+		return fmt.Errorf("audit_material.lifecycle_cap_blocks must be at least 194,475, the longest audit the chain allows")
 	}
 	if strings.TrimSpace(d.KeyServiceListen) == "" || strings.TrimSpace(d.KeyServiceEndpoint) == "" {
 		return fmt.Errorf("audit_material needs key_service_listen and key_service_endpoint: a Task Builder that lost a key fetches it back from this Worker")

@@ -37,6 +37,8 @@ type ServiceDescriptorReader interface {
 	ServiceDescriptor(ctx context.Context, participantType, operatorAddress string, snapshotHeight uint64) (chainclient.ServiceDescriptorSnapshot, error)
 }
 
+var errDescriptorUnread = errors.New("the service descriptor could not be read")
+
 // errNoMaterialEndpoint: the Worker's descriptor names no usable one.
 var errNoMaterialEndpoint = errors.New("the Worker publishes no usable material endpoint")
 
@@ -49,7 +51,7 @@ func workerMaterialEndpoint(ctx context.Context, r ServiceDescriptorReader, work
 		return nil, pin, fmt.Errorf("%w: no service descriptor", errNoMaterialEndpoint)
 	}
 	if err != nil {
-		return nil, pin, err
+		return nil, pin, fmt.Errorf("%w: %v", errDescriptorUnread, err)
 	}
 	ep, err := d.Endpoint(chainclient.EndpointKindWorkerMaterial)
 	if err != nil {
@@ -198,12 +200,21 @@ func (f V1VerifyFetcher) workerStream(ctx context.Context, client cortexv1connec
 
 // ---- the Worker's own endpoint -------------------------------------------------
 
-const materialEndpointCheckEvery = time.Hour
+const (
+	materialEndpointCheckEvery = 5 * time.Minute
+	materialEndpointWarnEvery  = time.Hour
+)
+
+// materialRuleReader is the chain's current material_lock_rule.
+type materialRuleReader interface {
+	MaterialLockRule(ctx context.Context) (uint32, error)
+}
 
 // CheckMaterialEndpoint compares this Worker's published material endpoint with
-// the one it serves, at the start and every hour, until ctx ends. The operator
+// the one it serves, at the start and every few minutes, until ctx ends. The operator
 // publishes the service descriptor; without this endpoint the task's Verifiers
-// cannot fetch a bundle that no Task Builder serves.
+// cannot fetch a bundle that no Task Builder serves, so under material_lock_rule
+// 1 the node takes no new orders until it is there.
 func (p *AuditMaterialPlane) CheckMaterialEndpoint(ctx context.Context) error {
 	reader, ok := p.cfg.Keeper.(ServiceDescriptorReader)
 	if !ok || strings.TrimSpace(p.cfg.KeyListen) == "" {
@@ -212,19 +223,49 @@ func (p *AuditMaterialPlane) CheckMaterialEndpoint(ctx context.Context) error {
 	}
 	timer := time.NewTimer(5 * time.Second) // the listener is up by then
 	defer timer.Stop()
+	var warned time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-timer.C:
 		}
-		if err := p.materialEndpointProblem(ctx, reader); err != nil && ctx.Err() == nil {
+		stopped := p.unreachable.Load()
+		err := p.checkMaterialEndpoint(ctx, reader)
+		switch now := p.unreachable.Load(); {
+		case now && !stopped:
+			p.log.Error("ALARM: no new orders are taken: the material endpoint is not published and material_lock_rule is 1")
+			warned = time.Time{}
+		case stopped && !now:
+			p.log.Info("material endpoint: new orders are taken again")
+		}
+		if err != nil && ctx.Err() == nil && time.Since(warned) >= materialEndpointWarnEvery {
+			warned = time.Now()
 			p.log.Warn("material endpoint: publish it in this Worker's service descriptor (MsgUpdateServiceDescriptor)", "error", err,
 				"endpoint_kind", "SERVICE_ENDPOINT_KIND_WORKER_MATERIAL", "uri", p.cfg.KeyEndpoint,
 				"tls_pubkey_hash", hex.EncodeToString(p.tls.SPKISHA256[:]))
 		}
 		timer.Reset(materialEndpointCheckEvery)
 	}
+}
+
+// checkMaterialEndpoint returns what is wrong with the published endpoint and
+// sets the brake. What cannot be read from the chain changes nothing.
+func (p *AuditMaterialPlane) checkMaterialEndpoint(ctx context.Context, reader ServiceDescriptorReader) error {
+	problem := p.materialEndpointProblem(ctx, reader)
+	if problem == nil {
+		p.unreachable.Store(false)
+		return nil
+	}
+	if errors.Is(problem, errDescriptorUnread) {
+		return problem
+	}
+	if rules, ok := reader.(materialRuleReader); ok {
+		if rule, err := rules.MaterialLockRule(ctx); err == nil {
+			p.unreachable.Store(rule != 0)
+		}
+	}
+	return problem
 }
 
 func (p *AuditMaterialPlane) materialEndpointProblem(ctx context.Context, reader ServiceDescriptorReader) error {

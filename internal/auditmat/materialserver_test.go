@@ -188,3 +188,19 @@ func TestPublishedPublicKeyIsKept(t *testing.T) {
 		t.Fatalf("overwritten: %v", err)
 	}
 }
+
+func TestOneAddressCannotTakeEveryCheck(t *testing.T) {
+	s := &MaterialServer{}
+	for range materialAuthPerPeer {
+		if !s.beginAuth("198.51.100.1") {
+			t.Fatal("refused within the bound")
+		}
+	}
+	if s.beginAuth("198.51.100.1") || !s.beginAuth("198.51.100.2") {
+		t.Fatal("the bound is not per address")
+	}
+	s.endAuth("198.51.100.1")
+	if !s.beginAuth("198.51.100.1") {
+		t.Fatal("a finished check still counts")
+	}
+}

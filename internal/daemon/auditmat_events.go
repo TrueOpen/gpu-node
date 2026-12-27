@@ -248,6 +248,7 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	pollTicker, reconcileTicker := time.NewTicker(poll), time.NewTicker(reconcile)
 	defer pollTicker.Stop()
 	defer reconcileTicker.Stop()
+	defer p.svc.Wait()
 	p.reconcile(ctx)
 	for {
 		p.drive(ctx)
@@ -262,23 +263,40 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	}
 }
 
-// drive advances every watched task that has work.
+// auditDriveParallel bounds the tasks advanced at once: each has a deadline of
+// its own on chain, so a slow one must not hold up the rest.
+const auditDriveParallel = 8
+
+// drive advances every watched task that has work, and returns once each was.
 func (p *AuditMaterialPlane) drive(ctx context.Context) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, auditDriveParallel)
 	for _, task := range p.watch.active() {
+		slots <- struct{}{}
 		if ctx.Err() != nil {
-			return
+			break
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			p.driveOne(ctx, task)
+		}()
+	}
+	wg.Wait()
+}
+
+func (p *AuditMaterialPlane) driveOne(ctx context.Context, task auditmat.TaskRef) {
+	if p.cfg.Diffusion != nil {
+		p.cfg.Diffusion.EnsureSampledMM7Pinned(ctx, hex.EncodeToString(task.TaskID[:]))
+	}
+	status := p.advance(ctx, task)
+	p.watch.settle(task.TaskID, status)
+	p.watch.rest(task.TaskID, p.svc.NextWork(task.TaskID))
+	if status == auditmat.StatusDone {
+		p.svc.Forget(task.TaskID)
 		if p.cfg.Diffusion != nil {
-			p.cfg.Diffusion.EnsureSampledMM7Pinned(ctx, hex.EncodeToString(task.TaskID[:]))
-		}
-		status := p.advance(ctx, task)
-		p.watch.settle(task.TaskID, status)
-		p.watch.rest(task.TaskID, p.svc.NextWork(task.TaskID))
-		if status == auditmat.StatusDone {
-			p.svc.Forget(task.TaskID)
-			if p.cfg.Diffusion != nil {
-				p.cfg.Diffusion.OnV1AuditMaterialDone(ctx, hex.EncodeToString(task.TaskID[:]))
-			}
+			p.cfg.Diffusion.OnV1AuditMaterialDone(ctx, hex.EncodeToString(task.TaskID[:]))
 		}
 	}
 }

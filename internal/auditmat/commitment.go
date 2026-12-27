@@ -29,6 +29,9 @@ const (
 	commitParallel = 8
 	// registerAgain spaces registrations the chain took without a lock showing.
 	registerAgain = time.Minute
+	// maxRegisterRetry bounds the wait after a registration that failed, well
+	// inside the shortest window.
+	maxRegisterRetry = 15 * time.Second
 )
 
 // ErrBundleInvalid marks a bundle of this Worker that does not pass the checks
@@ -78,12 +81,13 @@ func (s *Service) commitTo(ctx context.Context, st *taskState, builder string, t
 	if err := s.signed(ctx, msg, func(b []byte) { msg.ServiceSignature = b }); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, commitTimeout)
-	defer cancel()
-	client, err := s.builders.AuditMaterialClient(ctx, builder)
-	if err == nil {
-		_, err = client.SubmitMaterialCommitment(ctx, connect.NewRequest(&nexusv1.SubmitMaterialCommitmentRequestV1{Commitment: msg}))
-	}
+	err := s.within(ctx, builder, commitTimeout, func(ctx context.Context) error {
+		client, err := s.builders.AuditMaterialClient(ctx, builder)
+		if err == nil {
+			_, err = client.SubmitMaterialCommitment(ctx, connect.NewRequest(&nexusv1.SubmitMaterialCommitmentRequestV1{Commitment: msg}))
+		}
+		return err
+	})
 	if err != nil {
 		return &errBuilder{builder: builder, err: fmt.Errorf("material commitment: %w", err)}
 	}
@@ -137,6 +141,9 @@ func (s *Service) commitToAll(ctx context.Context, st *taskState, task TaskRef, 
 		}
 		var wg sync.WaitGroup
 		for _, builder := range builders {
+			if s.isSlow(builder) {
+				continue // asked again on a later round
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -158,7 +165,7 @@ func (s *Service) actAlone(st *taskState, m *taskv1.MaterialLockState, head uint
 		st.windowDue, st.windowSeen = due, head
 	}
 	switch {
-	case m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, st.refusals > 0:
+	case m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, s.refusals(st) > 0:
 		return true
 	case due == 0:
 		return false
@@ -174,9 +181,9 @@ func (s *Service) register(ctx context.Context, st *taskState, task TaskRef, pha
 	if now.Before(st.registerNext) {
 		return nil
 	}
-	st.registerNext = now.Add(s.retryWait(st.registerFailures))
+	st.registerNext = now.Add(min(s.retryWait(st.registerFailures), maxRegisterRetry))
 	st.registerFailures++
-	fp, key, envelope, err := s.material(ctx, task, phaseKey, true)
+	fp, key, envelope, err := s.material(ctx, st, task, phaseKey, true)
 	if err != nil {
 		return err
 	}

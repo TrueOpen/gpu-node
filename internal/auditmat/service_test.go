@@ -407,10 +407,10 @@ func newFixtureWithLimits(t *testing.T, limits Limits) *fixture {
 		Material: &taskv1.MaterialLockState{TaskId: task[:], Worker: worker, Phase: taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD, DueHeight: 315},
 	}
 	content := bundleFiles()
-	facts := func([32]byte) auditmaterial.Facts {
+	facts := func(id [32]byte) auditmaterial.Facts {
 		in, _ := content.Get(auditmaterial.InputName)
 		out, _ := content.Get(auditmaterial.OutputName)
-		return auditmaterial.Facts{ChainID: testChain, TaskID: task, InputSize: uint64(len(in)), InputHash: sha256.Sum256(in),
+		return auditmaterial.Facts{ChainID: testChain, TaskID: id, InputSize: uint64(len(in)), InputHash: sha256.Sum256(in),
 			OutputSize: uint64(len(out)), OutputHash: sha256.Sum256(out), MaxPlainBytes: 1 << 20}
 	}
 	keys, err := OpenKeyStoreWithLimits(filepath.Join(t.TempDir(), "keys"), true, limits)
@@ -599,9 +599,8 @@ func TestBundleRefusedByEveryTaskBuilderIsRetriedWithBackoff(t *testing.T) {
 	for _, b := range []*fakeBuilder{f.builder, second} {
 		b.with(func(b *fakeBuilder) { b.failItem = 4 })
 	}
-	status, err := f.svc.Advance(context.Background(), f.task)
-	if !errors.Is(err, errAllRefused) || status != StatusPending {
-		t.Fatalf("status %v, %v", status, err)
+	if err := f.step(); !errors.Is(err, errAllRefused) {
+		t.Fatal(err)
 	}
 	start := f.now
 	for f.now.Sub(start) < time.Hour {
