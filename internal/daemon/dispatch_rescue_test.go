@@ -175,21 +175,20 @@ func TestRescueNeedsAMargin(t *testing.T) {
 
 func TestRescueMarginIsNeverTooSmall(t *testing.T) {
 	for _, c := range []struct {
-		name              string
-		configured, chain uint64
-		interval          time.Duration
-		want              uint64
+		name       string
+		configured uint64
+		interval   time.Duration
+		want       uint64
 	}{
-		{"an old config", 5, 10, time.Second, 20},
-		{"interval not known", 5, 10, 0, 20},
-		{"the config asks for more", 40, 10, time.Second, 40},
-		{"the chain asks for more", 5, 30, time.Second, 30},
-		{"ten seconds of fast blocks", 20, 10, 200 * time.Millisecond, 50},
-		{"rounded up", 20, 10, 300 * time.Millisecond, 34},
-		{"a node that catches up", 20, 10, time.Millisecond, 100},
-		{"a config above the bound of the time", 200, 10, time.Millisecond, 200},
+		{"an old config", 5, time.Second, 20},
+		{"interval not known", 5, 0, 20},
+		{"the config asks for more", 40, time.Second, 40},
+		{"ten seconds of fast blocks", 20, 200 * time.Millisecond, 50},
+		{"rounded up", 20, 300 * time.Millisecond, 34},
+		{"a node that catches up", 20, time.Millisecond, 100},
+		{"a config above the bound of the time", 200, time.Millisecond, 200},
 	} {
-		if got := rescueMargin(c.configured, c.chain, c.interval); got != c.want {
+		if got := rescueMargin(c.configured, c.interval); got != c.want {
 			t.Errorf("%s: margin = %d, want %d", c.name, got, c.want)
 		}
 	}
