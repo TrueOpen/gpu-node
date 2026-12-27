@@ -528,7 +528,9 @@ func (w *OmissionWatcher) rosterRequest(ctx context.Context, builder string, c l
 // challengeRefused: the chain refused the proof itself (S8 Q8); anything
 // else is retried.
 func challengeRefused(reason string) bool {
-	return strings.Contains(reason, "ERR_DISPATCH_CHALLENGE") || strings.Contains(reason, "ERR_CHALLENGE_DUPLICATE")
+	return slices.ContainsFunc([]string{"ERR_DISPATCH_CHALLENGE", "ERR_CHALLENGE_DUPLICATE",
+		"DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID", "DISPATCH_REJECT_CODE_V1_CHALLENGE_WINDOW_CLOSED", "DISPATCH_REJECT_CODE_V1_CHALLENGE_DUPLICATE",
+	}, func(code string) bool { return strings.Contains(reason, code) })
 }
 
 func (w *OmissionWatcher) submit(ctx context.Context, c layout.OmissionCase, kind txclient.Kind, msg proto.Message, deadline uint64, id [32]byte) (txclient.Observation, error) {

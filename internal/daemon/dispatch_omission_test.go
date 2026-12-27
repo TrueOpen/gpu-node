@@ -490,7 +490,7 @@ func TestWindowCloseAbandons(t *testing.T) {
 
 func TestRefusedChallengeIsAbandonedButADuplicateIsOurs(t *testing.T) {
 	x := newOmission(t, omLeaf(2, 250, "m"))
-	x.tx.setReject("ERR_DISPATCH_CHALLENGE_INVALID_PROOF")
+	x.tx.setReject("failed to execute message; message index: 0: DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID: evidence root")
 	x.observe()
 	x.sweepAt(201)
 	if c := x.state(); c.State != layout.OmissionAbandoned {
