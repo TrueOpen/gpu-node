@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/TrueOpen/cortex/internal/modelmanifest"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 )
 
@@ -15,6 +17,12 @@ import (
 // sent without it. One confirmation renews every configured model, so until then
 // the undecided one holds up the others.
 const V1UndecidedLimit = 10 * time.Minute
+
+// V1TemplateAbsentLimit is how long a model's chat template file may be missing
+// before this node counts as unable to judge the model. Support that was
+// withdrawn is not declared again on its own, and a disk mounted late or a
+// download in progress misses the file for a moment only.
+const V1TemplateAbsentLimit = 5 * time.Minute
 
 // V1SupportJudge is V1Judge.Model for the support renewer and the daily
 // confirmation. It remembers since when each model has been undecided.
@@ -25,6 +33,7 @@ type V1SupportJudge struct {
 
 	mu        sync.Mutex
 	undecided map[string]*undecidedModel
+	absent    map[string]time.Time // since when the template file is missing
 }
 
 type undecidedModel struct {
@@ -74,6 +83,16 @@ func (j *V1SupportJudge) ask(ctx context.Context, modelID string) (long bool, er
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if !errors.Is(err, modelmanifest.ErrChatTemplateAbsent) {
+		delete(j.absent, modelID)
+	} else if since, ok := j.absent[modelID]; !ok {
+		if j.absent == nil {
+			j.absent = map[string]time.Time{}
+		}
+		j.absent[modelID] = now()
+	} else if now().Sub(since) >= V1TemplateAbsentLimit {
+		err = fmt.Errorf("%w: missing since %s: %w", v1verify.ErrNotJudgeable, since.UTC().Format(time.RFC3339), err)
+	}
 	if err == nil || errors.Is(err, v1verify.ErrNotJudgeable) {
 		delete(j.undecided, modelID)
 		return false, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -198,6 +199,9 @@ func v1ChatTemplate(v config.V1VerifyConfig, rt *daemon.Runtime) func(context.Co
 	return func(ctx context.Context, p chainclient.CurrentModelProfileSnapshot) (string, error) {
 		if path, ok := v.ChatTemplateFiles[strings.ToLower(p.Profile.ModelID)]; ok {
 			body, err := os.ReadFile(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				return "", fmt.Errorf("%w: %w", modelmanifest.ErrChatTemplateAbsent, err)
+			}
 			if err != nil {
 				return "", err
 			}

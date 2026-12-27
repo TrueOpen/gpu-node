@@ -26,16 +26,20 @@ const MaxChatTemplateFileBytes = 8 << 20
 // ErrNoChatTemplate is a manifest that pins no chat template file.
 var ErrNoChatTemplate = errors.New("the model manifest pins no chat template file")
 
-// ErrChatTemplateMissing is a chat template file that every place this node
-// reads it from either does not have or has with other bytes.
-var ErrChatTemplateMissing = errors.New("the model's chat template file is missing or is not the pinned one")
+// ErrChatTemplateMismatch is a chat template file this node has only with other
+// bytes than the pinned ones.
+var ErrChatTemplateMismatch = errors.New("the model's chat template file is not the pinned one")
+
+// ErrChatTemplateAbsent is a chat template file that no place this node reads
+// it from has. It may come: a disk mounted late, a download in progress.
+var ErrChatTemplateAbsent = errors.New("the model's chat template file is missing")
 
 // ChatTemplateUnusable reports whether reading a chat template failed for a
-// reason that reading it again does not change: the file is missing, is not the
-// pinned one, or holds no template. Any other failure says nothing about it.
+// reason that reading it again does not change: the file is not the pinned one,
+// or holds no template. ErrChatTemplateAbsent becomes one when it lasts. Any
+// other failure says nothing about the template.
 func ChatTemplateUnusable(err error) bool {
-	return errors.Is(err, ErrNoChatTemplate) || errors.Is(err, ErrChatTemplateMissing) ||
-		errors.Is(err, ErrInvalid) || errors.Is(err, fs.ErrNotExist)
+	return errors.Is(err, ErrNoChatTemplate) || errors.Is(err, ErrChatTemplateMismatch) || errors.Is(err, ErrInvalid)
 }
 
 // ChatTemplate returns the chat template text the profile's manifest pins
@@ -97,7 +101,7 @@ func (f *Fetcher) pinnedFile(digestHex, name string, ref TokenizerRef) ([]byte, 
 		return hex.EncodeToString(sum[:]) == digestHex
 	}
 	var failures []string
-	conclusive := true
+	conclusive, mismatch := true, false
 	if f.cfg.CacheDir != "" {
 		path := filepath.Join(f.cfg.CacheDir, digestHex+"."+name)
 		if body, err := readBoundedFile(path, MaxChatTemplateFileBytes); err == nil && verify(body) {
@@ -106,6 +110,7 @@ func (f *Fetcher) pinnedFile(digestHex, name string, ref TokenizerRef) ([]byte, 
 			failures = append(failures, "cache: "+err.Error())
 			conclusive = conclusive && errors.Is(err, fs.ErrNotExist)
 		} else {
+			mismatch = true
 			failures = append(failures, "cache: copy does not hash to the manifest digest")
 		}
 	}
@@ -122,14 +127,18 @@ func (f *Fetcher) pinnedFile(digestHex, name string, ref TokenizerRef) ([]byte, 
 			continue
 		}
 		if !verify(body) {
+			mismatch = true
 			failures = append(failures, "hf hub cache "+path+": does not hash to the manifest digest")
 			continue
 		}
 		return body, nil
 	}
 	err := fmt.Errorf("chat template file %s (sha256:%s) not obtained: %s", name, digestHex, strings.Join(failures, "; "))
-	if conclusive {
-		err = fmt.Errorf("%w: %w", ErrChatTemplateMissing, err)
+	switch {
+	case conclusive && mismatch:
+		err = fmt.Errorf("%w: %w", ErrChatTemplateMismatch, err)
+	case conclusive:
+		err = fmt.Errorf("%w: %w", ErrChatTemplateAbsent, err)
 	}
 	return nil, err
 }
