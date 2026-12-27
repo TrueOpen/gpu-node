@@ -454,6 +454,11 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		exemptAt := func(gas uint64) bool {
 			return zeroFee && price != nil && price.Sign() > 0 && gas <= ProtocolFeeExemptMaxGas
 		}
+		if !gasSized && exemptAt(0) {
+			// Not simulated yet: tx.gas_limit may be above the exempt bound, and a fee the signer
+			// cannot pay fails the simulation as well, so that the gas would stay there.
+			gasLimit = min(gasLimit, ProtocolFeeExemptMaxGas)
+		}
 		exempt := exemptAt(gasLimit)
 		paid, err := b.feeOrExempt(exempt, fee, gasLimit, feeFloor, price)
 		if err != nil {

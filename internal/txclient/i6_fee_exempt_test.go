@@ -99,3 +99,23 @@ func TestI6ProtocolTransactionOverTheExemptGasPays(t *testing.T) {
 		t.Fatalf("fee %d, want %d", last.Fee.Amount, want)
 	}
 }
+
+// tx.gas_limit above the exempt bound does not make a protocol transaction pay: the copy that is
+// simulated carries no fee, so a signer without money learns the gas and sends it free.
+func TestI6ConfiguredGasAboveTheExemptBoundIsNotPaidFor(t *testing.T) {
+	for _, used := range []uint64{150_000, 0} { // 0: the node could not simulate it
+		signer := &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}
+		rpc := &pricedRPC{simulatingRPC: &simulatingRPC{scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
+			results: []BroadcastResult{{Code: CodeOK, TxHash: "0xfree"}}}, used: used}, price: big.NewRat(1, 200), known: true}
+		b := NewBroadcaster(BroadcasterConfig{ChainID: "trueopen-devnet-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000,
+			FeeDenom: "uusdc", GasLimit: 2 * ProtocolFeeExemptMaxGas, Signer: signer, RPC: rpc, Confirmer: confirmAlways()})
+		if obs, err := b.Submit(context.Background(), feeRequest(t, MsgSubmitVerifyCommit, 1_000_000)); err != nil || obs.Rejected {
+			t.Fatalf("Submit = %+v, %v", obs, err)
+		}
+		for i, r := range signer.requests {
+			if r.Fee.Amount != 0 || r.GasLimit > ProtocolFeeExemptMaxGas {
+				t.Fatalf("used %d: signature %d has fee %d and gas %d", used, i, r.Fee.Amount, r.GasLimit)
+			}
+		}
+	}
+}
