@@ -192,6 +192,47 @@ func TestWorkerRetriesWhenTwoOfThreeTaskBuildersAreDown(t *testing.T) {
 	}
 }
 
+// A Task Builder whose service key is revoked leaves the list. The evidence
+// then has to reach the others only, and the resume gate counts the same list,
+// also when the one that left had confirmed before.
+func TestWorkerFinalizesOnTheTaskBuildersThatRemain(t *testing.T) {
+	for name, remaining := range map[string]func(all []BuilderEndpoint) []BuilderEndpoint{
+		"an unconfirmed one left": func(all []BuilderEndpoint) []BuilderEndpoint { return all[:2] },
+		"a confirmed one left":    func(all []BuilderEndpoint) []BuilderEndpoint { return []BuilderEndpoint{all[0], all[2]} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			event := finalizedTask()
+			set := withTaskBuilderSet(t, h)
+			down := set.endpoints[2]
+			h.taskData.finalizeEndpointErrors = map[string]error{down.Endpoint: builderclient.Retryable(fmt.Errorf("Task Builder is offline"))}
+			h.seedPreparedOutput(t, event)
+			if _, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event); err != nil {
+				t.Fatalf("HandleAssignmentFinalized: %v", err)
+			}
+			set.endpoints = remaining(set.endpoints)
+			h.worker.cfg.ReceivingBuilder = taskBuilderSetProvider{set: set}
+			h.taskData.finalizeEndpointErrors = nil
+			before := len(h.taskData.endpoints)
+			if _, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event); err != nil {
+				t.Fatalf("resumed HandleAssignmentFinalized: %v", err)
+			}
+			want := 0
+			for _, builder := range set.endpoints {
+				if builder.OperatorAddress == down.OperatorAddress {
+					want = 8
+				}
+				if got := confirmationsFor(h.persistence.confirmations, builder.OperatorAddress); got != 3 {
+					t.Fatalf("Task Builder %s stored %d confirmations, want 3", builder.OperatorAddress, got)
+				}
+			}
+			if got := countEndpoint(h.taskData.endpoints[before:], down.Endpoint); got != want {
+				t.Fatalf("the resumed relay sent %d calls to %s, want %d", got, down.OperatorAddress, want)
+			}
+		})
+	}
+}
+
 // countingTaskBuilderSetProvider counts the Task Builder list reads, which on a
 // live node are directory or chain reads.
 type countingTaskBuilderSetProvider struct {
