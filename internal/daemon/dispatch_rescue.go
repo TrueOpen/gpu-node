@@ -29,30 +29,27 @@ const (
 )
 
 // rescueMargin is how many blocks before its deadline a receipt is
-// self-submitted: the largest of the configured margin, the chain's, 20 blocks,
-// and the blocks made in 10 seconds. An interval of 0 is not known.
-func rescueMargin(configured, chain uint64, interval time.Duration) uint64 {
-	margin := max(configured, chain, minRescueMarginBlocks)
+// self-submitted: the largest of the configured margin, 20 blocks, and the blocks
+// made in 10 seconds. An interval of 0 is not known. The chain's
+// self_rescue_margin_blocks is not part of it: that one is the handraise window
+// after a receipt.
+func rescueMargin(configured uint64, interval time.Duration) uint64 {
+	margin := max(configured, minRescueMarginBlocks)
 	if interval > 0 {
 		margin = max(margin, min(uint64((minRescueMarginTime+interval-1)/interval), maxRescueMarginTimeBlocks))
 	}
 	return margin
 }
 
-// receiptRescueMargin is rescueMargin with the chain's parameter and the block
-// interval as this node sees them. It logs a change. The caller holds the work
-// lock.
-func (d *Dispatcher) receiptRescueMargin(ctx context.Context, height uint64) uint64 {
-	var chain uint64
-	if params, err := d.chain.DispatchParamsAt(ctx, height); err == nil {
-		chain = params.SelfRescueMarginBlocks
-	}
+// receiptRescueMargin is rescueMargin with the block interval as this node sees
+// it. It logs a change. The caller holds the work lock.
+func (d *Dispatcher) receiptRescueMargin() uint64 {
 	interval, _ := d.blocks.interval()
-	margin := rescueMargin(d.cfg.ReceiptRescueMarginBlocks, chain, interval)
+	margin := rescueMargin(d.cfg.ReceiptRescueMarginBlocks, interval)
 	if margin != d.rescueMarginLogged {
 		d.rescueMarginLogged = margin
 		d.cfg.Logger.Info("receipt self-rescue margin", "blocks", margin, "configured", d.cfg.ReceiptRescueMarginBlocks,
-			"chain", chain, "block_interval", interval)
+			"block_interval", interval)
 	}
 	return margin
 }
@@ -75,7 +72,7 @@ func (d *Dispatcher) rescueReceipts(ctx context.Context, height uint64) error {
 	if len(recs) == 0 {
 		return nil
 	}
-	margin := d.receiptRescueMargin(ctx, height)
+	margin := d.receiptRescueMargin()
 	var errs []error
 	for _, rec := range recs {
 		if rec.RescueTxHash != "" || height > rec.InferDeadlineHeight || height+margin < rec.InferDeadlineHeight {

@@ -166,8 +166,6 @@ type DispatchParamsSnapshot struct {
 	// MaxOrderLifetimeBlocks bounds order_expire_height -
 	// earliest_submit_height at admission (wire b30fba8; 1..7200 in V1).
 	MaxOrderLifetimeBlocks uint64
-	// SelfRescueMarginBlocks is TaskDeadlineParamsV1.self_rescue_margin_blocks.
-	SelfRescueMarginBlocks uint64
 }
 
 // DispatchParams is DispatchParamsAt the latest committed height.
@@ -208,7 +206,6 @@ func dispatchParamsSnapshot(height uint64, params *taskv1.TaskParamsV1) (Dispatc
 		EvidenceRetentionBlocks:       d.GetDispatchEvidenceRetentionBlocks(),
 		MaxPrerecordOutputTokens:      d.GetMaxPrerecordOutputTokens(),
 		MaxOrderLifetimeBlocks:        d.GetMaxOrderLifetimeBlocks(),
-		SelfRescueMarginBlocks:        params.GetDeadlines().GetSelfRescueMarginBlocks(),
 	}, nil
 }
 
