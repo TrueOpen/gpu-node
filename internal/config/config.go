@@ -747,6 +747,11 @@ type DispatchConfig struct {
 	// refuse such an input INVALID_TICKET, which no one counts, instead of
 	// accepting it and timing out on it.
 	OfferInputCheckOff bool `yaml:"offer_input_check_off"`
+	// UnrecordedDeliveryLimitOff turns off the bound on output sent to a
+	// Builder before the order's record is on chain. On by default: above the
+	// bound an order is still accepted and generated, and its output is sent
+	// once the chain has recorded it.
+	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
 	// InlineInputMaxBytes is the largest order input this node takes inline
 	// in a dispatch offer (wire DispatchOfferV1.inline_input), so that a text
 	// order starts without a separate input read. 0, the default, takes

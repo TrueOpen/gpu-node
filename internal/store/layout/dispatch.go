@@ -234,6 +234,10 @@ type DispatchRecord struct {
 	// the ticket when it accepted it (D9): a restart counts an accepted, unrecorded ticket against
 	// the bond again from it. Empty on records written before D9.
 	LiabilityNeed string `json:"liability_need,omitempty"`
+	// DeliverAfterRecord: the order was accepted above the bound on output
+	// delivered ahead of the record, so nothing of its output leaves this node
+	// until the chain has recorded it. Decided once, at the accept.
+	DeliverAfterRecord bool `json:"deliver_after_record,omitempty"`
 	// GCFromHeight anchors retention of a record without ClaimFromHeight (a
 	// revoke tombstone): the height the GC first saw it at. Write-once.
 	GCFromHeight uint64 `json:"gc_from_height,omitempty"`

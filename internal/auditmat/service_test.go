@@ -112,6 +112,18 @@ func (s fakeSource) Bundle(context.Context, TaskRef) (auditmaterial.Bundle, erro
 type fakeRescuer struct {
 	mu   sync.Mutex
 	sent []*taskv1.MsgSubmitSignedMaterialReceipt
+	// registered records the Worker's own registrations; refuse fails them.
+	registered []*taskv1.MsgRegisterAuditMaterial
+	refuse     error
+}
+
+func (r *fakeRescuer) RegisterAuditMaterial(_ context.Context, _ [32]byte, m *taskv1.MsgRegisterAuditMaterial) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refuse == nil {
+		r.registered = append(r.registered, m)
+	}
+	return r.refuse
 }
 
 func (r *fakeRescuer) SubmitSignedMaterialReceipt(_ context.Context, _ [32]byte, m *taskv1.MsgSubmitSignedMaterialReceipt) error {
@@ -156,6 +168,27 @@ type fakeBuilder struct {
 	badSig    bool
 	failItem  uint32
 	hintDelta int64
+	// commitments records the Worker's commitments; noCommitments answers them
+	// as a version without the call does.
+	commitments   []*taskv1.WorkerMaterialCommitmentV1
+	noCommitments bool
+}
+
+func (b *fakeBuilder) SubmitMaterialCommitment(_ context.Context, req *connect.Request[nexusv1.SubmitMaterialCommitmentRequestV1]) (*connect.Response[nexusv1.SubmitMaterialCommitmentResponseV1], error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.unavailable {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("nexus down"))
+	}
+	if b.noCommitments {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("unknown call"))
+	}
+	c := req.Msg.GetCommitment()
+	if err := b.verifyWorker(c, c.GetServiceSignature()); err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+	b.commitments = append(b.commitments, proto.Clone(c).(*taskv1.WorkerMaterialCommitmentV1))
+	return connect.NewResponse(&nexusv1.SubmitMaterialCommitmentResponseV1{}), nil
 }
 
 func (b *fakeBuilder) verifyWorker(msg proto.Message, sig []byte) error {
@@ -374,10 +407,10 @@ func newFixtureWithLimits(t *testing.T, limits Limits) *fixture {
 		Material: &taskv1.MaterialLockState{TaskId: task[:], Worker: worker, Phase: taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD, DueHeight: 315},
 	}
 	content := bundleFiles()
-	facts := func([32]byte) auditmaterial.Facts {
+	facts := func(id [32]byte) auditmaterial.Facts {
 		in, _ := content.Get(auditmaterial.InputName)
 		out, _ := content.Get(auditmaterial.OutputName)
-		return auditmaterial.Facts{ChainID: testChain, TaskID: task, InputSize: uint64(len(in)), InputHash: sha256.Sum256(in),
+		return auditmaterial.Facts{ChainID: testChain, TaskID: id, InputSize: uint64(len(in)), InputHash: sha256.Sum256(in),
 			OutputSize: uint64(len(out)), OutputHash: sha256.Sum256(out), MaxPlainBytes: 1 << 20}
 	}
 	keys, err := OpenKeyStoreWithLimits(filepath.Join(t.TempDir(), "keys"), true, limits)
@@ -557,18 +590,69 @@ func TestPreviousBuilderKeyIsAcceptedOnlyBeforeItsRetirement(t *testing.T) {
 	}
 }
 
-func TestInvalidBundleIsNotUploadedAgain(t *testing.T) {
+// Every Task Builder refuses the bundle: the Worker keeps the upload open with a growing wait (the
+// bundle is not resent every retry interval) and still gets a receipt later.
+func TestBundleRefusedByEveryTaskBuilderIsRetriedWithBackoff(t *testing.T) {
 	f := newFixture(t)
-	f.builder.failItem = 4
-	if err := f.step(); err == nil {
-		t.Fatal("refused bundle reported no error")
+	second := f.addBuilder(0x24)
+	f.chain.builders[f.task.TaskID] = []string{f.builder.operator, second.operator}
+	for _, b := range []*fakeBuilder{f.builder, second} {
+		b.with(func(b *fakeBuilder) { b.failItem = 4 })
 	}
-	for i := 0; i < 3; i++ {
-		f.advance(time.Hour)
+	if err := f.step(); !errors.Is(err, errAllRefused) {
+		t.Fatal(err)
+	}
+	start := f.now
+	for f.now.Sub(start) < time.Hour {
+		f.advance(5 * time.Second)
 		_ = f.step()
 	}
-	if puts, _ := f.builder.counts(); puts != 1 {
-		t.Fatalf("invalid bundle uploaded %d times", puts)
+	if puts, _ := second.counts(); puts < 5 || puts > 25 {
+		t.Fatalf("refused bundle uploaded %d times in an hour", puts)
+	}
+	f.chain.material(f.task.TaskID, func(m *taskv1.MaterialLockState) {
+		m.Phase, m.DueHeight = taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, 5000
+	})
+	second.with(func(b *fakeBuilder) { b.failItem = 0 })
+	f.advance(maxRefusedRetry)
+	if err := f.step(); err != nil || f.heldReceipts() != 1 {
+		t.Fatalf("no receipt once a Task Builder accepts it: %v", err)
+	}
+}
+
+// One refusal does not end the phase: the next one takes the same
+// bytes in the same step, well inside the upload window.
+func TestOneRefusalDoesNotStopTheUpload(t *testing.T) {
+	f := newFixture(t)
+	second := f.addBuilder(0x26)
+	f.chain.builders[f.task.TaskID] = []string{f.builder.operator, second.operator}
+	f.builder.with(func(b *fakeBuilder) { b.failItem = 3 })
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	if puts, confirms := second.counts(); puts != 1 || confirms != 1 || f.heldReceipts() != 1 {
+		t.Fatalf("second Task Builder puts=%d confirms=%d receipts=%d", puts, confirms, f.heldReceipts())
+	}
+	if !bytes.Equal(f.builder.bodies[0], second.bodies[0]) {
+		t.Fatal("the Task Builders were sent different envelopes")
+	}
+	// The second one is down for a moment: the refusal neither ends the phase nor
+	// takes the retry before it.
+	g := newFixture(t)
+	second = g.addBuilder(0x26)
+	g.chain.builders[g.task.TaskID] = []string{g.builder.operator, second.operator}
+	g.builder.with(func(b *fakeBuilder) { b.failItem = 3 })
+	second.with(func(b *fakeBuilder) { b.unavailable = true })
+	if err := g.step(); err == nil || errors.Is(err, errAllRefused) {
+		t.Fatalf("one refusal, one outage: %v", err)
+	}
+	second.with(func(b *fakeBuilder) { b.unavailable = false })
+	g.advance(time.Minute)
+	if err := g.step(); err != nil || g.heldReceipts() != 1 {
+		t.Fatalf("no receipt after the outage: %v", err)
+	}
+	if puts, _ := g.builder.counts(); puts != 1 {
+		t.Fatalf("the refusing Task Builder was sent the bundle %d times", puts)
 	}
 }
 
@@ -758,17 +842,6 @@ func TestUploadFailsOverToTheOtherSelectedTaskBuilders(t *testing.T) {
 				t.Fatalf("order %v", dialed)
 			}
 		})
-	}
-	// A bundle refused as invalid is not sent to another Builder.
-	f := newFixture(t)
-	other := f.addBuilder(0x26)
-	f.chain.builders[f.task.TaskID] = []string{f.builder.operator, other.operator}
-	f.builder.with(func(b *fakeBuilder) { b.failItem = 3 })
-	if err := f.step(); err == nil {
-		t.Fatal("refused bundle reported no error")
-	}
-	if puts, _ := other.counts(); puts != 0 {
-		t.Fatal("refused bundle sent to another Builder")
 	}
 	// Without a local hint the chain's order is used.
 	g := newFixture(t)
@@ -995,5 +1068,44 @@ func TestReuploadIsResealedFromTheRetainedEnvelope(t *testing.T) {
 	}
 	if f.heldReceipts() != 2 {
 		t.Fatalf("receipts = %d", f.heldReceipts())
+	}
+}
+
+// A past holder does not get the next bundle while
+// another selected Task Builder has not ruled: the re-upload goes elsewhere,
+// and the late upload to the third.
+func TestReuploadAvoidsTheHoldersThatRuled(t *testing.T) {
+	f := newFixture(t)
+	second, third := f.addBuilder(0x24), f.addBuilder(0x25)
+	f.chain.builders[f.task.TaskID] = []string{f.builder.operator, second.operator, third.operator}
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	if puts, _ := f.builder.counts(); puts != 1 {
+		t.Fatal("the dispatching Builder was not used first")
+	}
+	f.chain.material(f.task.TaskID, func(m *taskv1.MaterialLockState) {
+		m.Phase, m.ReuploadUsed, m.AwaitingReuploadReceipt = taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_REUPLOAD, true, true
+		m.HolderBuilder, m.ReuploadRequestedHeight, m.DueHeight = f.builder.operator, 140, 290
+	})
+	f.chain.head = 150
+	f.advance(time.Minute)
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	if puts, _ := second.counts(); puts != 1 {
+		t.Fatal("the re-upload did not go to a Task Builder that has not ruled")
+	}
+	f.chain.material(f.task.TaskID, func(m *taskv1.MaterialLockState) {
+		m.Phase, m.HolderBuilder = taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, second.operator
+		m.ReuploadRequestedHeight, m.DueHeight = 160, 9000
+	})
+	f.chain.head = 170
+	f.advance(time.Minute)
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	if puts, _ := third.counts(); puts != 1 {
+		t.Fatal("the late upload did not go to the remaining Task Builder")
 	}
 }

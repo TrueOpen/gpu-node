@@ -26,7 +26,7 @@ var File_task_v1_tx_proto protoreflect.FileDescriptor
 
 const file_task_v1_tx_proto_rawDesc = "" +
 	"\n" +
-	"\x10task/v1/tx.proto\x12\atask.v1\x1a\x17cosmos/msg/v1/msg.proto\x1a'shared/v1/evidence_responsibility.proto\x1a\x1btask/v1/adr0047_scale.proto\x1a\x14task/v1/anchor.proto\x1a\x1atask/v1/anchor_panel.proto\x1a\x1etask/v1/builder_evidence.proto\x1a\x16task/v1/deadline.proto\x1a\x1ctask/v1/msg_assignment.proto\x1a\x1btask/v1/msg_challenge.proto\x1a\x1atask/v1/msg_dispatch.proto\x1a\x19task/v1/msg_session.proto\x1a\x1ctask/v1/msg_settlement.proto\x1a\x1etask/v1/msg_verification.proto2\xa68\n" +
+	"\x10task/v1/tx.proto\x12\atask.v1\x1a\x17cosmos/msg/v1/msg.proto\x1a'shared/v1/evidence_responsibility.proto\x1a\x1btask/v1/adr0047_scale.proto\x1a\x14task/v1/anchor.proto\x1a\x1atask/v1/anchor_panel.proto\x1a\x1etask/v1/builder_evidence.proto\x1a\x16task/v1/deadline.proto\x1a\x1ctask/v1/msg_assignment.proto\x1a\x1btask/v1/msg_challenge.proto\x1a\x1atask/v1/msg_dispatch.proto\x1a\x19task/v1/msg_session.proto\x1a\x1ctask/v1/msg_settlement.proto\x1a\x1etask/v1/msg_verification.proto2\x8d9\n" +
 	"\x03Msg\x12V\n" +
 	"\x10UpdateTaskParams\x12\x1c.task.v1.MsgUpdateTaskParams\x1a$.task.v1.MsgUpdateTaskParamsResponse\x12M\n" +
 	"\rCreateSession\x12\x19.task.v1.MsgCreateSession\x1a!.task.v1.MsgCreateSessionResponse\x12V\n" +
@@ -39,7 +39,8 @@ const file_task_v1_tx_proto_rawDesc = "" +
 	"\x0eSetInfraOutage\x12\x1a.task.v1.MsgSetInfraOutage\x1a\".task.v1.MsgSetInfraOutageResponse\x12\\\n" +
 	"\x12RetryV1Quarantined\x12\x1e.task.v1.MsgRetryV1Quarantined\x1a&.task.v1.MsgRetryV1QuarantinedResponse\x12w\n" +
 	"\x1bBatchAttestMaterialReceipts\x12'.task.v1.MsgBatchAttestMaterialReceipts\x1a/.task.v1.MsgBatchAttestMaterialReceiptsResponse\x12w\n" +
-	"\x1bSubmitSignedMaterialReceipt\x12'.task.v1.MsgSubmitSignedMaterialReceipt\x1a/.task.v1.MsgSubmitSignedMaterialReceiptResponse\x12h\n" +
+	"\x1bSubmitSignedMaterialReceipt\x12'.task.v1.MsgSubmitSignedMaterialReceipt\x1a/.task.v1.MsgSubmitSignedMaterialReceiptResponse\x12e\n" +
+	"\x15RegisterAuditMaterial\x12!.task.v1.MsgRegisterAuditMaterial\x1a).task.v1.MsgRegisterAuditMaterialResponse\x12h\n" +
 	"\x16ResolveMaterialDispute\x12\".task.v1.MsgResolveMaterialDispute\x1a*.task.v1.MsgResolveMaterialDisputeResponse\x12b\n" +
 	"\x14CommitProbeBatchRoot\x12 .task.v1.MsgCommitProbeBatchRoot\x1a(.task.v1.MsgCommitProbeBatchRootResponse\x12S\n" +
 	"\x0fRevealProbeTask\x12\x1b.task.v1.MsgRevealProbeTask\x1a#.task.v1.MsgRevealProbeTaskResponse\x12Y\n" +
@@ -113,134 +114,136 @@ var file_task_v1_tx_proto_goTypes = []any{
 	(*MsgRetryV1Quarantined)(nil),                      // 9: task.v1.MsgRetryV1Quarantined
 	(*MsgBatchAttestMaterialReceipts)(nil),             // 10: task.v1.MsgBatchAttestMaterialReceipts
 	(*MsgSubmitSignedMaterialReceipt)(nil),             // 11: task.v1.MsgSubmitSignedMaterialReceipt
-	(*MsgResolveMaterialDispute)(nil),                  // 12: task.v1.MsgResolveMaterialDispute
-	(*MsgCommitProbeBatchRoot)(nil),                    // 13: task.v1.MsgCommitProbeBatchRoot
-	(*MsgRevealProbeTask)(nil),                         // 14: task.v1.MsgRevealProbeTask
-	(*MsgDeclareProbeBatch)(nil),                       // 15: task.v1.MsgDeclareProbeBatch
-	(*MsgReportProbeRefusal)(nil),                      // 16: task.v1.MsgReportProbeRefusal
-	(*MsgResolvePendingCheatEffect)(nil),               // 17: task.v1.MsgResolvePendingCheatEffect
-	(*MsgSubmitReferenceVerdict)(nil),                  // 18: task.v1.MsgSubmitReferenceVerdict
-	(*MsgSetReferenceVerifiers)(nil),                   // 19: task.v1.MsgSetReferenceVerifiers
-	(*MsgSetOperatorExemptValidators)(nil),             // 20: task.v1.MsgSetOperatorExemptValidators
-	(*MsgDeclareOperatorEnvClass)(nil),                 // 21: task.v1.MsgDeclareOperatorEnvClass
-	(*MsgResolveVerifierPenalty)(nil),                  // 22: task.v1.MsgResolveVerifierPenalty
-	(*MsgResumeModelEnvDispatch)(nil),                  // 23: task.v1.MsgResumeModelEnvDispatch
-	(*MsgPruneEnvPoolMember)(nil),                      // 24: task.v1.MsgPruneEnvPoolMember
-	(*MsgSubmitWorkerEvidence)(nil),                    // 25: task.v1.MsgSubmitWorkerEvidence
-	(*MsgSubmitVerifierValueEvidence)(nil),             // 26: task.v1.MsgSubmitVerifierValueEvidence
-	(*MsgSubmitVerifierHandraises)(nil),                // 27: task.v1.MsgSubmitVerifierHandraises
-	(*MsgSubmitAnchorOpening)(nil),                     // 28: task.v1.MsgSubmitAnchorOpening
-	(*MsgSubmitAnchorProof)(nil),                       // 29: task.v1.MsgSubmitAnchorProof
-	(*MsgSubmitAnchorCommitmentList)(nil),              // 30: task.v1.MsgSubmitAnchorCommitmentList
-	(*MsgSubmitAnchorAuditResult)(nil),                 // 31: task.v1.MsgSubmitAnchorAuditResult
-	(*MsgSubmitAnchorValidatorVote)(nil),               // 32: task.v1.MsgSubmitAnchorValidatorVote
-	(*MsgRegisterAnchorVoteKey)(nil),                   // 33: task.v1.MsgRegisterAnchorVoteKey
-	(*MsgReleaseAnchorBrake)(nil),                      // 34: task.v1.MsgReleaseAnchorBrake
-	(*MsgReportDataUnavailable)(nil),                   // 35: task.v1.MsgReportDataUnavailable
-	(*MsgSubmitBuilderEvidence)(nil),                   // 36: task.v1.MsgSubmitBuilderEvidence
-	(*MsgSubmitVerifyCommit)(nil),                      // 37: task.v1.MsgSubmitVerifyCommit
-	(*MsgBatchSubmitVerifyCommit)(nil),                 // 38: task.v1.MsgBatchSubmitVerifyCommit
-	(*MsgSubmitVerifyResult)(nil),                      // 39: task.v1.MsgSubmitVerifyResult
-	(*MsgBatchSubmitVerifyResult)(nil),                 // 40: task.v1.MsgBatchSubmitVerifyResult
-	(*MsgOpenChallengeRound)(nil),                      // 41: task.v1.MsgOpenChallengeRound
-	(*MsgSettleTask)(nil),                              // 42: task.v1.MsgSettleTask
-	(*MsgSweepDeadline)(nil),                           // 43: task.v1.MsgSweepDeadline
-	(*MsgRecordDispatch)(nil),                          // 44: task.v1.MsgRecordDispatch
-	(*MsgClaimDispatchCompensation)(nil),               // 45: task.v1.MsgClaimDispatchCompensation
-	(*MsgRebutDispatchCompensation)(nil),               // 46: task.v1.MsgRebutDispatchCompensation
-	(*MsgChallengeDispatchOmission)(nil),               // 47: task.v1.MsgChallengeDispatchOmission
-	(*MsgChallengeDispatchDraw)(nil),                   // 48: task.v1.MsgChallengeDispatchDraw
-	(*MsgChallengeDispatchSkip)(nil),                   // 49: task.v1.MsgChallengeDispatchSkip
-	(*MsgReportDispatchRosterUnavailable)(nil),         // 50: task.v1.MsgReportDispatchRosterUnavailable
-	(*MsgChallengeDispatchDoubleDispatch)(nil),         // 51: task.v1.MsgChallengeDispatchDoubleDispatch
-	(*MsgRespondDispatchChallenge)(nil),                // 52: task.v1.MsgRespondDispatchChallenge
-	(*MsgDepositSession)(nil),                          // 53: task.v1.MsgDepositSession
-	(*MsgWithdrawSession)(nil),                         // 54: task.v1.MsgWithdrawSession
-	(*MsgCreateIsolatedSession)(nil),                   // 55: task.v1.MsgCreateIsolatedSession
-	(*MsgRegisterSubLeaseCert)(nil),                    // 56: task.v1.MsgRegisterSubLeaseCert
-	(*MsgTriggerSubLeaseTakeover)(nil),                 // 57: task.v1.MsgTriggerSubLeaseTakeover
-	(*MsgClaimPreDispatchTicket)(nil),                  // 58: task.v1.MsgClaimPreDispatchTicket
-	(*MsgSettleCumulativeVoucher)(nil),                 // 59: task.v1.MsgSettleCumulativeVoucher
-	(*MsgSubmitEpochWorkOffsetProof)(nil),              // 60: task.v1.MsgSubmitEpochWorkOffsetProof
-	(*MsgAnchorGlobalMicrobatch)(nil),                  // 61: task.v1.MsgAnchorGlobalMicrobatch
-	(*MsgAnchorShardMicrobatchRange)(nil),              // 62: task.v1.MsgAnchorShardMicrobatchRange
-	(*MsgExpireTaskOnChainHalt)(nil),                   // 63: task.v1.MsgExpireTaskOnChainHalt
-	(*MsgCommitKeyCommittingOpening)(nil),              // 64: task.v1.MsgCommitKeyCommittingOpening
-	(*MsgSubmitOpeningDAReceipt)(nil),                  // 65: task.v1.MsgSubmitOpeningDAReceipt
-	(*MsgSubmitProverCustodyAck)(nil),                  // 66: task.v1.MsgSubmitProverCustodyAck
-	(*MsgSubmitDLEQFaultProof)(nil),                    // 67: task.v1.MsgSubmitDLEQFaultProof
-	(*MsgReportMalformedOpening)(nil),                  // 68: task.v1.MsgReportMalformedOpening
-	(*MsgSubmitMalformedOpeningVote)(nil),              // 69: task.v1.MsgSubmitMalformedOpeningVote
-	(*MsgUpdateTaskParamsResponse)(nil),                // 70: task.v1.MsgUpdateTaskParamsResponse
-	(*MsgCreateSessionResponse)(nil),                   // 71: task.v1.MsgCreateSessionResponse
-	(*MsgUpdateSessionKeyResponse)(nil),                // 72: task.v1.MsgUpdateSessionKeyResponse
-	(*MsgCancelOrderResponse)(nil),                     // 73: task.v1.MsgCancelOrderResponse
-	(*MsgSubmitInferReceiptResponse)(nil),              // 74: task.v1.MsgSubmitInferReceiptResponse
-	(*MsgBatchSubmitInferReceiptsResponse)(nil),        // 75: task.v1.MsgBatchSubmitInferReceiptsResponse
-	(*MsgAttestSlowReceiptsResponse)(nil),              // 76: task.v1.MsgAttestSlowReceiptsResponse
-	(*MsgBuilderHeartbeatResponse)(nil),                // 77: task.v1.MsgBuilderHeartbeatResponse
-	(*MsgSetInfraOutageResponse)(nil),                  // 78: task.v1.MsgSetInfraOutageResponse
-	(*MsgRetryV1QuarantinedResponse)(nil),              // 79: task.v1.MsgRetryV1QuarantinedResponse
-	(*MsgBatchAttestMaterialReceiptsResponse)(nil),     // 80: task.v1.MsgBatchAttestMaterialReceiptsResponse
-	(*MsgSubmitSignedMaterialReceiptResponse)(nil),     // 81: task.v1.MsgSubmitSignedMaterialReceiptResponse
-	(*MsgResolveMaterialDisputeResponse)(nil),          // 82: task.v1.MsgResolveMaterialDisputeResponse
-	(*MsgCommitProbeBatchRootResponse)(nil),            // 83: task.v1.MsgCommitProbeBatchRootResponse
-	(*MsgRevealProbeTaskResponse)(nil),                 // 84: task.v1.MsgRevealProbeTaskResponse
-	(*MsgDeclareProbeBatchResponse)(nil),               // 85: task.v1.MsgDeclareProbeBatchResponse
-	(*MsgReportProbeRefusalResponse)(nil),              // 86: task.v1.MsgReportProbeRefusalResponse
-	(*MsgResolvePendingCheatEffectResponse)(nil),       // 87: task.v1.MsgResolvePendingCheatEffectResponse
-	(*MsgSubmitReferenceVerdictResponse)(nil),          // 88: task.v1.MsgSubmitReferenceVerdictResponse
-	(*MsgSetReferenceVerifiersResponse)(nil),           // 89: task.v1.MsgSetReferenceVerifiersResponse
-	(*MsgSetOperatorExemptValidatorsResponse)(nil),     // 90: task.v1.MsgSetOperatorExemptValidatorsResponse
-	(*MsgDeclareOperatorEnvClassResponse)(nil),         // 91: task.v1.MsgDeclareOperatorEnvClassResponse
-	(*MsgResolveVerifierPenaltyResponse)(nil),          // 92: task.v1.MsgResolveVerifierPenaltyResponse
-	(*MsgResumeModelEnvDispatchResponse)(nil),          // 93: task.v1.MsgResumeModelEnvDispatchResponse
-	(*MsgPruneEnvPoolMemberResponse)(nil),              // 94: task.v1.MsgPruneEnvPoolMemberResponse
-	(*MsgSubmitWorkerEvidenceResponse)(nil),            // 95: task.v1.MsgSubmitWorkerEvidenceResponse
-	(*MsgSubmitVerifierValueEvidenceResponse)(nil),     // 96: task.v1.MsgSubmitVerifierValueEvidenceResponse
-	(*MsgSubmitVerifierHandraisesResponse)(nil),        // 97: task.v1.MsgSubmitVerifierHandraisesResponse
-	(*MsgSubmitAnchorOpeningResponse)(nil),             // 98: task.v1.MsgSubmitAnchorOpeningResponse
-	(*MsgSubmitAnchorProofResponse)(nil),               // 99: task.v1.MsgSubmitAnchorProofResponse
-	(*MsgSubmitAnchorCommitmentListResponse)(nil),      // 100: task.v1.MsgSubmitAnchorCommitmentListResponse
-	(*MsgSubmitAnchorAuditResultResponse)(nil),         // 101: task.v1.MsgSubmitAnchorAuditResultResponse
-	(*MsgSubmitAnchorValidatorVoteResponse)(nil),       // 102: task.v1.MsgSubmitAnchorValidatorVoteResponse
-	(*MsgRegisterAnchorVoteKeyResponse)(nil),           // 103: task.v1.MsgRegisterAnchorVoteKeyResponse
-	(*MsgReleaseAnchorBrakeResponse)(nil),              // 104: task.v1.MsgReleaseAnchorBrakeResponse
-	(*MsgReportDataUnavailableResponse)(nil),           // 105: task.v1.MsgReportDataUnavailableResponse
-	(*v1.BuilderObjectiveEvidenceReceiptV2)(nil),       // 106: shared.v1.BuilderObjectiveEvidenceReceiptV2
-	(*MsgSubmitVerifyCommitResponse)(nil),              // 107: task.v1.MsgSubmitVerifyCommitResponse
-	(*MsgBatchSubmitVerifyCommitResponse)(nil),         // 108: task.v1.MsgBatchSubmitVerifyCommitResponse
-	(*MsgSubmitVerifyResultResponse)(nil),              // 109: task.v1.MsgSubmitVerifyResultResponse
-	(*MsgBatchSubmitVerifyResultResponse)(nil),         // 110: task.v1.MsgBatchSubmitVerifyResultResponse
-	(*MsgOpenChallengeRoundResponse)(nil),              // 111: task.v1.MsgOpenChallengeRoundResponse
-	(*MsgSettleTaskResponse)(nil),                      // 112: task.v1.MsgSettleTaskResponse
-	(*MsgSweepDeadlineResponse)(nil),                   // 113: task.v1.MsgSweepDeadlineResponse
-	(*MsgRecordDispatchResponse)(nil),                  // 114: task.v1.MsgRecordDispatchResponse
-	(*MsgClaimDispatchCompensationResponse)(nil),       // 115: task.v1.MsgClaimDispatchCompensationResponse
-	(*MsgRebutDispatchCompensationResponse)(nil),       // 116: task.v1.MsgRebutDispatchCompensationResponse
-	(*MsgChallengeDispatchOmissionResponse)(nil),       // 117: task.v1.MsgChallengeDispatchOmissionResponse
-	(*MsgChallengeDispatchDrawResponse)(nil),           // 118: task.v1.MsgChallengeDispatchDrawResponse
-	(*MsgChallengeDispatchSkipResponse)(nil),           // 119: task.v1.MsgChallengeDispatchSkipResponse
-	(*MsgReportDispatchRosterUnavailableResponse)(nil), // 120: task.v1.MsgReportDispatchRosterUnavailableResponse
-	(*MsgChallengeDispatchDoubleDispatchResponse)(nil), // 121: task.v1.MsgChallengeDispatchDoubleDispatchResponse
-	(*MsgRespondDispatchChallengeResponse)(nil),        // 122: task.v1.MsgRespondDispatchChallengeResponse
-	(*MsgDepositSessionResponse)(nil),                  // 123: task.v1.MsgDepositSessionResponse
-	(*MsgWithdrawSessionResponse)(nil),                 // 124: task.v1.MsgWithdrawSessionResponse
-	(*MsgCreateIsolatedSessionResponse)(nil),           // 125: task.v1.MsgCreateIsolatedSessionResponse
-	(*MsgRegisterSubLeaseCertResponse)(nil),            // 126: task.v1.MsgRegisterSubLeaseCertResponse
-	(*MsgTriggerSubLeaseTakeoverResponse)(nil),         // 127: task.v1.MsgTriggerSubLeaseTakeoverResponse
-	(*MsgClaimPreDispatchTicketResponse)(nil),          // 128: task.v1.MsgClaimPreDispatchTicketResponse
-	(*MsgSettleCumulativeVoucherResponse)(nil),         // 129: task.v1.MsgSettleCumulativeVoucherResponse
-	(*MsgSubmitEpochWorkOffsetProofResponse)(nil),      // 130: task.v1.MsgSubmitEpochWorkOffsetProofResponse
-	(*MsgAnchorGlobalMicrobatchResponse)(nil),          // 131: task.v1.MsgAnchorGlobalMicrobatchResponse
-	(*MsgAnchorShardMicrobatchRangeResponse)(nil),      // 132: task.v1.MsgAnchorShardMicrobatchRangeResponse
-	(*MsgExpireTaskOnChainHaltResponse)(nil),           // 133: task.v1.MsgExpireTaskOnChainHaltResponse
-	(*MsgCommitKeyCommittingOpeningResponse)(nil),      // 134: task.v1.MsgCommitKeyCommittingOpeningResponse
-	(*MsgSubmitOpeningDAReceiptResponse)(nil),          // 135: task.v1.MsgSubmitOpeningDAReceiptResponse
-	(*MsgSubmitProverCustodyAckResponse)(nil),          // 136: task.v1.MsgSubmitProverCustodyAckResponse
-	(*MsgSubmitDLEQFaultProofResponse)(nil),            // 137: task.v1.MsgSubmitDLEQFaultProofResponse
-	(*MsgReportMalformedOpeningResponse)(nil),          // 138: task.v1.MsgReportMalformedOpeningResponse
-	(*MsgSubmitMalformedOpeningVoteResponse)(nil),      // 139: task.v1.MsgSubmitMalformedOpeningVoteResponse
+	(*MsgRegisterAuditMaterial)(nil),                   // 12: task.v1.MsgRegisterAuditMaterial
+	(*MsgResolveMaterialDispute)(nil),                  // 13: task.v1.MsgResolveMaterialDispute
+	(*MsgCommitProbeBatchRoot)(nil),                    // 14: task.v1.MsgCommitProbeBatchRoot
+	(*MsgRevealProbeTask)(nil),                         // 15: task.v1.MsgRevealProbeTask
+	(*MsgDeclareProbeBatch)(nil),                       // 16: task.v1.MsgDeclareProbeBatch
+	(*MsgReportProbeRefusal)(nil),                      // 17: task.v1.MsgReportProbeRefusal
+	(*MsgResolvePendingCheatEffect)(nil),               // 18: task.v1.MsgResolvePendingCheatEffect
+	(*MsgSubmitReferenceVerdict)(nil),                  // 19: task.v1.MsgSubmitReferenceVerdict
+	(*MsgSetReferenceVerifiers)(nil),                   // 20: task.v1.MsgSetReferenceVerifiers
+	(*MsgSetOperatorExemptValidators)(nil),             // 21: task.v1.MsgSetOperatorExemptValidators
+	(*MsgDeclareOperatorEnvClass)(nil),                 // 22: task.v1.MsgDeclareOperatorEnvClass
+	(*MsgResolveVerifierPenalty)(nil),                  // 23: task.v1.MsgResolveVerifierPenalty
+	(*MsgResumeModelEnvDispatch)(nil),                  // 24: task.v1.MsgResumeModelEnvDispatch
+	(*MsgPruneEnvPoolMember)(nil),                      // 25: task.v1.MsgPruneEnvPoolMember
+	(*MsgSubmitWorkerEvidence)(nil),                    // 26: task.v1.MsgSubmitWorkerEvidence
+	(*MsgSubmitVerifierValueEvidence)(nil),             // 27: task.v1.MsgSubmitVerifierValueEvidence
+	(*MsgSubmitVerifierHandraises)(nil),                // 28: task.v1.MsgSubmitVerifierHandraises
+	(*MsgSubmitAnchorOpening)(nil),                     // 29: task.v1.MsgSubmitAnchorOpening
+	(*MsgSubmitAnchorProof)(nil),                       // 30: task.v1.MsgSubmitAnchorProof
+	(*MsgSubmitAnchorCommitmentList)(nil),              // 31: task.v1.MsgSubmitAnchorCommitmentList
+	(*MsgSubmitAnchorAuditResult)(nil),                 // 32: task.v1.MsgSubmitAnchorAuditResult
+	(*MsgSubmitAnchorValidatorVote)(nil),               // 33: task.v1.MsgSubmitAnchorValidatorVote
+	(*MsgRegisterAnchorVoteKey)(nil),                   // 34: task.v1.MsgRegisterAnchorVoteKey
+	(*MsgReleaseAnchorBrake)(nil),                      // 35: task.v1.MsgReleaseAnchorBrake
+	(*MsgReportDataUnavailable)(nil),                   // 36: task.v1.MsgReportDataUnavailable
+	(*MsgSubmitBuilderEvidence)(nil),                   // 37: task.v1.MsgSubmitBuilderEvidence
+	(*MsgSubmitVerifyCommit)(nil),                      // 38: task.v1.MsgSubmitVerifyCommit
+	(*MsgBatchSubmitVerifyCommit)(nil),                 // 39: task.v1.MsgBatchSubmitVerifyCommit
+	(*MsgSubmitVerifyResult)(nil),                      // 40: task.v1.MsgSubmitVerifyResult
+	(*MsgBatchSubmitVerifyResult)(nil),                 // 41: task.v1.MsgBatchSubmitVerifyResult
+	(*MsgOpenChallengeRound)(nil),                      // 42: task.v1.MsgOpenChallengeRound
+	(*MsgSettleTask)(nil),                              // 43: task.v1.MsgSettleTask
+	(*MsgSweepDeadline)(nil),                           // 44: task.v1.MsgSweepDeadline
+	(*MsgRecordDispatch)(nil),                          // 45: task.v1.MsgRecordDispatch
+	(*MsgClaimDispatchCompensation)(nil),               // 46: task.v1.MsgClaimDispatchCompensation
+	(*MsgRebutDispatchCompensation)(nil),               // 47: task.v1.MsgRebutDispatchCompensation
+	(*MsgChallengeDispatchOmission)(nil),               // 48: task.v1.MsgChallengeDispatchOmission
+	(*MsgChallengeDispatchDraw)(nil),                   // 49: task.v1.MsgChallengeDispatchDraw
+	(*MsgChallengeDispatchSkip)(nil),                   // 50: task.v1.MsgChallengeDispatchSkip
+	(*MsgReportDispatchRosterUnavailable)(nil),         // 51: task.v1.MsgReportDispatchRosterUnavailable
+	(*MsgChallengeDispatchDoubleDispatch)(nil),         // 52: task.v1.MsgChallengeDispatchDoubleDispatch
+	(*MsgRespondDispatchChallenge)(nil),                // 53: task.v1.MsgRespondDispatchChallenge
+	(*MsgDepositSession)(nil),                          // 54: task.v1.MsgDepositSession
+	(*MsgWithdrawSession)(nil),                         // 55: task.v1.MsgWithdrawSession
+	(*MsgCreateIsolatedSession)(nil),                   // 56: task.v1.MsgCreateIsolatedSession
+	(*MsgRegisterSubLeaseCert)(nil),                    // 57: task.v1.MsgRegisterSubLeaseCert
+	(*MsgTriggerSubLeaseTakeover)(nil),                 // 58: task.v1.MsgTriggerSubLeaseTakeover
+	(*MsgClaimPreDispatchTicket)(nil),                  // 59: task.v1.MsgClaimPreDispatchTicket
+	(*MsgSettleCumulativeVoucher)(nil),                 // 60: task.v1.MsgSettleCumulativeVoucher
+	(*MsgSubmitEpochWorkOffsetProof)(nil),              // 61: task.v1.MsgSubmitEpochWorkOffsetProof
+	(*MsgAnchorGlobalMicrobatch)(nil),                  // 62: task.v1.MsgAnchorGlobalMicrobatch
+	(*MsgAnchorShardMicrobatchRange)(nil),              // 63: task.v1.MsgAnchorShardMicrobatchRange
+	(*MsgExpireTaskOnChainHalt)(nil),                   // 64: task.v1.MsgExpireTaskOnChainHalt
+	(*MsgCommitKeyCommittingOpening)(nil),              // 65: task.v1.MsgCommitKeyCommittingOpening
+	(*MsgSubmitOpeningDAReceipt)(nil),                  // 66: task.v1.MsgSubmitOpeningDAReceipt
+	(*MsgSubmitProverCustodyAck)(nil),                  // 67: task.v1.MsgSubmitProverCustodyAck
+	(*MsgSubmitDLEQFaultProof)(nil),                    // 68: task.v1.MsgSubmitDLEQFaultProof
+	(*MsgReportMalformedOpening)(nil),                  // 69: task.v1.MsgReportMalformedOpening
+	(*MsgSubmitMalformedOpeningVote)(nil),              // 70: task.v1.MsgSubmitMalformedOpeningVote
+	(*MsgUpdateTaskParamsResponse)(nil),                // 71: task.v1.MsgUpdateTaskParamsResponse
+	(*MsgCreateSessionResponse)(nil),                   // 72: task.v1.MsgCreateSessionResponse
+	(*MsgUpdateSessionKeyResponse)(nil),                // 73: task.v1.MsgUpdateSessionKeyResponse
+	(*MsgCancelOrderResponse)(nil),                     // 74: task.v1.MsgCancelOrderResponse
+	(*MsgSubmitInferReceiptResponse)(nil),              // 75: task.v1.MsgSubmitInferReceiptResponse
+	(*MsgBatchSubmitInferReceiptsResponse)(nil),        // 76: task.v1.MsgBatchSubmitInferReceiptsResponse
+	(*MsgAttestSlowReceiptsResponse)(nil),              // 77: task.v1.MsgAttestSlowReceiptsResponse
+	(*MsgBuilderHeartbeatResponse)(nil),                // 78: task.v1.MsgBuilderHeartbeatResponse
+	(*MsgSetInfraOutageResponse)(nil),                  // 79: task.v1.MsgSetInfraOutageResponse
+	(*MsgRetryV1QuarantinedResponse)(nil),              // 80: task.v1.MsgRetryV1QuarantinedResponse
+	(*MsgBatchAttestMaterialReceiptsResponse)(nil),     // 81: task.v1.MsgBatchAttestMaterialReceiptsResponse
+	(*MsgSubmitSignedMaterialReceiptResponse)(nil),     // 82: task.v1.MsgSubmitSignedMaterialReceiptResponse
+	(*MsgRegisterAuditMaterialResponse)(nil),           // 83: task.v1.MsgRegisterAuditMaterialResponse
+	(*MsgResolveMaterialDisputeResponse)(nil),          // 84: task.v1.MsgResolveMaterialDisputeResponse
+	(*MsgCommitProbeBatchRootResponse)(nil),            // 85: task.v1.MsgCommitProbeBatchRootResponse
+	(*MsgRevealProbeTaskResponse)(nil),                 // 86: task.v1.MsgRevealProbeTaskResponse
+	(*MsgDeclareProbeBatchResponse)(nil),               // 87: task.v1.MsgDeclareProbeBatchResponse
+	(*MsgReportProbeRefusalResponse)(nil),              // 88: task.v1.MsgReportProbeRefusalResponse
+	(*MsgResolvePendingCheatEffectResponse)(nil),       // 89: task.v1.MsgResolvePendingCheatEffectResponse
+	(*MsgSubmitReferenceVerdictResponse)(nil),          // 90: task.v1.MsgSubmitReferenceVerdictResponse
+	(*MsgSetReferenceVerifiersResponse)(nil),           // 91: task.v1.MsgSetReferenceVerifiersResponse
+	(*MsgSetOperatorExemptValidatorsResponse)(nil),     // 92: task.v1.MsgSetOperatorExemptValidatorsResponse
+	(*MsgDeclareOperatorEnvClassResponse)(nil),         // 93: task.v1.MsgDeclareOperatorEnvClassResponse
+	(*MsgResolveVerifierPenaltyResponse)(nil),          // 94: task.v1.MsgResolveVerifierPenaltyResponse
+	(*MsgResumeModelEnvDispatchResponse)(nil),          // 95: task.v1.MsgResumeModelEnvDispatchResponse
+	(*MsgPruneEnvPoolMemberResponse)(nil),              // 96: task.v1.MsgPruneEnvPoolMemberResponse
+	(*MsgSubmitWorkerEvidenceResponse)(nil),            // 97: task.v1.MsgSubmitWorkerEvidenceResponse
+	(*MsgSubmitVerifierValueEvidenceResponse)(nil),     // 98: task.v1.MsgSubmitVerifierValueEvidenceResponse
+	(*MsgSubmitVerifierHandraisesResponse)(nil),        // 99: task.v1.MsgSubmitVerifierHandraisesResponse
+	(*MsgSubmitAnchorOpeningResponse)(nil),             // 100: task.v1.MsgSubmitAnchorOpeningResponse
+	(*MsgSubmitAnchorProofResponse)(nil),               // 101: task.v1.MsgSubmitAnchorProofResponse
+	(*MsgSubmitAnchorCommitmentListResponse)(nil),      // 102: task.v1.MsgSubmitAnchorCommitmentListResponse
+	(*MsgSubmitAnchorAuditResultResponse)(nil),         // 103: task.v1.MsgSubmitAnchorAuditResultResponse
+	(*MsgSubmitAnchorValidatorVoteResponse)(nil),       // 104: task.v1.MsgSubmitAnchorValidatorVoteResponse
+	(*MsgRegisterAnchorVoteKeyResponse)(nil),           // 105: task.v1.MsgRegisterAnchorVoteKeyResponse
+	(*MsgReleaseAnchorBrakeResponse)(nil),              // 106: task.v1.MsgReleaseAnchorBrakeResponse
+	(*MsgReportDataUnavailableResponse)(nil),           // 107: task.v1.MsgReportDataUnavailableResponse
+	(*v1.BuilderObjectiveEvidenceReceiptV2)(nil),       // 108: shared.v1.BuilderObjectiveEvidenceReceiptV2
+	(*MsgSubmitVerifyCommitResponse)(nil),              // 109: task.v1.MsgSubmitVerifyCommitResponse
+	(*MsgBatchSubmitVerifyCommitResponse)(nil),         // 110: task.v1.MsgBatchSubmitVerifyCommitResponse
+	(*MsgSubmitVerifyResultResponse)(nil),              // 111: task.v1.MsgSubmitVerifyResultResponse
+	(*MsgBatchSubmitVerifyResultResponse)(nil),         // 112: task.v1.MsgBatchSubmitVerifyResultResponse
+	(*MsgOpenChallengeRoundResponse)(nil),              // 113: task.v1.MsgOpenChallengeRoundResponse
+	(*MsgSettleTaskResponse)(nil),                      // 114: task.v1.MsgSettleTaskResponse
+	(*MsgSweepDeadlineResponse)(nil),                   // 115: task.v1.MsgSweepDeadlineResponse
+	(*MsgRecordDispatchResponse)(nil),                  // 116: task.v1.MsgRecordDispatchResponse
+	(*MsgClaimDispatchCompensationResponse)(nil),       // 117: task.v1.MsgClaimDispatchCompensationResponse
+	(*MsgRebutDispatchCompensationResponse)(nil),       // 118: task.v1.MsgRebutDispatchCompensationResponse
+	(*MsgChallengeDispatchOmissionResponse)(nil),       // 119: task.v1.MsgChallengeDispatchOmissionResponse
+	(*MsgChallengeDispatchDrawResponse)(nil),           // 120: task.v1.MsgChallengeDispatchDrawResponse
+	(*MsgChallengeDispatchSkipResponse)(nil),           // 121: task.v1.MsgChallengeDispatchSkipResponse
+	(*MsgReportDispatchRosterUnavailableResponse)(nil), // 122: task.v1.MsgReportDispatchRosterUnavailableResponse
+	(*MsgChallengeDispatchDoubleDispatchResponse)(nil), // 123: task.v1.MsgChallengeDispatchDoubleDispatchResponse
+	(*MsgRespondDispatchChallengeResponse)(nil),        // 124: task.v1.MsgRespondDispatchChallengeResponse
+	(*MsgDepositSessionResponse)(nil),                  // 125: task.v1.MsgDepositSessionResponse
+	(*MsgWithdrawSessionResponse)(nil),                 // 126: task.v1.MsgWithdrawSessionResponse
+	(*MsgCreateIsolatedSessionResponse)(nil),           // 127: task.v1.MsgCreateIsolatedSessionResponse
+	(*MsgRegisterSubLeaseCertResponse)(nil),            // 128: task.v1.MsgRegisterSubLeaseCertResponse
+	(*MsgTriggerSubLeaseTakeoverResponse)(nil),         // 129: task.v1.MsgTriggerSubLeaseTakeoverResponse
+	(*MsgClaimPreDispatchTicketResponse)(nil),          // 130: task.v1.MsgClaimPreDispatchTicketResponse
+	(*MsgSettleCumulativeVoucherResponse)(nil),         // 131: task.v1.MsgSettleCumulativeVoucherResponse
+	(*MsgSubmitEpochWorkOffsetProofResponse)(nil),      // 132: task.v1.MsgSubmitEpochWorkOffsetProofResponse
+	(*MsgAnchorGlobalMicrobatchResponse)(nil),          // 133: task.v1.MsgAnchorGlobalMicrobatchResponse
+	(*MsgAnchorShardMicrobatchRangeResponse)(nil),      // 134: task.v1.MsgAnchorShardMicrobatchRangeResponse
+	(*MsgExpireTaskOnChainHaltResponse)(nil),           // 135: task.v1.MsgExpireTaskOnChainHaltResponse
+	(*MsgCommitKeyCommittingOpeningResponse)(nil),      // 136: task.v1.MsgCommitKeyCommittingOpeningResponse
+	(*MsgSubmitOpeningDAReceiptResponse)(nil),          // 137: task.v1.MsgSubmitOpeningDAReceiptResponse
+	(*MsgSubmitProverCustodyAckResponse)(nil),          // 138: task.v1.MsgSubmitProverCustodyAckResponse
+	(*MsgSubmitDLEQFaultProofResponse)(nil),            // 139: task.v1.MsgSubmitDLEQFaultProofResponse
+	(*MsgReportMalformedOpeningResponse)(nil),          // 140: task.v1.MsgReportMalformedOpeningResponse
+	(*MsgSubmitMalformedOpeningVoteResponse)(nil),      // 141: task.v1.MsgSubmitMalformedOpeningVoteResponse
 }
 var file_task_v1_tx_proto_depIdxs = []int32{
 	0,   // 0: task.v1.Msg.UpdateTaskParams:input_type -> task.v1.MsgUpdateTaskParams
@@ -255,136 +258,138 @@ var file_task_v1_tx_proto_depIdxs = []int32{
 	9,   // 9: task.v1.Msg.RetryV1Quarantined:input_type -> task.v1.MsgRetryV1Quarantined
 	10,  // 10: task.v1.Msg.BatchAttestMaterialReceipts:input_type -> task.v1.MsgBatchAttestMaterialReceipts
 	11,  // 11: task.v1.Msg.SubmitSignedMaterialReceipt:input_type -> task.v1.MsgSubmitSignedMaterialReceipt
-	12,  // 12: task.v1.Msg.ResolveMaterialDispute:input_type -> task.v1.MsgResolveMaterialDispute
-	13,  // 13: task.v1.Msg.CommitProbeBatchRoot:input_type -> task.v1.MsgCommitProbeBatchRoot
-	14,  // 14: task.v1.Msg.RevealProbeTask:input_type -> task.v1.MsgRevealProbeTask
-	15,  // 15: task.v1.Msg.DeclareProbeBatch:input_type -> task.v1.MsgDeclareProbeBatch
-	16,  // 16: task.v1.Msg.ReportProbeRefusal:input_type -> task.v1.MsgReportProbeRefusal
-	17,  // 17: task.v1.Msg.ResolvePendingCheatEffect:input_type -> task.v1.MsgResolvePendingCheatEffect
-	18,  // 18: task.v1.Msg.SubmitReferenceVerdict:input_type -> task.v1.MsgSubmitReferenceVerdict
-	19,  // 19: task.v1.Msg.SetReferenceVerifiers:input_type -> task.v1.MsgSetReferenceVerifiers
-	20,  // 20: task.v1.Msg.SetOperatorExemptValidators:input_type -> task.v1.MsgSetOperatorExemptValidators
-	21,  // 21: task.v1.Msg.DeclareOperatorEnvClass:input_type -> task.v1.MsgDeclareOperatorEnvClass
-	22,  // 22: task.v1.Msg.ResolveVerifierPenalty:input_type -> task.v1.MsgResolveVerifierPenalty
-	23,  // 23: task.v1.Msg.ResumeModelEnvDispatch:input_type -> task.v1.MsgResumeModelEnvDispatch
-	24,  // 24: task.v1.Msg.PruneEnvPoolMember:input_type -> task.v1.MsgPruneEnvPoolMember
-	25,  // 25: task.v1.Msg.SubmitWorkerEvidence:input_type -> task.v1.MsgSubmitWorkerEvidence
-	26,  // 26: task.v1.Msg.SubmitVerifierValueEvidence:input_type -> task.v1.MsgSubmitVerifierValueEvidence
-	27,  // 27: task.v1.Msg.SubmitVerifierHandraises:input_type -> task.v1.MsgSubmitVerifierHandraises
-	28,  // 28: task.v1.Msg.SubmitAnchorOpening:input_type -> task.v1.MsgSubmitAnchorOpening
-	29,  // 29: task.v1.Msg.SubmitAnchorProof:input_type -> task.v1.MsgSubmitAnchorProof
-	30,  // 30: task.v1.Msg.SubmitAnchorCommitmentList:input_type -> task.v1.MsgSubmitAnchorCommitmentList
-	31,  // 31: task.v1.Msg.SubmitAnchorAuditResult:input_type -> task.v1.MsgSubmitAnchorAuditResult
-	32,  // 32: task.v1.Msg.SubmitAnchorValidatorVote:input_type -> task.v1.MsgSubmitAnchorValidatorVote
-	33,  // 33: task.v1.Msg.RegisterAnchorVoteKey:input_type -> task.v1.MsgRegisterAnchorVoteKey
-	34,  // 34: task.v1.Msg.ReleaseAnchorBrake:input_type -> task.v1.MsgReleaseAnchorBrake
-	35,  // 35: task.v1.Msg.ReportDataUnavailable:input_type -> task.v1.MsgReportDataUnavailable
-	36,  // 36: task.v1.Msg.SubmitBuilderEvidence:input_type -> task.v1.MsgSubmitBuilderEvidence
-	37,  // 37: task.v1.Msg.SubmitVerifyCommit:input_type -> task.v1.MsgSubmitVerifyCommit
-	38,  // 38: task.v1.Msg.BatchSubmitVerifyCommit:input_type -> task.v1.MsgBatchSubmitVerifyCommit
-	39,  // 39: task.v1.Msg.SubmitVerifyResult:input_type -> task.v1.MsgSubmitVerifyResult
-	40,  // 40: task.v1.Msg.BatchSubmitVerifyResult:input_type -> task.v1.MsgBatchSubmitVerifyResult
-	41,  // 41: task.v1.Msg.OpenChallengeRound:input_type -> task.v1.MsgOpenChallengeRound
-	42,  // 42: task.v1.Msg.SettleTask:input_type -> task.v1.MsgSettleTask
-	43,  // 43: task.v1.Msg.SweepDeadline:input_type -> task.v1.MsgSweepDeadline
-	44,  // 44: task.v1.Msg.RecordDispatch:input_type -> task.v1.MsgRecordDispatch
-	45,  // 45: task.v1.Msg.ClaimDispatchCompensation:input_type -> task.v1.MsgClaimDispatchCompensation
-	46,  // 46: task.v1.Msg.RebutDispatchCompensation:input_type -> task.v1.MsgRebutDispatchCompensation
-	47,  // 47: task.v1.Msg.ChallengeDispatchOmission:input_type -> task.v1.MsgChallengeDispatchOmission
-	48,  // 48: task.v1.Msg.ChallengeDispatchDraw:input_type -> task.v1.MsgChallengeDispatchDraw
-	49,  // 49: task.v1.Msg.ChallengeDispatchSkip:input_type -> task.v1.MsgChallengeDispatchSkip
-	50,  // 50: task.v1.Msg.ReportDispatchRosterUnavailable:input_type -> task.v1.MsgReportDispatchRosterUnavailable
-	51,  // 51: task.v1.Msg.ChallengeDispatchDoubleDispatch:input_type -> task.v1.MsgChallengeDispatchDoubleDispatch
-	52,  // 52: task.v1.Msg.RespondDispatchChallenge:input_type -> task.v1.MsgRespondDispatchChallenge
-	53,  // 53: task.v1.Msg.DepositSession:input_type -> task.v1.MsgDepositSession
-	54,  // 54: task.v1.Msg.WithdrawSession:input_type -> task.v1.MsgWithdrawSession
-	55,  // 55: task.v1.Msg.CreateIsolatedSession:input_type -> task.v1.MsgCreateIsolatedSession
-	56,  // 56: task.v1.Msg.RegisterSubLeaseCert:input_type -> task.v1.MsgRegisterSubLeaseCert
-	57,  // 57: task.v1.Msg.TriggerSubLeaseTakeover:input_type -> task.v1.MsgTriggerSubLeaseTakeover
-	58,  // 58: task.v1.Msg.ClaimPreDispatchTicket:input_type -> task.v1.MsgClaimPreDispatchTicket
-	59,  // 59: task.v1.Msg.SettleCumulativeVoucher:input_type -> task.v1.MsgSettleCumulativeVoucher
-	60,  // 60: task.v1.Msg.SubmitEpochWorkOffsetProof:input_type -> task.v1.MsgSubmitEpochWorkOffsetProof
-	61,  // 61: task.v1.Msg.AnchorGlobalMicrobatch:input_type -> task.v1.MsgAnchorGlobalMicrobatch
-	62,  // 62: task.v1.Msg.AnchorShardMicrobatchRange:input_type -> task.v1.MsgAnchorShardMicrobatchRange
-	63,  // 63: task.v1.Msg.ExpireTaskOnChainHalt:input_type -> task.v1.MsgExpireTaskOnChainHalt
-	64,  // 64: task.v1.Msg.CommitKeyCommittingOpening:input_type -> task.v1.MsgCommitKeyCommittingOpening
-	65,  // 65: task.v1.Msg.SubmitOpeningDAReceipt:input_type -> task.v1.MsgSubmitOpeningDAReceipt
-	66,  // 66: task.v1.Msg.SubmitProverCustodyAck:input_type -> task.v1.MsgSubmitProverCustodyAck
-	67,  // 67: task.v1.Msg.SubmitDLEQFaultProof:input_type -> task.v1.MsgSubmitDLEQFaultProof
-	68,  // 68: task.v1.Msg.ReportMalformedOpening:input_type -> task.v1.MsgReportMalformedOpening
-	69,  // 69: task.v1.Msg.SubmitMalformedOpeningVote:input_type -> task.v1.MsgSubmitMalformedOpeningVote
-	70,  // 70: task.v1.Msg.UpdateTaskParams:output_type -> task.v1.MsgUpdateTaskParamsResponse
-	71,  // 71: task.v1.Msg.CreateSession:output_type -> task.v1.MsgCreateSessionResponse
-	72,  // 72: task.v1.Msg.UpdateSessionKey:output_type -> task.v1.MsgUpdateSessionKeyResponse
-	73,  // 73: task.v1.Msg.CancelOrder:output_type -> task.v1.MsgCancelOrderResponse
-	74,  // 74: task.v1.Msg.SubmitInferReceipt:output_type -> task.v1.MsgSubmitInferReceiptResponse
-	75,  // 75: task.v1.Msg.BatchSubmitInferReceipts:output_type -> task.v1.MsgBatchSubmitInferReceiptsResponse
-	76,  // 76: task.v1.Msg.AttestSlowReceipts:output_type -> task.v1.MsgAttestSlowReceiptsResponse
-	77,  // 77: task.v1.Msg.BuilderHeartbeat:output_type -> task.v1.MsgBuilderHeartbeatResponse
-	78,  // 78: task.v1.Msg.SetInfraOutage:output_type -> task.v1.MsgSetInfraOutageResponse
-	79,  // 79: task.v1.Msg.RetryV1Quarantined:output_type -> task.v1.MsgRetryV1QuarantinedResponse
-	80,  // 80: task.v1.Msg.BatchAttestMaterialReceipts:output_type -> task.v1.MsgBatchAttestMaterialReceiptsResponse
-	81,  // 81: task.v1.Msg.SubmitSignedMaterialReceipt:output_type -> task.v1.MsgSubmitSignedMaterialReceiptResponse
-	82,  // 82: task.v1.Msg.ResolveMaterialDispute:output_type -> task.v1.MsgResolveMaterialDisputeResponse
-	83,  // 83: task.v1.Msg.CommitProbeBatchRoot:output_type -> task.v1.MsgCommitProbeBatchRootResponse
-	84,  // 84: task.v1.Msg.RevealProbeTask:output_type -> task.v1.MsgRevealProbeTaskResponse
-	85,  // 85: task.v1.Msg.DeclareProbeBatch:output_type -> task.v1.MsgDeclareProbeBatchResponse
-	86,  // 86: task.v1.Msg.ReportProbeRefusal:output_type -> task.v1.MsgReportProbeRefusalResponse
-	87,  // 87: task.v1.Msg.ResolvePendingCheatEffect:output_type -> task.v1.MsgResolvePendingCheatEffectResponse
-	88,  // 88: task.v1.Msg.SubmitReferenceVerdict:output_type -> task.v1.MsgSubmitReferenceVerdictResponse
-	89,  // 89: task.v1.Msg.SetReferenceVerifiers:output_type -> task.v1.MsgSetReferenceVerifiersResponse
-	90,  // 90: task.v1.Msg.SetOperatorExemptValidators:output_type -> task.v1.MsgSetOperatorExemptValidatorsResponse
-	91,  // 91: task.v1.Msg.DeclareOperatorEnvClass:output_type -> task.v1.MsgDeclareOperatorEnvClassResponse
-	92,  // 92: task.v1.Msg.ResolveVerifierPenalty:output_type -> task.v1.MsgResolveVerifierPenaltyResponse
-	93,  // 93: task.v1.Msg.ResumeModelEnvDispatch:output_type -> task.v1.MsgResumeModelEnvDispatchResponse
-	94,  // 94: task.v1.Msg.PruneEnvPoolMember:output_type -> task.v1.MsgPruneEnvPoolMemberResponse
-	95,  // 95: task.v1.Msg.SubmitWorkerEvidence:output_type -> task.v1.MsgSubmitWorkerEvidenceResponse
-	96,  // 96: task.v1.Msg.SubmitVerifierValueEvidence:output_type -> task.v1.MsgSubmitVerifierValueEvidenceResponse
-	97,  // 97: task.v1.Msg.SubmitVerifierHandraises:output_type -> task.v1.MsgSubmitVerifierHandraisesResponse
-	98,  // 98: task.v1.Msg.SubmitAnchorOpening:output_type -> task.v1.MsgSubmitAnchorOpeningResponse
-	99,  // 99: task.v1.Msg.SubmitAnchorProof:output_type -> task.v1.MsgSubmitAnchorProofResponse
-	100, // 100: task.v1.Msg.SubmitAnchorCommitmentList:output_type -> task.v1.MsgSubmitAnchorCommitmentListResponse
-	101, // 101: task.v1.Msg.SubmitAnchorAuditResult:output_type -> task.v1.MsgSubmitAnchorAuditResultResponse
-	102, // 102: task.v1.Msg.SubmitAnchorValidatorVote:output_type -> task.v1.MsgSubmitAnchorValidatorVoteResponse
-	103, // 103: task.v1.Msg.RegisterAnchorVoteKey:output_type -> task.v1.MsgRegisterAnchorVoteKeyResponse
-	104, // 104: task.v1.Msg.ReleaseAnchorBrake:output_type -> task.v1.MsgReleaseAnchorBrakeResponse
-	105, // 105: task.v1.Msg.ReportDataUnavailable:output_type -> task.v1.MsgReportDataUnavailableResponse
-	106, // 106: task.v1.Msg.SubmitBuilderEvidence:output_type -> shared.v1.BuilderObjectiveEvidenceReceiptV2
-	107, // 107: task.v1.Msg.SubmitVerifyCommit:output_type -> task.v1.MsgSubmitVerifyCommitResponse
-	108, // 108: task.v1.Msg.BatchSubmitVerifyCommit:output_type -> task.v1.MsgBatchSubmitVerifyCommitResponse
-	109, // 109: task.v1.Msg.SubmitVerifyResult:output_type -> task.v1.MsgSubmitVerifyResultResponse
-	110, // 110: task.v1.Msg.BatchSubmitVerifyResult:output_type -> task.v1.MsgBatchSubmitVerifyResultResponse
-	111, // 111: task.v1.Msg.OpenChallengeRound:output_type -> task.v1.MsgOpenChallengeRoundResponse
-	112, // 112: task.v1.Msg.SettleTask:output_type -> task.v1.MsgSettleTaskResponse
-	113, // 113: task.v1.Msg.SweepDeadline:output_type -> task.v1.MsgSweepDeadlineResponse
-	114, // 114: task.v1.Msg.RecordDispatch:output_type -> task.v1.MsgRecordDispatchResponse
-	115, // 115: task.v1.Msg.ClaimDispatchCompensation:output_type -> task.v1.MsgClaimDispatchCompensationResponse
-	116, // 116: task.v1.Msg.RebutDispatchCompensation:output_type -> task.v1.MsgRebutDispatchCompensationResponse
-	117, // 117: task.v1.Msg.ChallengeDispatchOmission:output_type -> task.v1.MsgChallengeDispatchOmissionResponse
-	118, // 118: task.v1.Msg.ChallengeDispatchDraw:output_type -> task.v1.MsgChallengeDispatchDrawResponse
-	119, // 119: task.v1.Msg.ChallengeDispatchSkip:output_type -> task.v1.MsgChallengeDispatchSkipResponse
-	120, // 120: task.v1.Msg.ReportDispatchRosterUnavailable:output_type -> task.v1.MsgReportDispatchRosterUnavailableResponse
-	121, // 121: task.v1.Msg.ChallengeDispatchDoubleDispatch:output_type -> task.v1.MsgChallengeDispatchDoubleDispatchResponse
-	122, // 122: task.v1.Msg.RespondDispatchChallenge:output_type -> task.v1.MsgRespondDispatchChallengeResponse
-	123, // 123: task.v1.Msg.DepositSession:output_type -> task.v1.MsgDepositSessionResponse
-	124, // 124: task.v1.Msg.WithdrawSession:output_type -> task.v1.MsgWithdrawSessionResponse
-	125, // 125: task.v1.Msg.CreateIsolatedSession:output_type -> task.v1.MsgCreateIsolatedSessionResponse
-	126, // 126: task.v1.Msg.RegisterSubLeaseCert:output_type -> task.v1.MsgRegisterSubLeaseCertResponse
-	127, // 127: task.v1.Msg.TriggerSubLeaseTakeover:output_type -> task.v1.MsgTriggerSubLeaseTakeoverResponse
-	128, // 128: task.v1.Msg.ClaimPreDispatchTicket:output_type -> task.v1.MsgClaimPreDispatchTicketResponse
-	129, // 129: task.v1.Msg.SettleCumulativeVoucher:output_type -> task.v1.MsgSettleCumulativeVoucherResponse
-	130, // 130: task.v1.Msg.SubmitEpochWorkOffsetProof:output_type -> task.v1.MsgSubmitEpochWorkOffsetProofResponse
-	131, // 131: task.v1.Msg.AnchorGlobalMicrobatch:output_type -> task.v1.MsgAnchorGlobalMicrobatchResponse
-	132, // 132: task.v1.Msg.AnchorShardMicrobatchRange:output_type -> task.v1.MsgAnchorShardMicrobatchRangeResponse
-	133, // 133: task.v1.Msg.ExpireTaskOnChainHalt:output_type -> task.v1.MsgExpireTaskOnChainHaltResponse
-	134, // 134: task.v1.Msg.CommitKeyCommittingOpening:output_type -> task.v1.MsgCommitKeyCommittingOpeningResponse
-	135, // 135: task.v1.Msg.SubmitOpeningDAReceipt:output_type -> task.v1.MsgSubmitOpeningDAReceiptResponse
-	136, // 136: task.v1.Msg.SubmitProverCustodyAck:output_type -> task.v1.MsgSubmitProverCustodyAckResponse
-	137, // 137: task.v1.Msg.SubmitDLEQFaultProof:output_type -> task.v1.MsgSubmitDLEQFaultProofResponse
-	138, // 138: task.v1.Msg.ReportMalformedOpening:output_type -> task.v1.MsgReportMalformedOpeningResponse
-	139, // 139: task.v1.Msg.SubmitMalformedOpeningVote:output_type -> task.v1.MsgSubmitMalformedOpeningVoteResponse
-	70,  // [70:140] is the sub-list for method output_type
-	0,   // [0:70] is the sub-list for method input_type
+	12,  // 12: task.v1.Msg.RegisterAuditMaterial:input_type -> task.v1.MsgRegisterAuditMaterial
+	13,  // 13: task.v1.Msg.ResolveMaterialDispute:input_type -> task.v1.MsgResolveMaterialDispute
+	14,  // 14: task.v1.Msg.CommitProbeBatchRoot:input_type -> task.v1.MsgCommitProbeBatchRoot
+	15,  // 15: task.v1.Msg.RevealProbeTask:input_type -> task.v1.MsgRevealProbeTask
+	16,  // 16: task.v1.Msg.DeclareProbeBatch:input_type -> task.v1.MsgDeclareProbeBatch
+	17,  // 17: task.v1.Msg.ReportProbeRefusal:input_type -> task.v1.MsgReportProbeRefusal
+	18,  // 18: task.v1.Msg.ResolvePendingCheatEffect:input_type -> task.v1.MsgResolvePendingCheatEffect
+	19,  // 19: task.v1.Msg.SubmitReferenceVerdict:input_type -> task.v1.MsgSubmitReferenceVerdict
+	20,  // 20: task.v1.Msg.SetReferenceVerifiers:input_type -> task.v1.MsgSetReferenceVerifiers
+	21,  // 21: task.v1.Msg.SetOperatorExemptValidators:input_type -> task.v1.MsgSetOperatorExemptValidators
+	22,  // 22: task.v1.Msg.DeclareOperatorEnvClass:input_type -> task.v1.MsgDeclareOperatorEnvClass
+	23,  // 23: task.v1.Msg.ResolveVerifierPenalty:input_type -> task.v1.MsgResolveVerifierPenalty
+	24,  // 24: task.v1.Msg.ResumeModelEnvDispatch:input_type -> task.v1.MsgResumeModelEnvDispatch
+	25,  // 25: task.v1.Msg.PruneEnvPoolMember:input_type -> task.v1.MsgPruneEnvPoolMember
+	26,  // 26: task.v1.Msg.SubmitWorkerEvidence:input_type -> task.v1.MsgSubmitWorkerEvidence
+	27,  // 27: task.v1.Msg.SubmitVerifierValueEvidence:input_type -> task.v1.MsgSubmitVerifierValueEvidence
+	28,  // 28: task.v1.Msg.SubmitVerifierHandraises:input_type -> task.v1.MsgSubmitVerifierHandraises
+	29,  // 29: task.v1.Msg.SubmitAnchorOpening:input_type -> task.v1.MsgSubmitAnchorOpening
+	30,  // 30: task.v1.Msg.SubmitAnchorProof:input_type -> task.v1.MsgSubmitAnchorProof
+	31,  // 31: task.v1.Msg.SubmitAnchorCommitmentList:input_type -> task.v1.MsgSubmitAnchorCommitmentList
+	32,  // 32: task.v1.Msg.SubmitAnchorAuditResult:input_type -> task.v1.MsgSubmitAnchorAuditResult
+	33,  // 33: task.v1.Msg.SubmitAnchorValidatorVote:input_type -> task.v1.MsgSubmitAnchorValidatorVote
+	34,  // 34: task.v1.Msg.RegisterAnchorVoteKey:input_type -> task.v1.MsgRegisterAnchorVoteKey
+	35,  // 35: task.v1.Msg.ReleaseAnchorBrake:input_type -> task.v1.MsgReleaseAnchorBrake
+	36,  // 36: task.v1.Msg.ReportDataUnavailable:input_type -> task.v1.MsgReportDataUnavailable
+	37,  // 37: task.v1.Msg.SubmitBuilderEvidence:input_type -> task.v1.MsgSubmitBuilderEvidence
+	38,  // 38: task.v1.Msg.SubmitVerifyCommit:input_type -> task.v1.MsgSubmitVerifyCommit
+	39,  // 39: task.v1.Msg.BatchSubmitVerifyCommit:input_type -> task.v1.MsgBatchSubmitVerifyCommit
+	40,  // 40: task.v1.Msg.SubmitVerifyResult:input_type -> task.v1.MsgSubmitVerifyResult
+	41,  // 41: task.v1.Msg.BatchSubmitVerifyResult:input_type -> task.v1.MsgBatchSubmitVerifyResult
+	42,  // 42: task.v1.Msg.OpenChallengeRound:input_type -> task.v1.MsgOpenChallengeRound
+	43,  // 43: task.v1.Msg.SettleTask:input_type -> task.v1.MsgSettleTask
+	44,  // 44: task.v1.Msg.SweepDeadline:input_type -> task.v1.MsgSweepDeadline
+	45,  // 45: task.v1.Msg.RecordDispatch:input_type -> task.v1.MsgRecordDispatch
+	46,  // 46: task.v1.Msg.ClaimDispatchCompensation:input_type -> task.v1.MsgClaimDispatchCompensation
+	47,  // 47: task.v1.Msg.RebutDispatchCompensation:input_type -> task.v1.MsgRebutDispatchCompensation
+	48,  // 48: task.v1.Msg.ChallengeDispatchOmission:input_type -> task.v1.MsgChallengeDispatchOmission
+	49,  // 49: task.v1.Msg.ChallengeDispatchDraw:input_type -> task.v1.MsgChallengeDispatchDraw
+	50,  // 50: task.v1.Msg.ChallengeDispatchSkip:input_type -> task.v1.MsgChallengeDispatchSkip
+	51,  // 51: task.v1.Msg.ReportDispatchRosterUnavailable:input_type -> task.v1.MsgReportDispatchRosterUnavailable
+	52,  // 52: task.v1.Msg.ChallengeDispatchDoubleDispatch:input_type -> task.v1.MsgChallengeDispatchDoubleDispatch
+	53,  // 53: task.v1.Msg.RespondDispatchChallenge:input_type -> task.v1.MsgRespondDispatchChallenge
+	54,  // 54: task.v1.Msg.DepositSession:input_type -> task.v1.MsgDepositSession
+	55,  // 55: task.v1.Msg.WithdrawSession:input_type -> task.v1.MsgWithdrawSession
+	56,  // 56: task.v1.Msg.CreateIsolatedSession:input_type -> task.v1.MsgCreateIsolatedSession
+	57,  // 57: task.v1.Msg.RegisterSubLeaseCert:input_type -> task.v1.MsgRegisterSubLeaseCert
+	58,  // 58: task.v1.Msg.TriggerSubLeaseTakeover:input_type -> task.v1.MsgTriggerSubLeaseTakeover
+	59,  // 59: task.v1.Msg.ClaimPreDispatchTicket:input_type -> task.v1.MsgClaimPreDispatchTicket
+	60,  // 60: task.v1.Msg.SettleCumulativeVoucher:input_type -> task.v1.MsgSettleCumulativeVoucher
+	61,  // 61: task.v1.Msg.SubmitEpochWorkOffsetProof:input_type -> task.v1.MsgSubmitEpochWorkOffsetProof
+	62,  // 62: task.v1.Msg.AnchorGlobalMicrobatch:input_type -> task.v1.MsgAnchorGlobalMicrobatch
+	63,  // 63: task.v1.Msg.AnchorShardMicrobatchRange:input_type -> task.v1.MsgAnchorShardMicrobatchRange
+	64,  // 64: task.v1.Msg.ExpireTaskOnChainHalt:input_type -> task.v1.MsgExpireTaskOnChainHalt
+	65,  // 65: task.v1.Msg.CommitKeyCommittingOpening:input_type -> task.v1.MsgCommitKeyCommittingOpening
+	66,  // 66: task.v1.Msg.SubmitOpeningDAReceipt:input_type -> task.v1.MsgSubmitOpeningDAReceipt
+	67,  // 67: task.v1.Msg.SubmitProverCustodyAck:input_type -> task.v1.MsgSubmitProverCustodyAck
+	68,  // 68: task.v1.Msg.SubmitDLEQFaultProof:input_type -> task.v1.MsgSubmitDLEQFaultProof
+	69,  // 69: task.v1.Msg.ReportMalformedOpening:input_type -> task.v1.MsgReportMalformedOpening
+	70,  // 70: task.v1.Msg.SubmitMalformedOpeningVote:input_type -> task.v1.MsgSubmitMalformedOpeningVote
+	71,  // 71: task.v1.Msg.UpdateTaskParams:output_type -> task.v1.MsgUpdateTaskParamsResponse
+	72,  // 72: task.v1.Msg.CreateSession:output_type -> task.v1.MsgCreateSessionResponse
+	73,  // 73: task.v1.Msg.UpdateSessionKey:output_type -> task.v1.MsgUpdateSessionKeyResponse
+	74,  // 74: task.v1.Msg.CancelOrder:output_type -> task.v1.MsgCancelOrderResponse
+	75,  // 75: task.v1.Msg.SubmitInferReceipt:output_type -> task.v1.MsgSubmitInferReceiptResponse
+	76,  // 76: task.v1.Msg.BatchSubmitInferReceipts:output_type -> task.v1.MsgBatchSubmitInferReceiptsResponse
+	77,  // 77: task.v1.Msg.AttestSlowReceipts:output_type -> task.v1.MsgAttestSlowReceiptsResponse
+	78,  // 78: task.v1.Msg.BuilderHeartbeat:output_type -> task.v1.MsgBuilderHeartbeatResponse
+	79,  // 79: task.v1.Msg.SetInfraOutage:output_type -> task.v1.MsgSetInfraOutageResponse
+	80,  // 80: task.v1.Msg.RetryV1Quarantined:output_type -> task.v1.MsgRetryV1QuarantinedResponse
+	81,  // 81: task.v1.Msg.BatchAttestMaterialReceipts:output_type -> task.v1.MsgBatchAttestMaterialReceiptsResponse
+	82,  // 82: task.v1.Msg.SubmitSignedMaterialReceipt:output_type -> task.v1.MsgSubmitSignedMaterialReceiptResponse
+	83,  // 83: task.v1.Msg.RegisterAuditMaterial:output_type -> task.v1.MsgRegisterAuditMaterialResponse
+	84,  // 84: task.v1.Msg.ResolveMaterialDispute:output_type -> task.v1.MsgResolveMaterialDisputeResponse
+	85,  // 85: task.v1.Msg.CommitProbeBatchRoot:output_type -> task.v1.MsgCommitProbeBatchRootResponse
+	86,  // 86: task.v1.Msg.RevealProbeTask:output_type -> task.v1.MsgRevealProbeTaskResponse
+	87,  // 87: task.v1.Msg.DeclareProbeBatch:output_type -> task.v1.MsgDeclareProbeBatchResponse
+	88,  // 88: task.v1.Msg.ReportProbeRefusal:output_type -> task.v1.MsgReportProbeRefusalResponse
+	89,  // 89: task.v1.Msg.ResolvePendingCheatEffect:output_type -> task.v1.MsgResolvePendingCheatEffectResponse
+	90,  // 90: task.v1.Msg.SubmitReferenceVerdict:output_type -> task.v1.MsgSubmitReferenceVerdictResponse
+	91,  // 91: task.v1.Msg.SetReferenceVerifiers:output_type -> task.v1.MsgSetReferenceVerifiersResponse
+	92,  // 92: task.v1.Msg.SetOperatorExemptValidators:output_type -> task.v1.MsgSetOperatorExemptValidatorsResponse
+	93,  // 93: task.v1.Msg.DeclareOperatorEnvClass:output_type -> task.v1.MsgDeclareOperatorEnvClassResponse
+	94,  // 94: task.v1.Msg.ResolveVerifierPenalty:output_type -> task.v1.MsgResolveVerifierPenaltyResponse
+	95,  // 95: task.v1.Msg.ResumeModelEnvDispatch:output_type -> task.v1.MsgResumeModelEnvDispatchResponse
+	96,  // 96: task.v1.Msg.PruneEnvPoolMember:output_type -> task.v1.MsgPruneEnvPoolMemberResponse
+	97,  // 97: task.v1.Msg.SubmitWorkerEvidence:output_type -> task.v1.MsgSubmitWorkerEvidenceResponse
+	98,  // 98: task.v1.Msg.SubmitVerifierValueEvidence:output_type -> task.v1.MsgSubmitVerifierValueEvidenceResponse
+	99,  // 99: task.v1.Msg.SubmitVerifierHandraises:output_type -> task.v1.MsgSubmitVerifierHandraisesResponse
+	100, // 100: task.v1.Msg.SubmitAnchorOpening:output_type -> task.v1.MsgSubmitAnchorOpeningResponse
+	101, // 101: task.v1.Msg.SubmitAnchorProof:output_type -> task.v1.MsgSubmitAnchorProofResponse
+	102, // 102: task.v1.Msg.SubmitAnchorCommitmentList:output_type -> task.v1.MsgSubmitAnchorCommitmentListResponse
+	103, // 103: task.v1.Msg.SubmitAnchorAuditResult:output_type -> task.v1.MsgSubmitAnchorAuditResultResponse
+	104, // 104: task.v1.Msg.SubmitAnchorValidatorVote:output_type -> task.v1.MsgSubmitAnchorValidatorVoteResponse
+	105, // 105: task.v1.Msg.RegisterAnchorVoteKey:output_type -> task.v1.MsgRegisterAnchorVoteKeyResponse
+	106, // 106: task.v1.Msg.ReleaseAnchorBrake:output_type -> task.v1.MsgReleaseAnchorBrakeResponse
+	107, // 107: task.v1.Msg.ReportDataUnavailable:output_type -> task.v1.MsgReportDataUnavailableResponse
+	108, // 108: task.v1.Msg.SubmitBuilderEvidence:output_type -> shared.v1.BuilderObjectiveEvidenceReceiptV2
+	109, // 109: task.v1.Msg.SubmitVerifyCommit:output_type -> task.v1.MsgSubmitVerifyCommitResponse
+	110, // 110: task.v1.Msg.BatchSubmitVerifyCommit:output_type -> task.v1.MsgBatchSubmitVerifyCommitResponse
+	111, // 111: task.v1.Msg.SubmitVerifyResult:output_type -> task.v1.MsgSubmitVerifyResultResponse
+	112, // 112: task.v1.Msg.BatchSubmitVerifyResult:output_type -> task.v1.MsgBatchSubmitVerifyResultResponse
+	113, // 113: task.v1.Msg.OpenChallengeRound:output_type -> task.v1.MsgOpenChallengeRoundResponse
+	114, // 114: task.v1.Msg.SettleTask:output_type -> task.v1.MsgSettleTaskResponse
+	115, // 115: task.v1.Msg.SweepDeadline:output_type -> task.v1.MsgSweepDeadlineResponse
+	116, // 116: task.v1.Msg.RecordDispatch:output_type -> task.v1.MsgRecordDispatchResponse
+	117, // 117: task.v1.Msg.ClaimDispatchCompensation:output_type -> task.v1.MsgClaimDispatchCompensationResponse
+	118, // 118: task.v1.Msg.RebutDispatchCompensation:output_type -> task.v1.MsgRebutDispatchCompensationResponse
+	119, // 119: task.v1.Msg.ChallengeDispatchOmission:output_type -> task.v1.MsgChallengeDispatchOmissionResponse
+	120, // 120: task.v1.Msg.ChallengeDispatchDraw:output_type -> task.v1.MsgChallengeDispatchDrawResponse
+	121, // 121: task.v1.Msg.ChallengeDispatchSkip:output_type -> task.v1.MsgChallengeDispatchSkipResponse
+	122, // 122: task.v1.Msg.ReportDispatchRosterUnavailable:output_type -> task.v1.MsgReportDispatchRosterUnavailableResponse
+	123, // 123: task.v1.Msg.ChallengeDispatchDoubleDispatch:output_type -> task.v1.MsgChallengeDispatchDoubleDispatchResponse
+	124, // 124: task.v1.Msg.RespondDispatchChallenge:output_type -> task.v1.MsgRespondDispatchChallengeResponse
+	125, // 125: task.v1.Msg.DepositSession:output_type -> task.v1.MsgDepositSessionResponse
+	126, // 126: task.v1.Msg.WithdrawSession:output_type -> task.v1.MsgWithdrawSessionResponse
+	127, // 127: task.v1.Msg.CreateIsolatedSession:output_type -> task.v1.MsgCreateIsolatedSessionResponse
+	128, // 128: task.v1.Msg.RegisterSubLeaseCert:output_type -> task.v1.MsgRegisterSubLeaseCertResponse
+	129, // 129: task.v1.Msg.TriggerSubLeaseTakeover:output_type -> task.v1.MsgTriggerSubLeaseTakeoverResponse
+	130, // 130: task.v1.Msg.ClaimPreDispatchTicket:output_type -> task.v1.MsgClaimPreDispatchTicketResponse
+	131, // 131: task.v1.Msg.SettleCumulativeVoucher:output_type -> task.v1.MsgSettleCumulativeVoucherResponse
+	132, // 132: task.v1.Msg.SubmitEpochWorkOffsetProof:output_type -> task.v1.MsgSubmitEpochWorkOffsetProofResponse
+	133, // 133: task.v1.Msg.AnchorGlobalMicrobatch:output_type -> task.v1.MsgAnchorGlobalMicrobatchResponse
+	134, // 134: task.v1.Msg.AnchorShardMicrobatchRange:output_type -> task.v1.MsgAnchorShardMicrobatchRangeResponse
+	135, // 135: task.v1.Msg.ExpireTaskOnChainHalt:output_type -> task.v1.MsgExpireTaskOnChainHaltResponse
+	136, // 136: task.v1.Msg.CommitKeyCommittingOpening:output_type -> task.v1.MsgCommitKeyCommittingOpeningResponse
+	137, // 137: task.v1.Msg.SubmitOpeningDAReceipt:output_type -> task.v1.MsgSubmitOpeningDAReceiptResponse
+	138, // 138: task.v1.Msg.SubmitProverCustodyAck:output_type -> task.v1.MsgSubmitProverCustodyAckResponse
+	139, // 139: task.v1.Msg.SubmitDLEQFaultProof:output_type -> task.v1.MsgSubmitDLEQFaultProofResponse
+	140, // 140: task.v1.Msg.ReportMalformedOpening:output_type -> task.v1.MsgReportMalformedOpeningResponse
+	141, // 141: task.v1.Msg.SubmitMalformedOpeningVote:output_type -> task.v1.MsgSubmitMalformedOpeningVoteResponse
+	71,  // [71:142] is the sub-list for method output_type
+	0,   // [0:71] is the sub-list for method input_type
 	0,   // [0:0] is the sub-list for extension type_name
 	0,   // [0:0] is the sub-list for extension extendee
 	0,   // [0:0] is the sub-list for field type_name

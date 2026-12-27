@@ -18,6 +18,7 @@ const (
 	EvidenceKindUnspecified                    = "EVIDENCE_KIND_UNSPECIFIED"
 	DataUnavailableReasonBuilderUnavailable    = "DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE"
 	DataUnavailableReasonWorkerEvidenceInvalid = "DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID"
+	DataUnavailableReasonCheckVersion          = "DATA_UNAVAILABLE_REASON_V1_CHECK_VERSION_UNSUPPORTED"
 )
 
 // ReportDataUnavailableMessage mirrors task.v1.MsgReportDataUnavailable.
@@ -57,9 +58,9 @@ func validateReportDataUnavailable(m ReportDataUnavailableMessage) error {
 		return fmt.Errorf("data unavailable report evidence_kind %q is neither the A-level UNSPECIFIED nor WORKER_VALUE_OPENING", m.EvidenceKind)
 	}
 	switch m.Reason {
-	case DataUnavailableReasonBuilderUnavailable, DataUnavailableReasonWorkerEvidenceInvalid:
+	case DataUnavailableReasonBuilderUnavailable, DataUnavailableReasonWorkerEvidenceInvalid, DataUnavailableReasonCheckVersion:
 	default:
-		return fmt.Errorf("data unavailable report reason %q is not BUILDER_UNAVAILABLE or WORKER_EVIDENCE_INVALID", m.Reason)
+		return fmt.Errorf("data unavailable report reason %q is not BUILDER_UNAVAILABLE, WORKER_EVIDENCE_INVALID or CHECK_VERSION_UNSUPPORTED", m.Reason)
 	}
 	return nil
 }

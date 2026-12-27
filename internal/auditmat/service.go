@@ -9,10 +9,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
-	"connectrpc.com/connect"
 	"github.com/TrueOpen/wire/auditmaterial"
 	"github.com/TrueOpen/wire/dispatch"
 	"google.golang.org/protobuf/proto"
@@ -115,9 +115,11 @@ type Builders interface {
 	AuditMaterialClient(ctx context.Context, builder string) (nexusv1connect.AuditMaterialServiceClient, error)
 }
 
-// Rescuer broadcasts MsgSubmitSignedMaterialReceipt.
+// Rescuer broadcasts MsgSubmitSignedMaterialReceipt and, for a material this
+// Worker commits to, MsgRegisterAuditMaterial.
 type Rescuer interface {
 	SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt) error
+	RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial) error
 }
 
 // Config configures the Worker side.
@@ -133,14 +135,21 @@ type Config struct {
 	RescueMarginBlocks   uint64
 	LifecycleCapBlocks   uint64
 	RetryInterval        time.Duration
+	// OfferCopiesAfter: how long after the lock the envelope is offered to the
+	// task's Task Builders as a copy (copies.go); negative never offers.
+	OfferCopiesAfter time.Duration
 	// KeyServiceEndpoint is the https URL of this Worker's AuditKeyService and
 	// KeyServiceCertSHA256 the SHA-256 of its TLS leaf certificate (DER); both
 	// are signed into every ConfirmAuditMaterialUpload so the Task Builder can
 	// fetch the key back over a pinned TLS connection.
 	KeyServiceEndpoint   string
 	KeyServiceCertSHA256 [32]byte
-	Now                  func() time.Time
-	Log                  *slog.Logger
+	// CheckBundle runs the Verifier's checks on a sealed bundle before this
+	// Worker commits to it. An error wrapping ErrBundleInvalid says the bundle
+	// fails them; any other says they could not be run. Nil checks nothing.
+	CheckBundle func(ctx context.Context, taskID [32]byte, key auditmaterial.Key, envelope []byte) error
+	Now         func() time.Time
+	Log         *slog.Logger
 }
 
 // Service runs the Worker side of the material plane for the tasks it is
@@ -155,21 +164,58 @@ type Service struct {
 
 	mu    sync.Mutex
 	tasks map[[32]byte]*taskState
+
+	// offerMu lets one round of copy offers run at a time; offers tracks it.
+	offerMu sync.Mutex
+	offers  sync.WaitGroup
+	// commits bounds the tasks whose commitments are being sent (commitment.go).
+	commits chan struct{}
+	// uploads bounds the running uploads; inUse and slow (under mu) keep one
+	// Task Builder from holding up the others (uploads.go).
+	uploads chan struct{}
+	inUse   map[string]int
+	slow    map[string]time.Time
 }
 
 type taskState struct {
-	lastAttempt time.Time
-	// badBundle remembers a phase the Builder refused as the Worker's own
-	// invalid bundle; the identical bundle is not uploaded again.
-	badBundle   bool
-	badPhaseKey string
-	rescued     map[[32]byte]bool
-	done        bool
+	// prepare keeps an upload and the Worker's own registration from sealing
+	// two bundles for one phase.
+	prepare sync.Mutex
+	// Under Service.mu, as an upload runs beside Advance: the fields down to
+	// unsupported. uploadErr is the last upload's outcome.
+	uploading    bool
+	ended        bool
+	cancelUpload context.CancelFunc
+	uploadErr    error
+	lastAttempt  time.Time
+	// refused holds the Task Builders that answered the bundle of refusedPhase
+	// with a failed check; refusals counts the rounds all of them did. The
+	// others are still asked.
+	refused      map[string]bool
+	refusals     int
+	refusedPhase string
 	// unsupported is set when no bundle can be built for the task's profile;
 	// it is reported once.
 	unsupported bool
+
+	rescued map[[32]byte]bool
+	done    bool
 	// drawSaved avoids rewriting the task state every poll.
 	drawSaved uint64
+	// offerLock and offerNext (written under Service.mu) pace the copy offers
+	// of the material locked at offerLock (copies.go).
+	offerLock uint64
+	offerNext time.Time
+	// committed (under Service.mu) holds the nonce of the commitment to
+	// committedRef each Task Builder took; commitNext paces them.
+	committedRef bundleRef
+	committed    map[string]uint64
+	commitNext   time.Time
+	// windowSeen is the height at which the window ending at windowDue was
+	// first seen; the others pace this Worker's own registration.
+	windowDue, windowSeen uint64
+	registerNext          time.Time
+	registerFailures      int
 }
 
 // New builds a Service.
@@ -195,13 +241,18 @@ func New(cfg Config, chain Chain, source MaterialSource, builders Builders, resc
 	if cfg.RetryInterval == 0 {
 		cfg.RetryInterval = DefaultRetryInterval
 	}
+	if cfg.OfferCopiesAfter == 0 {
+		cfg.OfferCopiesAfter = DefaultOfferCopiesAfter
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Service{cfg: cfg, chain: chain, source: source, builders: builders, rescuer: rescuer, tasks: map[[32]byte]*taskState{}}, nil
+	return &Service{cfg: cfg, chain: chain, source: source, builders: builders, rescuer: rescuer, tasks: map[[32]byte]*taskState{},
+		commits: make(chan struct{}, commitParallel), uploads: make(chan struct{}, uploadParallel),
+		inUse: map[string]int{}, slow: map[string]time.Time{}}, nil
 }
 
 func (s *Service) state(id [32]byte) *taskState {
@@ -266,14 +317,23 @@ func PhaseKey(reupload bool, reuploadRequestedHeight uint64) string {
 	return fmt.Sprintf("reupload-%d", reuploadRequestedHeight)
 }
 
-// Step advances one task once (Advance without the status).
+// Step advances one task once, waits for the transfers and returns the outcome
+// of the task's last upload as well.
 func (s *Service) Step(ctx context.Context, task TaskRef) error {
 	_, err := s.Advance(ctx, task)
-	return err
+	s.Wait()
+	st := s.state(task.TaskID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	uploadErr := st.uploadErr
+	st.uploadErr = nil
+	return errors.Join(err, uploadErr)
 }
 
 // Advance advances one task once and says what it needs next. It is
-// idempotent; errors are for logging, the next call retries.
+// idempotent; errors are for logging, the next call retries. It never waits for
+// a Task Builder: uploads, commitments and copies run beside it. One task is
+// advanced by one caller at a time; several tasks may be at once.
 func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	st := s.state(task.TaskID)
 	if st.done {
@@ -302,6 +362,7 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	if concluded || capped || (view.GetDrawHeight() != 0 && !view.GetSampled()) {
 		// Concluded, past the hard cap, or drawn and not sampled: nothing of
 		// this task is retained any longer (C4 §3.2).
+		s.stopUpload(st)
 		if err := s.destroy(task.TaskID); err != nil {
 			return StatusPending, err
 		}
@@ -328,37 +389,57 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	m := view.GetMaterial()
 	await, reupload := awaiting(m)
 	if !await {
-		return StatusIdle, nil // LOCKED: the Verifiers work; keep the key for FetchAuditKey
+		// LOCKED: the Verifiers work; keep the key for FetchAuditKey and offer
+		// the envelope to the task's other Task Builders.
+		if byWorker(view) && m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+			return s.offerCommitted(ctx, st, task, m), nil
+		}
+		return s.offerCopies(ctx, st, task, m), nil
 	}
+	s.setOfferNext(st, time.Time{})
 	// A receipt already held for this phase is not uploaded again; it is
 	// rescued on chain when the window is about to close.
 	if held, fp, ok, err := s.heldReceipt(task.TaskID, m, reupload); err != nil {
 		return StatusPending, err
+	} else if ok && byWorker(view) {
+		return StatusPending, s.driveCommitted(ctx, st, task, m, head, held, fp)
 	} else if ok {
 		return StatusPending, s.maybeRescue(ctx, st, task, m, head, held, fp)
 	}
 	phaseKey := PhaseKey(reupload, m.GetReuploadRequestedHeight())
-	if (st.badBundle && st.badPhaseKey == phaseKey) || st.unsupported {
+	if s.unsupported(st) {
 		return StatusIdle, nil
 	}
-	if now := s.cfg.Now(); !st.lastAttempt.IsZero() && now.Sub(st.lastAttempt) < s.cfg.RetryInterval {
+	alone := byWorker(view) && s.actAlone(st, m, head)
+	if byWorker(view) && !alone && s.cfg.Keys.Unopened(task.TaskID, phaseKey) {
+		// A Task Builder may still lock the bundle committed to before the
+		// reboot: another one is built only when none did.
 		return StatusPending, nil
 	}
-	st.lastAttempt = s.cfg.Now()
-	item, err := s.upload(ctx, task, m, reupload, phaseKey)
-	switch {
-	case errors.Is(err, ErrUnsupportedProfile):
-		st.unsupported = true
-		s.cfg.Log.Error("audit material cannot be built for this task's profile; the task is sampled and its material will not be uploaded",
-			"task", fmt.Sprintf("%x", task.TaskID), "error", err)
-		return StatusIdle, nil
-	case item != 0:
-		st.badBundle, st.badPhaseKey = true, phaseKey
-		s.cfg.Log.Error("audit material bundle refused by the Task Builder as invalid; not retrying the same bundle",
-			"task", fmt.Sprintf("%x", task.TaskID), "failed_check_item", item)
-		return StatusIdle, err
+	if alone {
+		// The uploads go on as well: a Task Builder may still take the bundle.
+		if err := s.register(ctx, st, task, phaseKey); err != nil {
+			s.cfg.Log.Error("audit material not registered", "task", fmt.Sprintf("%x", task.TaskID), "due_height", m.GetDueHeight(), "error", err)
+		}
 	}
-	return StatusPending, err
+	s.startUpload(ctx, st, task, m, reupload, phaseKey, byWorker(view))
+	return StatusPending, nil
+}
+
+// maxRefusedRetry bounds the doubling wait after rounds in which every Task
+// Builder refused the bundle: should the bundle really be bad, resending it
+// stays cheap.
+const maxRefusedRetry = 5 * time.Minute
+
+func (s *Service) retryWait(refusals int) time.Duration {
+	wait := s.cfg.RetryInterval
+	for range refusals {
+		if wait >= maxRefusedRetry {
+			break
+		}
+		wait = min(2*wait, maxRefusedRetry)
+	}
+	return wait
 }
 
 // notFound handles a task the chain does not answer for: one never drawn
@@ -434,6 +515,12 @@ func (s *Service) maybeRescue(ctx context.Context, st *taskState, task TaskRef, 
 	if !late && (due == 0 || due > head+s.cfg.RescueMarginBlocks) {
 		return nil
 	}
+	return s.rescue(ctx, st, task, m, head, r, fp)
+}
+
+// rescue broadcasts a held receipt once.
+func (s *Service) rescue(ctx context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, head uint64, r *taskv1.SignedMaterialReceiptV1, fp [32]byte) error {
+	due := m.GetDueHeight()
 	if st.rescued[fp] {
 		return nil
 	}
@@ -478,7 +565,12 @@ func (s *Service) signed(ctx context.Context, msg proto.Message, set func([]byte
 // material returns the key and envelope of the task's phase, building,
 // sealing and retaining them the first time. Every attempt of the phase, to
 // any Task Builder, sends these same bytes.
-func (s *Service) material(ctx context.Context, task TaskRef, phaseKey string) ([32]byte, auditmaterial.Key, []byte, error) {
+// With check set (a material this Worker commits to) a new envelope must pass
+// CheckBundle first: the chain locks one bundle per task, so one that failed
+// the Verifiers' checks could not be replaced.
+func (s *Service) material(ctx context.Context, st *taskState, task TaskRef, phaseKey string, check bool) ([32]byte, auditmaterial.Key, []byte, error) {
+	st.prepare.Lock()
+	defer st.prepare.Unlock()
 	if fp, key, envelope, ok, err := s.cfg.Keys.PhaseMaterial(s.cfg.ChainID, task.TaskID, phaseKey); err != nil {
 		return fp, key, nil, err
 	} else if ok {
@@ -501,6 +593,16 @@ func (s *Service) material(ctx context.Context, task TaskRef, phaseKey string) (
 	if err != nil {
 		key.Zero()
 		return [32]byte{}, auditmaterial.Key{}, nil, err
+	}
+	if check && s.cfg.CheckBundle != nil {
+		if err := s.cfg.CheckBundle(ctx, task.TaskID, key, envelope); err != nil {
+			key.Zero()
+			if errors.Is(err, ErrBundleInvalid) {
+				s.cfg.Log.Error("ALARM: the audit bundle built here fails the Verifier's checks; nothing is committed and it is built again",
+					"task", fmt.Sprintf("%x", task.TaskID), "error", err)
+			}
+			return [32]byte{}, auditmaterial.Key{}, nil, fmt.Errorf("auditmat: check the bundle: %w", err)
+		}
 	}
 	// Retain the key and the envelope before anything leaves this node: once
 	// a Builder may hold the envelope, the key must survive a restart.
@@ -587,111 +689,176 @@ func (s *Service) builderOrder(ctx context.Context, task TaskRef) ([]string, err
 type errBuilder struct {
 	builder string
 	err     error
+	// refused: it answered with a failed check of the bundle.
+	refused bool
 }
+
+// errAllRefused: every Task Builder of the task answered with a failed check.
+var errAllRefused = errors.New("auditmat: every selected Task Builder refused the bundle")
 
 func (e *errBuilder) Error() string { return fmt.Sprintf("Task Builder %s: %v", e.builder, e.err) }
 func (e *errBuilder) Unwrap() error { return e.err }
 
 // upload sends the phase's material to the task's Task Builders in order
-// until one signs a receipt this node accepts. It returns the failed check
-// item when a Builder refused the bundle itself.
-func (s *Service) upload(ctx context.Context, task TaskRef, m *taskv1.MaterialLockState, reupload bool, phaseKey string) (uint32, error) {
-	fp, key, envelope, err := s.material(ctx, task, phaseKey)
+// until one signs a receipt this node accepts. A Task Builder that says the
+// bundle fails a check is only one voice (it may lie, or its storage may have
+// changed the bytes): the next one is asked, and it goes last from then on. The
+// error is errAllRefused when every one of them said so.
+func (s *Service) upload(ctx, life context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, reupload bool, phaseKey string, commit bool) error {
+	fp, key, envelope, err := s.material(ctx, st, task, phaseKey, commit)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer key.Zero()
 	nonce, err := s.ownNonce(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	builders, err := s.builderOrder(ctx, task)
 	if err != nil {
-		return 0, err
+		return err
 	}
+	last := s.askLast(st, builders)
+	if reupload {
+		// The new bundle goes first to a Task Builder that has not held one: the
+		// holder of the new lock is the only one who can rule on it.
+		if err := s.addPastHolders(task.TaskID, m, last); err != nil {
+			return err
+		}
+	}
+	slices.SortStableFunc(builders, func(a, b string) int {
+		switch {
+		case last[a] == last[b]:
+			return 0
+		case last[b]:
+			return -1
+		}
+		return 1
+	})
 	var errs []error
+	refused := 0
 	for i, builder := range builders {
-		item, err := s.uploadTo(ctx, builder, task, m, reupload, fp, key, envelope, nonce)
+		var err error
+		if commit {
+			// Without the commitment the Task Builder cannot lock the bundle.
+			err = s.commitTo(ctx, st, builder, task.TaskID, refOf(envelope, fp), nonce)
+		}
 		if err == nil {
+			err = s.withBuilder(builder, func() error { return s.uploadTo(ctx, builder, task, m, reupload, fp, key, envelope, nonce) })
+		}
+		if err == nil {
+			if commit {
+				s.commitToAll(life, st, task, refOf(envelope, fp))
+			}
 			if i > 0 {
 				s.cfg.Log.Warn("audit material uploaded to another selected Task Builder after the earlier ones failed",
 					"task", fmt.Sprintf("%x", task.TaskID), "builder", builder, "failed", errors.Join(errs...).Error())
 			}
-			return 0, nil
-		}
-		if item != 0 {
-			return item, err
+			return nil
 		}
 		var be *errBuilder
 		if !errors.As(err, &be) {
-			return 0, err // a local failure: another Builder cannot help
+			return err // a local failure: another Builder cannot help
 		}
 		errs = append(errs, err)
+		if be.refused {
+			refused++
+			s.mu.Lock()
+			st.refused[builder] = true
+			s.mu.Unlock()
+			s.cfg.Log.Warn("a Task Builder refused the audit material; trying the next one",
+				"task", fmt.Sprintf("%x", task.TaskID), "builder", builder, "error", err)
+		}
 		if ctx.Err() != nil {
 			break
 		}
 	}
-	return 0, errors.Join(errs...)
+	if refused == len(builders) {
+		errs = append([]error{errAllRefused}, errs...)
+	}
+	return errors.Join(errs...)
+}
+
+// addPastHolders adds the holder the chain names and every Task Builder whose
+// receipt this Worker still keeps: during a re-upload those are the holders of
+// the earlier bundles.
+func (s *Service) addPastHolders(taskID [32]byte, m *taskv1.MaterialLockState, set map[string]bool) error {
+	set[m.GetHolderBuilder()] = true
+	fps, err := s.cfg.Keys.Fingerprints(taskID)
+	if err != nil {
+		return err
+	}
+	for _, fp := range fps {
+		raw, ok, err := s.cfg.Keys.Receipt(taskID, fp)
+		if err != nil {
+			return err
+		}
+		r := &taskv1.SignedMaterialReceiptV1{}
+		if ok && proto.Unmarshal(raw, r) == nil {
+			set[r.GetBuilderOperatorAddress()] = true
+		}
+	}
+	return nil
 }
 
 // uploadTo runs ticket → PUT → confirm → receipt check with one Task Builder.
 func (s *Service) uploadTo(ctx context.Context, builder string, task TaskRef, m *taskv1.MaterialLockState, reupload bool,
-	fp [32]byte, key auditmaterial.Key, envelope []byte, nonce uint64) (uint32, error) {
+	fp [32]byte, key auditmaterial.Key, envelope []byte, nonce uint64) error {
 	fail := func(format string, args ...any) error {
 		return &errBuilder{builder: builder, err: fmt.Errorf(format, args...)}
 	}
 	sum := sha256.Sum256(envelope)
-	client, err := s.builders.AuditMaterialClient(ctx, builder)
-	if err != nil {
-		return 0, fail("audit material service: %w", err)
-	}
 	ticketReq := &nexusv1.AuditUploadTicketRequestV1{
 		SchemaVersion: 1, ChainId: s.cfg.ChainID, TaskId: task.TaskID[:], WorkerOperatorAddress: s.cfg.WorkerOperator,
 		BundleCipherSha256: sum[:], BundleSizeBytes: uint64(len(envelope)), IsReupload: reupload,
 		IssuedUnixMs: uint64(s.cfg.Now().UnixMilli()), ServiceAuthorizationNonce: nonce,
 	}
 	if err := s.signed(ctx, ticketReq, func(b []byte) { ticketReq.ServiceSignature = b }); err != nil {
-		return 0, err
+		return err
 	}
-	ticket, err := client.IssueAuditUploadTicket(ctx, connect.NewRequest(ticketReq))
+	client, ticket, err := s.ticket(ctx, builder, ticketReq)
 	if err != nil {
-		return 0, fail("upload ticket: %w", err)
+		return fail("upload ticket: %w", err)
 	}
-	if err := s.put(ctx, ticket.Msg, envelope); err != nil {
-		return 0, fail("%w", err)
+	if err := s.put(ctx, builder, ticket, envelope); err != nil {
+		return fail("%w", err)
 	}
 	keyBytes := key.Bytes()
 	defer auditmaterial.ZeroBytes(keyBytes)
 	confirmReq := &nexusv1.AuditUploadConfirmRequestV1{
 		SchemaVersion: 1, ChainId: s.cfg.ChainID, TaskId: task.TaskID[:], WorkerOperatorAddress: s.cfg.WorkerOperator,
-		UploadNonce: ticket.Msg.GetUploadNonce(), AuditKey: keyBytes,
+		UploadNonce: ticket.GetUploadNonce(), AuditKey: keyBytes,
 		IssuedUnixMs: uint64(s.cfg.Now().UnixMilli()), ServiceAuthorizationNonce: nonce,
 		KeyServiceEndpoint: s.cfg.KeyServiceEndpoint, KeyServiceTlsCertSha256: append([]byte(nil), s.cfg.KeyServiceCertSHA256[:]...),
 	}
 	if err := s.signed(ctx, confirmReq, func(b []byte) { confirmReq.ServiceSignature = b }); err != nil {
-		return 0, err
+		return err
 	}
-	confirmed, err := client.ConfirmAuditMaterialUpload(ctx, connect.NewRequest(confirmReq))
+	confirmed, err := s.confirm(ctx, builder, client, confirmReq, len(envelope))
 	auditmaterial.ZeroBytes(confirmReq.AuditKey)
 	if err != nil {
-		return 0, fail("confirm: %w", err)
+		return fail("confirm: %w", err)
 	}
-	if item := confirmed.Msg.GetFailedCheckItem(); item != 0 {
-		return item, fmt.Errorf("auditmat: Task Builder %s found check %d failed", builder, item)
+	if item := confirmed.GetFailedCheckItem(); item != 0 {
+		return &errBuilder{builder: builder, refused: true, err: fmt.Errorf("found check %d of the bundle failed", item)}
 	}
-	receipt := confirmed.Msg.GetReceipt()
+	receipt := confirmed.GetReceipt()
 	if err := s.checkReceipt(ctx, receipt, builder, task, sum, uint64(len(envelope)), reupload, fp, m); err != nil {
 		// Not accepted: the next attempt sends the same envelope again.
-		return 0, fail("receipt refused: %w", err)
+		return fail("receipt refused: %w", err)
 	}
 	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(receipt)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return 0, s.cfg.Keys.PutReceipt(task.TaskID, fp, raw)
+	return s.cfg.Keys.PutReceipt(task.TaskID, fp, raw)
 }
 
-func (s *Service) put(ctx context.Context, ticket *nexusv1.AuditUploadTicketResponseV1, envelope []byte) error {
+func (s *Service) put(ctx context.Context, builder string, ticket *nexusv1.AuditUploadTicketResponseV1, envelope []byte) error {
+	return s.within(ctx, builder, putTimeout(len(envelope)), func(ctx context.Context) error { return s.putNow(ctx, ticket, envelope) })
+}
+
+func (s *Service) putNow(ctx context.Context, ticket *nexusv1.AuditUploadTicketResponseV1, envelope []byte) error {
 	if ticket.GetPutUrl() == "" {
 		return fmt.Errorf("auditmat: ticket has no upload address")
 	}

@@ -44,6 +44,8 @@ func (d *Dispatcher) HandleRevoke(ctx context.Context, builder string, rv *nexus
 	if err != nil {
 		return builderclient.Retryable(fmt.Errorf("persist revoke: %w", err))
 	}
+	// The order is replaced after this node may have delivered it.
+	d.unrecorded.missed(ctx, rec)
 	// A stop or release that fails here is retried by a redelivered revoke
 	// and by every GC pass (collectTicket) until it succeeds (M-e).
 	if err := d.cfg.Infer.StopDispatchedInfer(ctx, rec.TaskHash, rec.TicketHash); err != nil {

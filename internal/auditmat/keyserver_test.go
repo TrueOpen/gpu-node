@@ -48,7 +48,8 @@ func newKeyServerFixture(t *testing.T) *keyServerFixture {
 	f.chain.material(f.task.TaskID, func(m *taskv1.MaterialLockState) {
 		m.Phase, m.KeyFingerprint, m.DueHeight = taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED, fps[0][:], 0
 	})
-	ks := &KeyServer{ChainID: testChain, WorkerOperator: f.worker, Keys: f.keys, Chain: f.chain, Now: func() time.Time { return f.now }}
+	ks := NewKeyServer(testChain, f.worker, f.keys, f.chain)
+	ks.Now = func() time.Time { return f.now }
 	mux := http.NewServeMux()
 	path, h := cortexv1connect.NewAuditKeyServiceHandler(ks)
 	mux.Handle(path, h)
@@ -141,7 +142,8 @@ func TestFetchAuditKeyOverPinnedTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ks := &KeyServer{ChainID: testChain, WorkerOperator: k.chain.views[k.task].GetWorker(), Keys: k.keys, Chain: k.chain, Now: func() time.Time { return k.now }}
+	ks := NewKeyServer(testChain, k.chain.views[k.task].GetWorker(), k.keys, k.chain)
+	ks.Now = func() time.Time { return k.now }
 	mux := http.NewServeMux()
 	path, h := cortexv1connect.NewAuditKeyServiceHandler(ks)
 	mux.Handle(path, h)

@@ -336,6 +336,15 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		return Observation{}, fmt.Errorf("gas payer must equal the current service signer address")
 	}
 
+	// Shared sequences already give the transactions of an account different ones.
+	if b.cfg.Sequences == nil {
+		endTurn, err := takeTurn(ctx, b.cfg.ChainID, address, maxTurn)
+		if err != nil {
+			return Observation{}, err
+		}
+		defer endTurn()
+	}
+
 	payloadDigest := codec.HashWithDomain("TRUEOPEN_TXCLIENT_REQUEST_V1", []byte(req.TaskID), []byte(req.Kind), req.Payload)
 	// A transaction of this very message that an earlier Submit broadcast and never saw end is
 	// taken up again before anything new is signed.
