@@ -166,6 +166,12 @@ type outputStreamRecorder struct {
 	// the stream is released (release, or Worker.closeOutputStream once the
 	// stream was handed over).
 	cancelOpen context.CancelFunc
+	// openParent is the context the first concurrent open was made under, kept
+	// to open again after a pause; frameSent is set once any frame went out
+	// (under streamMu). A stream that carried frames is not opened again here:
+	// the storing step replays those.
+	openParent context.Context
+	frameSent  bool
 
 	// Background batch persistence state (active when asyncPersistence is true).
 	// Signed frames are sent on the output stream immediately and queued here for
@@ -867,13 +873,37 @@ func (r *outputStreamRecorder) snapshotCompletedInference(requestDigest codec.Ha
 // when the output is stored. Failing the attempt instead would forbid it from
 // ever completing, because signed frames may not be regenerated.
 func (r *outputStreamRecorder) openStreamConcurrently(ctx context.Context) {
+	r.openStream(ctx, prepareFromContext(ctx).markStreamConcurrent())
+}
+
+// resumeStream opens the stream again after a pause that has ended while the
+// model is still generating, so that the rest of the output is streamed and
+// not sent in one piece at the end. A stream lost to a transport failure is not
+// reopened here (the storing step does that).
+// Only the attempt's goroutine calls it.
+func (r *outputStreamRecorder) resumeStream(ctx context.Context) {
+	r.streamMu.Lock()
+	paused := r.stream == nil && !r.openPending && r.openParent != nil && !r.frameSent && errors.Is(r.transportErr, ErrDeliveryPaused)
+	r.streamMu.Unlock()
+	if !paused || r.w.deliveryPaused(ctx) {
+		return
+	}
+	r.awaitOpen()
+	if r.cancelOpen != nil {
+		r.cancelOpen()
+	}
+	r.openStream(r.openParent, time.Time{})
+}
+
+func (r *outputStreamRecorder) openStream(ctx context.Context, prepareStartedAt time.Time) {
 	openCtx, cancel := context.WithCancel(ctx)
-	r.cancelOpen = cancel
+	done := make(chan struct{})
+	r.openParent, r.cancelOpen, r.openDone = ctx, cancel, done
+	r.streamMu.Lock()
 	r.openPending = true
-	r.openDone = make(chan struct{})
-	prepareStartedAt := prepareFromContext(ctx).markStreamConcurrent()
+	r.streamMu.Unlock()
 	go func() {
-		defer close(r.openDone)
+		defer close(done)
 		var timing streamOpenTiming
 		var stream builderclient.TaskOutputStream
 		err := error(ErrDeliveryPaused)
@@ -961,6 +991,7 @@ func (r *outputStreamRecorder) release() {
 // before Fin/replay) and is replayed on the next open.
 // Callers hold streamMu or are the only user of the stream.
 func (r *outputStreamRecorder) sendLocked(chunk builderclient.OutputChunk) {
+	r.frameSent = true
 	if err := r.stream.SendChunk(chunk); err != nil {
 		r.transportErr = err
 		_ = r.stream.Close()
@@ -1212,6 +1243,7 @@ func (r *outputStreamRecorder) emit(ctx context.Context, text []byte) error {
 	if r.asyncPersistence {
 		r.enqueuePersistence(chunk)
 	}
+	r.resumeStream(ctx)
 	if !r.firstFrameTraced && !r.inferStartedAt.IsZero() {
 		r.firstFrameTraced = true
 		now := sentAt
@@ -1287,6 +1319,7 @@ func (r *outputStreamRecorder) finish(ctx context.Context, output []byte, genera
 			return nil, err
 		}
 		r.pending = nil
+		r.awaitOpen() // the tail frame may have opened the stream after a pause
 	}
 	// Crash-safety barrier: block until the background batch-persistence worker
 	// has flushed and synced every emitted frame to durable storage before

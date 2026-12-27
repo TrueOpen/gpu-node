@@ -461,6 +461,7 @@ func TestMM7TwoPhaseStagePrepareFailureRetryAndKeyStoreDelete(t *testing.T) {
 
 	// Attempt 1: GET succeeds (gets=2), PreparePhase fails with ErrCapacity -> DELETE must NOT run!
 	_ = tinyPlane.advance(ctx, auditmat.TaskRef{TaskID: taskID, Builder: "trueopen1builder"})
+	tinyPlane.svc.Wait()
 	if gets.Load() != 2 || deletes.Load() != 0 {
 		t.Fatalf("after PreparePhase ErrCapacity: gets=%d (want 2), deletes=%d (want 0)", gets.Load(), deletes.Load())
 	}
@@ -486,6 +487,7 @@ func TestMM7TwoPhaseStagePrepareFailureRetryAndKeyStoreDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = okPlane.advance(ctx, auditmat.TaskRef{TaskID: taskID, Builder: "trueopen1builder"})
+	okPlane.svc.Wait()
 	if gets.Load() != 3 || deletes.Load() != 0 {
 		t.Fatalf("after KeyStore seal: gets=%d (want 3), deletes=%d (want 0 until conclusion)", gets.Load(), deletes.Load())
 	}
@@ -518,6 +520,7 @@ func TestMM7TwoPhaseStagePrepareFailureRetryAndKeyStoreDelete(t *testing.T) {
 	})
 	okPlane.svc.Forget(taskID)
 	_ = okPlane.advance(ctx, auditmat.TaskRef{TaskID: taskID, Builder: "trueopen1builder"})
+	okPlane.svc.Wait()
 	if gets.Load() != 3 {
 		t.Fatalf("re-upload must read from KeyStore without hitting worker stage: gets=%d, want 3", gets.Load())
 	}

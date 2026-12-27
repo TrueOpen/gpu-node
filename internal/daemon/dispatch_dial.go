@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect"
 
@@ -29,7 +30,8 @@ type builderEndpointRefresher interface {
 // descriptorClient is a Session's connect.HTTPClient: every dial resolves
 // the Builder's NEXUS_GRPC endpoint and tls_pubkey_hash from its current
 // descriptor, after checking the Builder is in the current BuilderSet. A
-// descriptor rotated by its Builder takes effect on the next reconnect; a
+// descriptor rotated by its Builder ends the stream at the next keepalive tick
+// (Moved) and takes effect on the reconnect; a
 // pin mismatch drops the descriptor cache so that reconnect re-reads it
 // (ADR-0015 rule 4, CD §15.1).
 type descriptorClient struct {
@@ -38,6 +40,28 @@ type descriptorClient struct {
 	members   builderMembership // nil: no membership read available
 	http      connect.HTTPClient
 	downgrade bool // nexus.downgrade_descriptor_tls (devnet only)
+
+	mu     sync.Mutex
+	dialed BuilderEndpoint // the last endpoint Do dialled
+}
+
+// Moved reports that the Builder has published another address or TLS key than
+// the one last dialled. An endpoint that cannot be read is not a move.
+func (c *descriptorClient) Moved(ctx context.Context) error {
+	c.mu.Lock()
+	dialed := c.dialed
+	c.mu.Unlock()
+	if dialed.Endpoint == "" {
+		return nil
+	}
+	now, err := c.endpoints.ResolveBuilderEndpoint(ctx, c.builder)
+	if err != nil || now.Source != BuilderEndpointSourceDescriptor || now.DescriptorVersion < dialed.DescriptorVersion {
+		return nil
+	}
+	if now.Endpoint == dialed.Endpoint && now.TLSPubkeyHash == dialed.TLSPubkeyHash {
+		return nil
+	}
+	return fmt.Errorf("Builder %s now publishes endpoint %s (descriptor version %d), not %s", c.builder, now.Endpoint, now.DescriptorVersion, dialed.Endpoint)
 }
 
 func (c *descriptorClient) Do(req *http.Request) (*http.Response, error) {
@@ -74,6 +98,9 @@ func (c *descriptorClient) Do(req *http.Request) (*http.Response, error) {
 	u.Path, u.RawPath = strings.TrimRight(origin.Path, "/")+req.URL.Path, ""
 	out := req.Clone(ep.PinnedContext(ctx))
 	out.URL, out.Host = &u, ""
+	c.mu.Lock()
+	c.dialed = ep
+	c.mu.Unlock()
 	resp, err := c.http.Do(out)
 	if err != nil && errors.Is(err, builderclient.ErrTLSPubkeyMismatch) {
 		if r, ok := c.endpoints.(builderEndpointRefresher); ok {

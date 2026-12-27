@@ -110,6 +110,9 @@ const (
 	// Applied by the emergency freeze path.
 	// MODEL_STATUS_SOURCE_EMERGENCY identifies the corresponding protocol value.
 	ModelStatusSource_MODEL_STATUS_SOURCE_EMERGENCY ModelStatusSource = 3
+	// Delisted by its proposer.
+	// MODEL_STATUS_SOURCE_PROPOSER identifies the corresponding protocol value.
+	ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER ModelStatusSource = 4
 )
 
 // Enum value maps for ModelStatusSource.
@@ -119,12 +122,14 @@ var (
 		1: "MODEL_STATUS_SOURCE_AUTO_SUPPORT",
 		2: "MODEL_STATUS_SOURCE_GOVERNANCE",
 		3: "MODEL_STATUS_SOURCE_EMERGENCY",
+		4: "MODEL_STATUS_SOURCE_PROPOSER",
 	}
 	ModelStatusSource_value = map[string]int32{
 		"MODEL_STATUS_SOURCE_UNSPECIFIED":  0,
 		"MODEL_STATUS_SOURCE_AUTO_SUPPORT": 1,
 		"MODEL_STATUS_SOURCE_GOVERNANCE":   2,
 		"MODEL_STATUS_SOURCE_EMERGENCY":    3,
+		"MODEL_STATUS_SOURCE_PROPOSER":     4,
 	}
 )
 
@@ -211,6 +216,59 @@ func (ProfileStatusSource) EnumDescriptor() ([]byte, []int) {
 	return file_hub_v1_model_profile_state_proto_rawDescGZIP(), []int{2}
 }
 
+// ModelRegistrationDepositStatus is the lifecycle of one registration deposit.
+type ModelRegistrationDepositStatus int32
+
+const (
+	// The model was registered without a deposit.
+	ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED ModelRegistrationDepositStatus = 0
+	// Held by the Hub, apart from the treasury.
+	ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_HELD ModelRegistrationDepositStatus = 1
+	// Paid back to the proposer. Terminal.
+	ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_REFUNDED ModelRegistrationDepositStatus = 2
+)
+
+// Enum value maps for ModelRegistrationDepositStatus.
+var (
+	ModelRegistrationDepositStatus_name = map[int32]string{
+		0: "MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED",
+		1: "MODEL_REGISTRATION_DEPOSIT_STATUS_HELD",
+		2: "MODEL_REGISTRATION_DEPOSIT_STATUS_REFUNDED",
+	}
+	ModelRegistrationDepositStatus_value = map[string]int32{
+		"MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED": 0,
+		"MODEL_REGISTRATION_DEPOSIT_STATUS_HELD":        1,
+		"MODEL_REGISTRATION_DEPOSIT_STATUS_REFUNDED":    2,
+	}
+)
+
+func (x ModelRegistrationDepositStatus) Enum() *ModelRegistrationDepositStatus {
+	p := new(ModelRegistrationDepositStatus)
+	*p = x
+	return p
+}
+
+func (x ModelRegistrationDepositStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ModelRegistrationDepositStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_hub_v1_model_profile_state_proto_enumTypes[3].Descriptor()
+}
+
+func (ModelRegistrationDepositStatus) Type() protoreflect.EnumType {
+	return &file_hub_v1_model_profile_state_proto_enumTypes[3]
+}
+
+func (x ModelRegistrationDepositStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ModelRegistrationDepositStatus.Descriptor instead.
+func (ModelRegistrationDepositStatus) EnumDescriptor() ([]byte, []int) {
+	return file_hub_v1_model_profile_state_proto_rawDescGZIP(), []int{3}
+}
+
 // ModelState is one registered model primary row.
 type ModelState struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -232,8 +290,17 @@ type ModelState struct {
 	PendingEffectiveHeight uint64            `protobuf:"varint,14,opt,name=pending_effective_height,json=pendingEffectiveHeight,proto3" json:"pending_effective_height,omitempty"`
 	Provider               string            `protobuf:"bytes,15,opt,name=provider,proto3" json:"provider,omitempty"`
 	RepoId                 string            `protobuf:"bytes,16,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Deposit proposer_address paid at registration. It keeps the amount paid, so
+	// a later change of EconomicsParamsV1.model_registration_deposit does not
+	// change the refund.
+	RegistrationDeposit       *v1.Amount                     `protobuf:"bytes,17,opt,name=registration_deposit,json=registrationDeposit,proto3" json:"registration_deposit,omitempty"`
+	RegistrationDepositStatus ModelRegistrationDepositStatus `protobuf:"varint,18,opt,name=registration_deposit_status,json=registrationDepositStatus,proto3,enum=hub.v1.ModelRegistrationDepositStatus" json:"registration_deposit_status,omitempty"`
+	// UNIX seconds the model entered its current status at; every change of status
+	// sets it again. A model registered before this field existed gets the time of
+	// the upgrade.
+	StatusSinceTime uint64 `protobuf:"varint,19,opt,name=status_since_time,json=statusSinceTime,proto3" json:"status_since_time,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ModelState) Reset() {
@@ -369,6 +436,27 @@ func (x *ModelState) GetRepoId() string {
 		return x.RepoId
 	}
 	return ""
+}
+
+func (x *ModelState) GetRegistrationDeposit() *v1.Amount {
+	if x != nil {
+		return x.RegistrationDeposit
+	}
+	return nil
+}
+
+func (x *ModelState) GetRegistrationDepositStatus() ModelRegistrationDepositStatus {
+	if x != nil {
+		return x.RegistrationDepositStatus
+	}
+	return ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED
+}
+
+func (x *ModelState) GetStatusSinceTime() uint64 {
+	if x != nil {
+		return x.StatusSinceTime
+	}
+	return 0
 }
 
 // ProfileState is one registered model profile primary row.
@@ -1040,7 +1128,7 @@ var File_hub_v1_model_profile_state_proto protoreflect.FileDescriptor
 
 const file_hub_v1_model_profile_state_proto_rawDesc = "" +
 	"\n" +
-	" hub/v1/model_profile_state.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/model_profile.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xf8\x05\n" +
+	" hub/v1/model_profile_state.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/model_profile.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xd8\a\n" +
 	"\n" +
 	"ModelState\x12\x1f\n" +
 	"\bmodel_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12C\n" +
@@ -1058,7 +1146,10 @@ const file_hub_v1_model_profile_state_proto_rawDesc = "" +
 	"\x19pending_support_min_stake\x18\r \x01(\x04R\x16pendingSupportMinStake\x128\n" +
 	"\x18pending_effective_height\x18\x0e \x01(\x04R\x16pendingEffectiveHeight\x12\x1a\n" +
 	"\bprovider\x18\x0f \x01(\tR\bprovider\x12\x17\n" +
-	"\arepo_id\x18\x10 \x01(\tR\x06repoIdJ\x04\b\x04\x10\x05R\x14active_profile_count\"\x8c\x0e\n" +
+	"\arepo_id\x18\x10 \x01(\tR\x06repoId\x12J\n" +
+	"\x14registration_deposit\x18\x11 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x13registrationDeposit\x12f\n" +
+	"\x1bregistration_deposit_status\x18\x12 \x01(\x0e2&.hub.v1.ModelRegistrationDepositStatusR\x19registrationDepositStatus\x12*\n" +
+	"\x11status_since_time\x18\x13 \x01(\x04R\x0fstatusSinceTimeJ\x04\b\x04\x10\x05R\x14active_profile_count\"\x8c\x0e\n" +
 	"\fProfileState\x12\x1f\n" +
 	"\bmodel_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12'\n" +
 	"\x0fprofile_version\x18\x02 \x01(\rR\x0eprofileVersion\x12)\n" +
@@ -1131,16 +1222,21 @@ const file_hub_v1_model_profile_state_proto_rawDesc = "" +
 	"\x1bMODEL_PROFILE_STATUS_ACTIVE\x10\x02\x12\x1f\n" +
 	"\x1bMODEL_PROFILE_STATUS_FROZEN\x10\x03\x12)\n" +
 	"%MODEL_PROFILE_STATUS_EMERGENCY_FROZEN\x10\x04\x12!\n" +
-	"\x1dMODEL_PROFILE_STATUS_DELISTED\x10\x05*\xa5\x01\n" +
+	"\x1dMODEL_PROFILE_STATUS_DELISTED\x10\x05*\xc7\x01\n" +
 	"\x11ModelStatusSource\x12#\n" +
 	"\x1fMODEL_STATUS_SOURCE_UNSPECIFIED\x10\x00\x12$\n" +
 	" MODEL_STATUS_SOURCE_AUTO_SUPPORT\x10\x01\x12\"\n" +
 	"\x1eMODEL_STATUS_SOURCE_GOVERNANCE\x10\x02\x12!\n" +
-	"\x1dMODEL_STATUS_SOURCE_EMERGENCY\x10\x03*\xb1\x01\n" +
+	"\x1dMODEL_STATUS_SOURCE_EMERGENCY\x10\x03\x12 \n" +
+	"\x1cMODEL_STATUS_SOURCE_PROPOSER\x10\x04*\xb1\x01\n" +
 	"\x13ProfileStatusSource\x12%\n" +
 	"!PROFILE_STATUS_SOURCE_UNSPECIFIED\x10\x00\x12$\n" +
 	" PROFILE_STATUS_SOURCE_GOVERNANCE\x10\x02\x12#\n" +
-	"\x1fPROFILE_STATUS_SOURCE_EMERGENCY\x10\x03\"\x04\b\x01\x10\x01*\"PROFILE_STATUS_SOURCE_AUTO_SUPPORTB&Z$github.com/TrueOpen/node/x/hub/typesb\x06proto3"
+	"\x1fPROFILE_STATUS_SOURCE_EMERGENCY\x10\x03\"\x04\b\x01\x10\x01*\"PROFILE_STATUS_SOURCE_AUTO_SUPPORT*\xaf\x01\n" +
+	"\x1eModelRegistrationDepositStatus\x121\n" +
+	"-MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED\x10\x00\x12*\n" +
+	"&MODEL_REGISTRATION_DEPOSIT_STATUS_HELD\x10\x01\x12.\n" +
+	"*MODEL_REGISTRATION_DEPOSIT_STATUS_REFUNDED\x10\x02B&Z$github.com/TrueOpen/node/x/hub/typesb\x06proto3"
 
 var (
 	file_hub_v1_model_profile_state_proto_rawDescOnce sync.Once
@@ -1154,52 +1250,55 @@ func file_hub_v1_model_profile_state_proto_rawDescGZIP() []byte {
 	return file_hub_v1_model_profile_state_proto_rawDescData
 }
 
-var file_hub_v1_model_profile_state_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_hub_v1_model_profile_state_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_hub_v1_model_profile_state_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_hub_v1_model_profile_state_proto_goTypes = []any{
-	(ModelProfileStatus)(0),            // 0: hub.v1.ModelProfileStatus
-	(ModelStatusSource)(0),             // 1: hub.v1.ModelStatusSource
-	(ProfileStatusSource)(0),           // 2: hub.v1.ProfileStatusSource
-	(*ModelState)(nil),                 // 3: hub.v1.ModelState
-	(*ProfileState)(nil),               // 4: hub.v1.ProfileState
-	(*RegistrationReceipt)(nil),        // 5: hub.v1.RegistrationReceipt
-	(*ModelAuditConfigState)(nil),      // 6: hub.v1.ModelAuditConfigState
-	(*VerifierDeviationConfigV1)(nil),  // 7: hub.v1.VerifierDeviationConfigV1
-	(*StepSlotThresholdV1)(nil),        // 8: hub.v1.StepSlotThresholdV1
-	(v1.TaskType)(0),                   // 9: shared.v1.TaskType
-	(v1.GenerationType)(0),             // 10: shared.v1.GenerationType
-	(*v1.VerificationProfile)(nil),     // 11: shared.v1.VerificationProfile
-	(*v1.VerificationThresholds)(nil),  // 12: shared.v1.VerificationThresholds
-	(*v1.BatchVerification)(nil),       // 13: shared.v1.BatchVerification
-	(*v1.PricingProfile)(nil),          // 14: shared.v1.PricingProfile
-	(*v1.TimeoutBootstrapProfile)(nil), // 15: shared.v1.TimeoutBootstrapProfile
-	(*v1.ProfileSourceRefV1)(nil),      // 16: shared.v1.ProfileSourceRefV1
-	(*v1.ParserRefV1)(nil),             // 17: shared.v1.ParserRefV1
-	(*v1.Amount)(nil),                  // 18: shared.v1.Amount
+	(ModelProfileStatus)(0),             // 0: hub.v1.ModelProfileStatus
+	(ModelStatusSource)(0),              // 1: hub.v1.ModelStatusSource
+	(ProfileStatusSource)(0),            // 2: hub.v1.ProfileStatusSource
+	(ModelRegistrationDepositStatus)(0), // 3: hub.v1.ModelRegistrationDepositStatus
+	(*ModelState)(nil),                  // 4: hub.v1.ModelState
+	(*ProfileState)(nil),                // 5: hub.v1.ProfileState
+	(*RegistrationReceipt)(nil),         // 6: hub.v1.RegistrationReceipt
+	(*ModelAuditConfigState)(nil),       // 7: hub.v1.ModelAuditConfigState
+	(*VerifierDeviationConfigV1)(nil),   // 8: hub.v1.VerifierDeviationConfigV1
+	(*StepSlotThresholdV1)(nil),         // 9: hub.v1.StepSlotThresholdV1
+	(*v1.Amount)(nil),                   // 10: shared.v1.Amount
+	(v1.TaskType)(0),                    // 11: shared.v1.TaskType
+	(v1.GenerationType)(0),              // 12: shared.v1.GenerationType
+	(*v1.VerificationProfile)(nil),      // 13: shared.v1.VerificationProfile
+	(*v1.VerificationThresholds)(nil),   // 14: shared.v1.VerificationThresholds
+	(*v1.BatchVerification)(nil),        // 15: shared.v1.BatchVerification
+	(*v1.PricingProfile)(nil),           // 16: shared.v1.PricingProfile
+	(*v1.TimeoutBootstrapProfile)(nil),  // 17: shared.v1.TimeoutBootstrapProfile
+	(*v1.ProfileSourceRefV1)(nil),       // 18: shared.v1.ProfileSourceRefV1
+	(*v1.ParserRefV1)(nil),              // 19: shared.v1.ParserRefV1
 }
 var file_hub_v1_model_profile_state_proto_depIdxs = []int32{
 	0,  // 0: hub.v1.ModelState.status:type_name -> hub.v1.ModelProfileStatus
 	1,  // 1: hub.v1.ModelState.status_source:type_name -> hub.v1.ModelStatusSource
-	9,  // 2: hub.v1.ProfileState.task_types:type_name -> shared.v1.TaskType
-	10, // 3: hub.v1.ProfileState.generation_type:type_name -> shared.v1.GenerationType
-	11, // 4: hub.v1.ProfileState.verification_profile:type_name -> shared.v1.VerificationProfile
-	12, // 5: hub.v1.ProfileState.verification_thresholds:type_name -> shared.v1.VerificationThresholds
-	13, // 6: hub.v1.ProfileState.batch_verification:type_name -> shared.v1.BatchVerification
-	14, // 7: hub.v1.ProfileState.pricing_profile:type_name -> shared.v1.PricingProfile
-	15, // 8: hub.v1.ProfileState.timeout_bootstrap_profile:type_name -> shared.v1.TimeoutBootstrapProfile
-	0,  // 9: hub.v1.ProfileState.status:type_name -> hub.v1.ModelProfileStatus
-	2,  // 10: hub.v1.ProfileState.status_source:type_name -> hub.v1.ProfileStatusSource
-	16, // 11: hub.v1.ProfileState.source:type_name -> shared.v1.ProfileSourceRefV1
-	17, // 12: hub.v1.ProfileState.tool_call_parser:type_name -> shared.v1.ParserRefV1
-	17, // 13: hub.v1.ProfileState.reasoning_parser:type_name -> shared.v1.ParserRefV1
-	18, // 14: hub.v1.ModelAuditConfigState.floor_tier_amount:type_name -> shared.v1.Amount
-	7,  // 15: hub.v1.ModelAuditConfigState.deviation_config:type_name -> hub.v1.VerifierDeviationConfigV1
-	8,  // 16: hub.v1.ModelAuditConfigState.step_slot_thresholds:type_name -> hub.v1.StepSlotThresholdV1
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	10, // 2: hub.v1.ModelState.registration_deposit:type_name -> shared.v1.Amount
+	3,  // 3: hub.v1.ModelState.registration_deposit_status:type_name -> hub.v1.ModelRegistrationDepositStatus
+	11, // 4: hub.v1.ProfileState.task_types:type_name -> shared.v1.TaskType
+	12, // 5: hub.v1.ProfileState.generation_type:type_name -> shared.v1.GenerationType
+	13, // 6: hub.v1.ProfileState.verification_profile:type_name -> shared.v1.VerificationProfile
+	14, // 7: hub.v1.ProfileState.verification_thresholds:type_name -> shared.v1.VerificationThresholds
+	15, // 8: hub.v1.ProfileState.batch_verification:type_name -> shared.v1.BatchVerification
+	16, // 9: hub.v1.ProfileState.pricing_profile:type_name -> shared.v1.PricingProfile
+	17, // 10: hub.v1.ProfileState.timeout_bootstrap_profile:type_name -> shared.v1.TimeoutBootstrapProfile
+	0,  // 11: hub.v1.ProfileState.status:type_name -> hub.v1.ModelProfileStatus
+	2,  // 12: hub.v1.ProfileState.status_source:type_name -> hub.v1.ProfileStatusSource
+	18, // 13: hub.v1.ProfileState.source:type_name -> shared.v1.ProfileSourceRefV1
+	19, // 14: hub.v1.ProfileState.tool_call_parser:type_name -> shared.v1.ParserRefV1
+	19, // 15: hub.v1.ProfileState.reasoning_parser:type_name -> shared.v1.ParserRefV1
+	10, // 16: hub.v1.ModelAuditConfigState.floor_tier_amount:type_name -> shared.v1.Amount
+	8,  // 17: hub.v1.ModelAuditConfigState.deviation_config:type_name -> hub.v1.VerifierDeviationConfigV1
+	9,  // 18: hub.v1.ModelAuditConfigState.step_slot_thresholds:type_name -> hub.v1.StepSlotThresholdV1
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_model_profile_state_proto_init() }
@@ -1213,7 +1312,7 @@ func file_hub_v1_model_profile_state_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hub_v1_model_profile_state_proto_rawDesc), len(file_hub_v1_model_profile_state_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,

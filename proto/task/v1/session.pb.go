@@ -1436,8 +1436,28 @@ type TaskBudgetState struct {
 	RoutingFeePayee string `protobuf:"bytes,23,opt,name=routing_fee_payee,json=routingFeePayee,proto3" json:"routing_fee_payee,omitempty"`
 	// The model's registered proposer_address at admission.
 	ModelRevenuePayee string `protobuf:"bytes,24,opt,name=model_revenue_payee,json=modelRevenuePayee,proto3" json:"model_revenue_payee,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Fields 25-32 are written at admission under fee rule 5 and stay zero or
+	// empty under fee rules 2 and 3. Under fee rule 5 worker_max + verify_max is
+	// the largest net compute amount and verify_max is the part of it that
+	// verify_ratio_bps_snapshot gives, rounded down. routing_fee_payee is the
+	// gateway that receives the gateway fee. maintenance_rate_bps_snapshot, fields
+	// 19-22 and field 24 are zero or empty.
+	FeeInQuotaBpsSnapshot   uint32 `protobuf:"varint,25,opt,name=fee_in_quota_bps_snapshot,json=feeInQuotaBpsSnapshot,proto3" json:"fee_in_quota_bps_snapshot,omitempty"`
+	FeeOverQuotaBpsSnapshot uint32 `protobuf:"varint,26,opt,name=fee_over_quota_bps_snapshot,json=feeOverQuotaBpsSnapshot,proto3" json:"fee_over_quota_bps_snapshot,omitempty"`
+	GatewayFeeBpsSnapshot   uint32 `protobuf:"varint,27,opt,name=gateway_fee_bps_snapshot,json=gatewayFeeBpsSnapshot,proto3" json:"gateway_fee_bps_snapshot,omitempty"`
+	ValidatorFeeBpsSnapshot uint32 `protobuf:"varint,28,opt,name=validator_fee_bps_snapshot,json=validatorFeeBpsSnapshot,proto3" json:"validator_fee_bps_snapshot,omitempty"`
+	// Protocol fee reserved on top of the largest net compute amount. The whole
+	// amount is reserved at the over-quota rate, because the quota left when the
+	// order is recorded is unknown to its signer; the excess is refunded.
+	ProtocolFeeMax *v1.Amount `protobuf:"bytes,29,opt,name=protocol_fee_max,json=protocolFeeMax,proto3" json:"protocol_fee_max,omitempty"`
+	// Channel of the payer; empty for none.
+	ChannelAddress string `protobuf:"bytes,30,opt,name=channel_address,json=channelAddress,proto3" json:"channel_address,omitempty"`
+	// UTC day and amount of channel quota reserved for the task. Settlement uses
+	// at most this amount and returns the rest only within the same day.
+	QuotaDay      uint64     `protobuf:"varint,31,opt,name=quota_day,json=quotaDay,proto3" json:"quota_day,omitempty"`
+	QuotaReserved *v1.Amount `protobuf:"bytes,32,opt,name=quota_reserved,json=quotaReserved,proto3" json:"quota_reserved,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TaskBudgetState) Reset() {
@@ -1636,6 +1656,62 @@ func (x *TaskBudgetState) GetModelRevenuePayee() string {
 		return x.ModelRevenuePayee
 	}
 	return ""
+}
+
+func (x *TaskBudgetState) GetFeeInQuotaBpsSnapshot() uint32 {
+	if x != nil {
+		return x.FeeInQuotaBpsSnapshot
+	}
+	return 0
+}
+
+func (x *TaskBudgetState) GetFeeOverQuotaBpsSnapshot() uint32 {
+	if x != nil {
+		return x.FeeOverQuotaBpsSnapshot
+	}
+	return 0
+}
+
+func (x *TaskBudgetState) GetGatewayFeeBpsSnapshot() uint32 {
+	if x != nil {
+		return x.GatewayFeeBpsSnapshot
+	}
+	return 0
+}
+
+func (x *TaskBudgetState) GetValidatorFeeBpsSnapshot() uint32 {
+	if x != nil {
+		return x.ValidatorFeeBpsSnapshot
+	}
+	return 0
+}
+
+func (x *TaskBudgetState) GetProtocolFeeMax() *v1.Amount {
+	if x != nil {
+		return x.ProtocolFeeMax
+	}
+	return nil
+}
+
+func (x *TaskBudgetState) GetChannelAddress() string {
+	if x != nil {
+		return x.ChannelAddress
+	}
+	return ""
+}
+
+func (x *TaskBudgetState) GetQuotaDay() uint64 {
+	if x != nil {
+		return x.QuotaDay
+	}
+	return 0
+}
+
+func (x *TaskBudgetState) GetQuotaReserved() *v1.Amount {
+	if x != nil {
+		return x.QuotaReserved
+	}
+	return nil
 }
 
 // SessionKeyGrantV1 registers a delegated order/request signer for one session.
@@ -1970,7 +2046,7 @@ const file_task_v1_session_proto_rawDesc = "" +
 	"\x10compacted_height\x18\v \x01(\x04R\x0fcompactedHeight\"Q\n" +
 	"\x0fFeePerGasRateV1\x12\x1c\n" +
 	"\tnumerator\x18\x01 \x01(\x04R\tnumerator\x12 \n" +
-	"\vdenominator\x18\x02 \x01(\x04R\vdenominator\"\xda\f\n" +
+	"\vdenominator\x18\x02 \x01(\x04R\vdenominator\"\xab\x10\n" +
 	"\x0fTaskBudgetState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12(\n" +
 	"\x10fee_rule_version\x18\x02 \x01(\x04R\x0efeeRuleVersion\x12Q\n" +
@@ -1998,7 +2074,15 @@ const file_task_v1_session_proto_rawDesc = "" +
 	"\x0frouting_fee_max\x18\x15 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rroutingFeeMax\x12C\n" +
 	"\x11model_revenue_max\x18\x16 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x0fmodelRevenueMax\x12D\n" +
 	"\x11routing_fee_payee\x18\x17 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0froutingFeePayee\x12H\n" +
-	"\x13model_revenue_payee\x18\x18 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x11modelRevenuePayee\"\x95\x01\n" +
+	"\x13model_revenue_payee\x18\x18 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x11modelRevenuePayee\x128\n" +
+	"\x19fee_in_quota_bps_snapshot\x18\x19 \x01(\rR\x15feeInQuotaBpsSnapshot\x12<\n" +
+	"\x1bfee_over_quota_bps_snapshot\x18\x1a \x01(\rR\x17feeOverQuotaBpsSnapshot\x127\n" +
+	"\x18gateway_fee_bps_snapshot\x18\x1b \x01(\rR\x15gatewayFeeBpsSnapshot\x12;\n" +
+	"\x1avalidator_fee_bps_snapshot\x18\x1c \x01(\rR\x17validatorFeeBpsSnapshot\x12A\n" +
+	"\x10protocol_fee_max\x18\x1d \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x0eprotocolFeeMax\x12A\n" +
+	"\x0fchannel_address\x18\x1e \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echannelAddress\x12\x1b\n" +
+	"\tquota_day\x18\x1f \x01(\x04R\bquotaDay\x12>\n" +
+	"\x0equota_reserved\x18  \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rquotaReserved\"\x95\x01\n" +
 	"\x11SessionKeyGrantV1\x12%\n" +
 	"\vsession_key\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x01R\n" +
 	"sessionKey\x12#\n" +
@@ -2121,14 +2205,16 @@ var file_task_v1_session_proto_depIdxs = []int32{
 	3,  // 24: task.v1.TaskBudgetState.budget_status:type_name -> task.v1.TaskBudgetStatus
 	21, // 25: task.v1.TaskBudgetState.routing_fee_max:type_name -> shared.v1.Amount
 	21, // 26: task.v1.TaskBudgetState.model_revenue_max:type_name -> shared.v1.Amount
-	21, // 27: task.v1.SessionKeyGrantV1.spend_cap:type_name -> shared.v1.Amount
-	7,  // 28: task.v1.PendingSessionKeyChangeV1.kind:type_name -> task.v1.SessionKeyChangeKindV1
-	17, // 29: task.v1.PendingSessionKeyChangeV1.grant:type_name -> task.v1.SessionKeyGrantV1
-	30, // [30:30] is the sub-list for method output_type
-	30, // [30:30] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	21, // 27: task.v1.TaskBudgetState.protocol_fee_max:type_name -> shared.v1.Amount
+	21, // 28: task.v1.TaskBudgetState.quota_reserved:type_name -> shared.v1.Amount
+	21, // 29: task.v1.SessionKeyGrantV1.spend_cap:type_name -> shared.v1.Amount
+	7,  // 30: task.v1.PendingSessionKeyChangeV1.kind:type_name -> task.v1.SessionKeyChangeKindV1
+	17, // 31: task.v1.PendingSessionKeyChangeV1.grant:type_name -> task.v1.SessionKeyGrantV1
+	32, // [32:32] is the sub-list for method output_type
+	32, // [32:32] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_session_proto_init() }

@@ -225,6 +225,11 @@ const (
 	// Reference arbitration timed out, or a verifier-side outage outlasted the
 	// extension cap: closed without fault.
 	AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT AuditConclusionV1 = 6
+	// material_lock_rule 1: the material could not be verified and the chain
+	// cannot tell why. The user is refunded in full, the Worker is neither paid
+	// nor penalised, and no verification fee is paid. The cause is in
+	// TaskAuditMetaState.unavailable_reason.
+	AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE AuditConclusionV1 = 7
 )
 
 // Enum value maps for AuditConclusionV1.
@@ -237,6 +242,7 @@ var (
 		4: "AUDIT_CONCLUSION_V1_HARD_REJECT",
 		5: "AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED",
 		6: "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT",
+		7: "AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE",
 	}
 	AuditConclusionV1_value = map[string]int32{
 		"AUDIT_CONCLUSION_V1_UNSPECIFIED":             0,
@@ -246,6 +252,7 @@ var (
 		"AUDIT_CONCLUSION_V1_HARD_REJECT":             4,
 		"AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED": 5,
 		"AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT":      6,
+		"AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE":    7,
 	}
 )
 
@@ -274,6 +281,71 @@ func (x AuditConclusionV1) Number() protoreflect.EnumNumber {
 // Deprecated: Use AuditConclusionV1.Descriptor instead.
 func (AuditConclusionV1) EnumDescriptor() ([]byte, []int) {
 	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{3}
+}
+
+// V1MaterialUnavailableReasonV1 is why an audit concluded
+// MATERIAL_UNAVAILABLE.
+type V1MaterialUnavailableReasonV1 int32
+
+const (
+	// Not concluded MATERIAL_UNAVAILABLE.
+	V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED V1MaterialUnavailableReasonV1 = 0
+	// No bundle was registered before the last Worker-side window ended.
+	V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED V1MaterialUnavailableReasonV1 = 1
+	// No verdict was reached, and a report that the bundle could not be used
+	// stands.
+	V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNREACHABLE V1MaterialUnavailableReasonV1 = 2
+	// The Task Builder and the Worker state different quantities, or the Task
+	// Builder stated none, and no verdict settled it.
+	V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_BILLING_DISPUTED V1MaterialUnavailableReasonV1 = 3
+	// Fewer than material_fault_min_references reference Verifiers found the
+	// bundle at fault.
+	V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_FAULT_UNCONFIRMED V1MaterialUnavailableReasonV1 = 4
+)
+
+// Enum value maps for V1MaterialUnavailableReasonV1.
+var (
+	V1MaterialUnavailableReasonV1_name = map[int32]string{
+		0: "V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED",
+		1: "V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED",
+		2: "V1_MATERIAL_UNAVAILABLE_REASON_V1_UNREACHABLE",
+		3: "V1_MATERIAL_UNAVAILABLE_REASON_V1_BILLING_DISPUTED",
+		4: "V1_MATERIAL_UNAVAILABLE_REASON_V1_FAULT_UNCONFIRMED",
+	}
+	V1MaterialUnavailableReasonV1_value = map[string]int32{
+		"V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED":       0,
+		"V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED":    1,
+		"V1_MATERIAL_UNAVAILABLE_REASON_V1_UNREACHABLE":       2,
+		"V1_MATERIAL_UNAVAILABLE_REASON_V1_BILLING_DISPUTED":  3,
+		"V1_MATERIAL_UNAVAILABLE_REASON_V1_FAULT_UNCONFIRMED": 4,
+	}
+)
+
+func (x V1MaterialUnavailableReasonV1) Enum() *V1MaterialUnavailableReasonV1 {
+	p := new(V1MaterialUnavailableReasonV1)
+	*p = x
+	return p
+}
+
+func (x V1MaterialUnavailableReasonV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (V1MaterialUnavailableReasonV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_v1_audit_proto_enumTypes[4].Descriptor()
+}
+
+func (V1MaterialUnavailableReasonV1) Type() protoreflect.EnumType {
+	return &file_task_v1_v1_audit_proto_enumTypes[4]
+}
+
+func (x V1MaterialUnavailableReasonV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use V1MaterialUnavailableReasonV1.Descriptor instead.
+func (V1MaterialUnavailableReasonV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{4}
 }
 
 // DrawSeedStatusV1 is the state of one receipt height's shared draw seed.
@@ -313,11 +385,11 @@ func (x DrawSeedStatusV1) String() string {
 }
 
 func (DrawSeedStatusV1) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_v1_v1_audit_proto_enumTypes[4].Descriptor()
+	return file_task_v1_v1_audit_proto_enumTypes[5].Descriptor()
 }
 
 func (DrawSeedStatusV1) Type() protoreflect.EnumType {
-	return &file_task_v1_v1_audit_proto_enumTypes[4]
+	return &file_task_v1_v1_audit_proto_enumTypes[5]
 }
 
 func (x DrawSeedStatusV1) Number() protoreflect.EnumNumber {
@@ -326,7 +398,7 @@ func (x DrawSeedStatusV1) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DrawSeedStatusV1.Descriptor instead.
 func (DrawSeedStatusV1) EnumDescriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{4}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{5}
 }
 
 // V1QueueKindV1 names the three V1 block queues an item can be quarantined
@@ -375,11 +447,11 @@ func (x V1QueueKindV1) String() string {
 }
 
 func (V1QueueKindV1) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_v1_v1_audit_proto_enumTypes[5].Descriptor()
+	return file_task_v1_v1_audit_proto_enumTypes[6].Descriptor()
 }
 
 func (V1QueueKindV1) Type() protoreflect.EnumType {
-	return &file_task_v1_v1_audit_proto_enumTypes[5]
+	return &file_task_v1_v1_audit_proto_enumTypes[6]
 }
 
 func (x V1QueueKindV1) Number() protoreflect.EnumNumber {
@@ -388,7 +460,7 @@ func (x V1QueueKindV1) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use V1QueueKindV1.Descriptor instead.
 func (V1QueueKindV1) EnumDescriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{5}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{6}
 }
 
 // SettlementPeriodEpochV1 is one segment of the settlement period schedule:
@@ -964,8 +1036,10 @@ type TaskAuditMetaState struct {
 	AttestedBillingDigest []byte `protobuf:"bytes,39,opt,name=attested_billing_digest,json=attestedBillingDigest,proto3" json:"attested_billing_digest,omitempty"`
 	// C6: cause of a Task Builder PENDING billing check (0 when VERIFIED or unattested).
 	BillingAnomalyClass BillingAnomalyClassV1 `protobuf:"varint,40,opt,name=billing_anomaly_class,json=billingAnomalyClass,proto3,enum=task.v1.BillingAnomalyClassV1" json:"billing_anomaly_class,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Set with conclusion MATERIAL_UNAVAILABLE only.
+	UnavailableReason V1MaterialUnavailableReasonV1 `protobuf:"varint,41,opt,name=unavailable_reason,json=unavailableReason,proto3,enum=task.v1.V1MaterialUnavailableReasonV1" json:"unavailable_reason,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *TaskAuditMetaState) Reset() {
@@ -1276,6 +1350,13 @@ func (x *TaskAuditMetaState) GetBillingAnomalyClass() BillingAnomalyClassV1 {
 		return x.BillingAnomalyClass
 	}
 	return BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED
+}
+
+func (x *TaskAuditMetaState) GetUnavailableReason() V1MaterialUnavailableReasonV1 {
+	if x != nil {
+		return x.UnavailableReason
+	}
+	return V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED
 }
 
 // DrawHeightSeedState is the draw seed every receipt anchored at one height
@@ -1989,7 +2070,7 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\bfailures\x18\t \x01(\rR\bfailures\x12)\n" +
 	"\x10quarantine_count\x18\n" +
 	" \x01(\rR\x0fquarantineCount\x126\n" +
-	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\xb4\x0f\n" +
+	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\x8b\x10\n" +
 	"\x12TaskAuditMetaState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12'\n" +
 	"\x0fdispatch_period\x18\x02 \x01(\x04R\x0edispatchPeriod\x12!\n" +
@@ -2034,7 +2115,8 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x17quarantine_retry_height\x18% \x01(\x04R\x15quarantineRetryHeight\x12.\n" +
 	"\x13force_closed_height\x18& \x01(\x04R\x11forceClosedHeight\x12<\n" +
 	"\x17attested_billing_digest\x18' \x01(\fB\x04\xc8\xf3\x18\x02R\x15attestedBillingDigest\x12R\n" +
-	"\x15billing_anomaly_class\x18( \x01(\x0e2\x1e.task.v1.BillingAnomalyClassV1R\x13billingAnomalyClass\"\xba\x03\n" +
+	"\x15billing_anomaly_class\x18( \x01(\x0e2\x1e.task.v1.BillingAnomalyClassV1R\x13billingAnomalyClass\x12U\n" +
+	"\x12unavailable_reason\x18) \x01(\x0e2&.task.v1.V1MaterialUnavailableReasonV1R\x11unavailableReason\"\xba\x03\n" +
 	"\x13DrawHeightSeedState\x12#\n" +
 	"\ranchor_height\x18\x01 \x01(\x04R\fanchorHeight\x121\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x19.task.v1.DrawSeedStatusV1R\x06status\x12\x0e\n" +
@@ -2102,7 +2184,7 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"!AUDIT_TRIGGER_KIND_V1_RANDOM_TIER\x10\x01\x12)\n" +
 	"%AUDIT_TRIGGER_KIND_V1_BILLING_PENDING\x10\x02\x12$\n" +
 	" AUDIT_TRIGGER_KIND_V1_ESCALATION\x10\x03\x12#\n" +
-	"\x1fAUDIT_TRIGGER_KIND_V1_OPS_FORCE\x10\x04*\x9f\x02\n" +
+	"\x1fAUDIT_TRIGGER_KIND_V1_OPS_FORCE\x10\x04*\xcd\x02\n" +
 	"\x11AuditConclusionV1\x12#\n" +
 	"\x1fAUDIT_CONCLUSION_V1_UNSPECIFIED\x10\x00\x12'\n" +
 	"#AUDIT_CONCLUSION_V1_UNSELECTED_PASS\x10\x01\x12\x1c\n" +
@@ -2110,7 +2192,14 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x18AUDIT_CONCLUSION_V1_GRAY\x10\x03\x12#\n" +
 	"\x1fAUDIT_CONCLUSION_V1_HARD_REJECT\x10\x04\x12/\n" +
 	"+AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED\x10\x05\x12*\n" +
-	"&AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT\x10\x06*z\n" +
+	"&AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT\x10\x06\x12,\n" +
+	"(AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE\x10\a*\xac\x02\n" +
+	"\x1dV1MaterialUnavailableReasonV1\x121\n" +
+	"-V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED\x10\x00\x124\n" +
+	"0V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED\x10\x01\x121\n" +
+	"-V1_MATERIAL_UNAVAILABLE_REASON_V1_UNREACHABLE\x10\x02\x126\n" +
+	"2V1_MATERIAL_UNAVAILABLE_REASON_V1_BILLING_DISPUTED\x10\x03\x127\n" +
+	"3V1_MATERIAL_UNAVAILABLE_REASON_V1_FAULT_UNCONFIRMED\x10\x04*z\n" +
 	"\x10DrawSeedStatusV1\x12#\n" +
 	"\x1fDRAW_SEED_STATUS_V1_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDRAW_SEED_STATUS_V1_COLLECTING\x10\x01\x12\x1d\n" +
@@ -2134,56 +2223,58 @@ func file_task_v1_v1_audit_proto_rawDescGZIP() []byte {
 	return file_task_v1_v1_audit_proto_rawDescData
 }
 
-var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_task_v1_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_task_v1_v1_audit_proto_goTypes = []any{
 	(BillingCheckStatusV1)(0),                   // 0: task.v1.BillingCheckStatusV1
 	(BillingAnomalyClassV1)(0),                  // 1: task.v1.BillingAnomalyClassV1
 	(AuditTriggerKindV1)(0),                     // 2: task.v1.AuditTriggerKindV1
 	(AuditConclusionV1)(0),                      // 3: task.v1.AuditConclusionV1
-	(DrawSeedStatusV1)(0),                       // 4: task.v1.DrawSeedStatusV1
-	(V1QueueKindV1)(0),                          // 5: task.v1.V1QueueKindV1
-	(*SettlementPeriodEpochV1)(nil),             // 6: task.v1.SettlementPeriodEpochV1
-	(*SettlementPeriodBaseState)(nil),           // 7: task.v1.SettlementPeriodBaseState
-	(*OutagePauseClockState)(nil),               // 8: task.v1.OutagePauseClockState
-	(*BuilderHeartbeatState)(nil),               // 9: task.v1.BuilderHeartbeatState
-	(*AuditPoolLedgerState)(nil),                // 10: task.v1.AuditPoolLedgerState
-	(*VerifierArrearsState)(nil),                // 11: task.v1.VerifierArrearsState
-	(*TaskAuditMetaState)(nil),                  // 12: task.v1.TaskAuditMetaState
-	(*DrawHeightSeedState)(nil),                 // 13: task.v1.DrawHeightSeedState
-	(*WorkerPeriodDispatchSeqState)(nil),        // 14: task.v1.WorkerPeriodDispatchSeqState
-	(*WorkerPeriodFloorState)(nil),              // 15: task.v1.WorkerPeriodFloorState
-	(*WorkerPeriodSlowUncheckedState)(nil),      // 16: task.v1.WorkerPeriodSlowUncheckedState
-	(*BuilderPeriodOpsForceState)(nil),          // 17: task.v1.BuilderPeriodOpsForceState
-	(*WorkerPeriodFenwickNodeState)(nil),        // 18: task.v1.WorkerPeriodFenwickNodeState
-	(*WorkerPeriodPruneDueState)(nil),           // 19: task.v1.WorkerPeriodPruneDueState
-	(*QueryTaskBillingAttestationRequest)(nil),  // 20: task.v1.QueryTaskBillingAttestationRequest
-	(*QueryTaskBillingAttestationResponse)(nil), // 21: task.v1.QueryTaskBillingAttestationResponse
-	(*v1.Amount)(nil),                           // 22: shared.v1.Amount
+	(V1MaterialUnavailableReasonV1)(0),          // 4: task.v1.V1MaterialUnavailableReasonV1
+	(DrawSeedStatusV1)(0),                       // 5: task.v1.DrawSeedStatusV1
+	(V1QueueKindV1)(0),                          // 6: task.v1.V1QueueKindV1
+	(*SettlementPeriodEpochV1)(nil),             // 7: task.v1.SettlementPeriodEpochV1
+	(*SettlementPeriodBaseState)(nil),           // 8: task.v1.SettlementPeriodBaseState
+	(*OutagePauseClockState)(nil),               // 9: task.v1.OutagePauseClockState
+	(*BuilderHeartbeatState)(nil),               // 10: task.v1.BuilderHeartbeatState
+	(*AuditPoolLedgerState)(nil),                // 11: task.v1.AuditPoolLedgerState
+	(*VerifierArrearsState)(nil),                // 12: task.v1.VerifierArrearsState
+	(*TaskAuditMetaState)(nil),                  // 13: task.v1.TaskAuditMetaState
+	(*DrawHeightSeedState)(nil),                 // 14: task.v1.DrawHeightSeedState
+	(*WorkerPeriodDispatchSeqState)(nil),        // 15: task.v1.WorkerPeriodDispatchSeqState
+	(*WorkerPeriodFloorState)(nil),              // 16: task.v1.WorkerPeriodFloorState
+	(*WorkerPeriodSlowUncheckedState)(nil),      // 17: task.v1.WorkerPeriodSlowUncheckedState
+	(*BuilderPeriodOpsForceState)(nil),          // 18: task.v1.BuilderPeriodOpsForceState
+	(*WorkerPeriodFenwickNodeState)(nil),        // 19: task.v1.WorkerPeriodFenwickNodeState
+	(*WorkerPeriodPruneDueState)(nil),           // 20: task.v1.WorkerPeriodPruneDueState
+	(*QueryTaskBillingAttestationRequest)(nil),  // 21: task.v1.QueryTaskBillingAttestationRequest
+	(*QueryTaskBillingAttestationResponse)(nil), // 22: task.v1.QueryTaskBillingAttestationResponse
+	(*v1.Amount)(nil),                           // 23: shared.v1.Amount
 }
 var file_task_v1_v1_audit_proto_depIdxs = []int32{
-	6,  // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
-	22, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
-	22, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
-	22, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
-	22, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
-	22, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
-	22, // 6: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
+	7,  // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
+	23, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
+	23, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
+	23, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
+	23, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
+	23, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
+	23, // 6: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
 	0,  // 7: task.v1.TaskAuditMetaState.billing_status:type_name -> task.v1.BillingCheckStatusV1
 	2,  // 8: task.v1.TaskAuditMetaState.trigger_kind:type_name -> task.v1.AuditTriggerKindV1
 	3,  // 9: task.v1.TaskAuditMetaState.conclusion:type_name -> task.v1.AuditConclusionV1
-	22, // 10: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
-	5,  // 11: task.v1.TaskAuditMetaState.quarantined_queue:type_name -> task.v1.V1QueueKindV1
+	23, // 10: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
+	6,  // 11: task.v1.TaskAuditMetaState.quarantined_queue:type_name -> task.v1.V1QueueKindV1
 	1,  // 12: task.v1.TaskAuditMetaState.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
-	4,  // 13: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
-	22, // 14: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
-	0,  // 15: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
-	1,  // 16: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	4,  // 13: task.v1.TaskAuditMetaState.unavailable_reason:type_name -> task.v1.V1MaterialUnavailableReasonV1
+	5,  // 14: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
+	23, // 15: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
+	0,  // 16: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
+	1,  // 17: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_v1_audit_proto_init() }
@@ -2196,7 +2287,7 @@ func file_task_v1_v1_audit_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_v1_audit_proto_rawDesc), len(file_task_v1_v1_audit_proto_rawDesc)),
-			NumEnums:      6,
+			NumEnums:      7,
 			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,

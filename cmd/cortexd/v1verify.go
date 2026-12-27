@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -107,7 +108,10 @@ func newV1Verify(cfg config.Config, rt *daemon.Runtime) (*v1VerifyPath, error) {
 }
 
 // v1JudgeHolder is the V1 judgeability check, nil when v1_verify is off.
-type v1JudgeHolder struct{ judge *daemon.V1Judge }
+type v1JudgeHolder struct {
+	judge   *daemon.V1Judge
+	support *daemon.V1SupportJudge
+}
 
 // newV1Judge builds the judgeability check of the configured profiles and
 // makes it part of readiness (round 2, N3 and N7).
@@ -158,7 +162,7 @@ func newV1Judge(cfg config.Config, rt *daemon.Runtime) (v1JudgeHolder, error) {
 		}
 	}
 	rt.SetV1VerifyReadiness(j.Readiness)
-	return v1JudgeHolder{judge: j}, nil
+	return v1JudgeHolder{judge: j, support: &daemon.V1SupportJudge{Judge: j.Model, Log: slog.Default()}}, nil
 }
 
 // model is the per-model judgeability question of the support renewer.
@@ -166,30 +170,17 @@ func (h v1JudgeHolder) model() func(context.Context, string) error {
 	if h.judge == nil {
 		return nil
 	}
-	return h.judge.Model
+	return h.support.Model
 }
 
 // excluded names the configured models a daily support confirmation leaves
-// out: those this node cannot judge. Any other error refuses the
-// confirmation for this tick.
+// out: those this node cannot judge, and those it has not been able to decide on
+// for V1UndecidedLimit. A shorter failure refuses the confirmation for this tick.
 func (h v1JudgeHolder) excluded(models []string) func(context.Context) (map[string]bool, error) {
 	if h.judge == nil {
 		return nil
 	}
-	return func(ctx context.Context) (map[string]bool, error) {
-		out := map[string]bool{}
-		for _, m := range models {
-			err := h.judge.Model(ctx, m)
-			switch {
-			case err == nil:
-			case errors.Is(err, v1verify.ErrNotJudgeable):
-				out[m] = true
-			default:
-				return nil, err
-			}
-		}
-		return out, nil
-	}
+	return func(ctx context.Context) (map[string]bool, error) { return h.support.Excluded(ctx, models) }
 }
 
 // withdraw sends MsgWithdrawModelSupport for the model under this node's
@@ -208,6 +199,9 @@ func v1ChatTemplate(v config.V1VerifyConfig, rt *daemon.Runtime) func(context.Co
 	return func(ctx context.Context, p chainclient.CurrentModelProfileSnapshot) (string, error) {
 		if path, ok := v.ChatTemplateFiles[strings.ToLower(p.Profile.ModelID)]; ok {
 			body, err := os.ReadFile(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				return "", fmt.Errorf("%w: %w", modelmanifest.ErrChatTemplateAbsent, err)
+			}
 			if err != nil {
 				return "", err
 			}

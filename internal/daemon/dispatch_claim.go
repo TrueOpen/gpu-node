@@ -106,6 +106,7 @@ func (d *Dispatcher) settleDeadline(ctx context.Context, rec layout.DispatchReco
 	// its closed_height.
 	session, err := d.cfg.Chain.SessionAt(ctx, rec.SessionID[:], height)
 	if errors.Is(err, chainclient.ErrNotFound) {
+		d.unrecorded.missed(ctx, rec)
 		return d.release(ctx, rec, layout.DispatchNotClaimable, why+"; the Session is no longer retained, so no claim is admissible")
 	}
 	if err != nil {
@@ -117,6 +118,7 @@ func (d *Dispatcher) settleDeadline(ctx context.Context, rec layout.DispatchReco
 			return err
 		}
 		if anchor >= session.ClosedHeight {
+			d.unrecorded.missed(ctx, rec)
 			return d.release(ctx, rec, layout.DispatchNotClaimable,
 				fmt.Sprintf("%s; the Session closed at %d, not after the order's anchor %d", why, session.ClosedHeight, anchor))
 		}
@@ -182,6 +184,7 @@ func (d *Dispatcher) makeClaimable(ctx context.Context, rec layout.DispatchRecor
 	case !errors.Is(err, chainclient.ErrNotFound):
 		return builderclient.Retryable(fmt.Errorf("query winner ineligibility: %w", err))
 	}
+	d.unrecorded.missed(ctx, rec)
 	closeAt := hrAddSat(rec.ClaimFromHeight, p.CompensationClaimWindowBlocks)
 	if closeAt <= rec.ClaimFromHeight {
 		return d.release(ctx, rec, layout.DispatchNotClaimable, why+"; dispatch_compensation_claim_window_blocks is 0")
