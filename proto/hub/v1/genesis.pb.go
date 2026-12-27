@@ -159,8 +159,13 @@ type GenesisState struct {
 	// protocol.
 	SecurityFund      *SecurityFundState       `protobuf:"bytes,121,opt,name=security_fund,json=securityFund,proto3" json:"security_fund,omitempty"`
 	ModelAuditConfigs []*ModelAuditConfigState `protobuf:"bytes,122,rep,name=model_audit_configs,json=modelAuditConfigs,proto3" json:"model_audit_configs,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// MsgTreasurySpend: its records, the current spend year and the next record
+	// sequence.
+	TreasurySpendRecords      []*TreasurySpendRecordState `protobuf:"bytes,123,rep,name=treasury_spend_records,json=treasurySpendRecords,proto3" json:"treasury_spend_records,omitempty"`
+	TreasurySpendYear         *TreasurySpendYearState     `protobuf:"bytes,124,opt,name=treasury_spend_year,json=treasurySpendYear,proto3" json:"treasury_spend_year,omitempty"`
+	NextTreasurySpendSequence uint64                      `protobuf:"varint,125,opt,name=next_treasury_spend_sequence,json=nextTreasurySpendSequence,proto3" json:"next_treasury_spend_sequence,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *GenesisState) Reset() {
@@ -725,11 +730,32 @@ func (x *GenesisState) GetModelAuditConfigs() []*ModelAuditConfigState {
 	return nil
 }
 
+func (x *GenesisState) GetTreasurySpendRecords() []*TreasurySpendRecordState {
+	if x != nil {
+		return x.TreasurySpendRecords
+	}
+	return nil
+}
+
+func (x *GenesisState) GetTreasurySpendYear() *TreasurySpendYearState {
+	if x != nil {
+		return x.TreasurySpendYear
+	}
+	return nil
+}
+
+func (x *GenesisState) GetNextTreasurySpendSequence() uint64 {
+	if x != nil {
+		return x.NextTreasurySpendSequence
+	}
+	return 0
+}
+
 var File_hub_v1_genesis_proto protoreflect.FileDescriptor
 
 const file_hub_v1_genesis_proto_rawDesc = "" +
 	"\n" +
-	"\x14hub/v1/genesis.proto\x12\x06hub.v1\x1a\x11amino/amino.proto\x1a\x14gogoproto/gogo.proto\x1a\x13hub/v1/beacon.proto\x1a\x13hub/v1/bridge.proto\x1a\x14hub/v1/builder.proto\x1a\x1bhub/v1/candidate_pool.proto\x1a\x1ahub/v1/daily_support.proto\x1a\x15hub/v1/dispatch.proto\x1a\x1dhub/v1/emergency_freeze.proto\x1a\x12hub/v1/fault.proto\x1a hub/v1/model_profile_state.proto\x1a\x13hub/v1/params.proto\x1a!hub/v1/participant_identity.proto\x1a\x18hub/v1/performance.proto\x1a\x13hub/v1/reward.proto\x1a\x19hub/v1/service_bond.proto\x1a\x15hub/v1/treasury.proto\x1a\x10hub/v1/vrf.proto\"\x975\n" +
+	"\x14hub/v1/genesis.proto\x12\x06hub.v1\x1a\x11amino/amino.proto\x1a\x14gogoproto/gogo.proto\x1a\x13hub/v1/beacon.proto\x1a\x13hub/v1/bridge.proto\x1a\x14hub/v1/builder.proto\x1a\x1bhub/v1/candidate_pool.proto\x1a\x1ahub/v1/daily_support.proto\x1a\x15hub/v1/dispatch.proto\x1a\x1dhub/v1/emergency_freeze.proto\x1a\x12hub/v1/fault.proto\x1a hub/v1/model_profile_state.proto\x1a\x13hub/v1/params.proto\x1a!hub/v1/participant_identity.proto\x1a\x18hub/v1/performance.proto\x1a\x13hub/v1/reward.proto\x1a\x19hub/v1/service_bond.proto\x1a\x15hub/v1/treasury.proto\x1a\x10hub/v1/vrf.proto\"\x867\n" +
 	"\fGenesisState\x126\n" +
 	"\x06params\x18\x01 \x01(\v2\x13.hub.v1.HubParamsV2B\t\xc8\xde\x1f\x00\xa8\xe7\xb0*\x01R\x06params\x12F\n" +
 	"\vparams_meta\x18\x02 \x01(\v2\x1a.hub.v1.HubParamsMetaStateB\t\xc8\xde\x1f\x00\xa8\xe7\xb0*\x01R\n" +
@@ -809,7 +835,10 @@ const file_hub_v1_genesis_proto_rawDesc = "" +
 	"\x12candidate_slot_seq\x18w \x01(\v2\x1d.hub.v1.CandidateSlotSeqStateR\x10candidateSlotSeq\x12Q\n" +
 	"\x14performance_day_base\x18x \x01(\v2\x1f.hub.v1.PerformanceDayBaseStateR\x12performanceDayBase\x12>\n" +
 	"\rsecurity_fund\x18y \x01(\v2\x19.hub.v1.SecurityFundStateR\fsecurityFund\x12S\n" +
-	"\x13model_audit_configs\x18z \x03(\v2\x1d.hub.v1.ModelAuditConfigStateB\x04\xc8\xde\x1f\x00R\x11modelAuditConfigsJ\x04\b\x17\x10\x18J\x04\bl\x10mR\x15builder_contributionsR\x12service_key_proofsB&Z$github.com/TrueOpen/node/x/hub/typesb\x06proto3"
+	"\x13model_audit_configs\x18z \x03(\v2\x1d.hub.v1.ModelAuditConfigStateB\x04\xc8\xde\x1f\x00R\x11modelAuditConfigs\x12\\\n" +
+	"\x16treasury_spend_records\x18{ \x03(\v2 .hub.v1.TreasurySpendRecordStateB\x04\xc8\xde\x1f\x00R\x14treasurySpendRecords\x12N\n" +
+	"\x13treasury_spend_year\x18| \x01(\v2\x1e.hub.v1.TreasurySpendYearStateR\x11treasurySpendYear\x12?\n" +
+	"\x1cnext_treasury_spend_sequence\x18} \x01(\x04R\x19nextTreasurySpendSequenceJ\x04\b\x17\x10\x18J\x04\bl\x10mR\x15builder_contributionsR\x12service_key_proofsB&Z$github.com/TrueOpen/node/x/hub/typesb\x06proto3"
 
 var (
 	file_hub_v1_genesis_proto_rawDescOnce sync.Once
@@ -902,6 +931,8 @@ var file_hub_v1_genesis_proto_goTypes = []any{
 	(*PerformanceDayBaseState)(nil),              // 74: hub.v1.PerformanceDayBaseState
 	(*SecurityFundState)(nil),                    // 75: hub.v1.SecurityFundState
 	(*ModelAuditConfigState)(nil),                // 76: hub.v1.ModelAuditConfigState
+	(*TreasurySpendRecordState)(nil),             // 77: hub.v1.TreasurySpendRecordState
+	(*TreasurySpendYearState)(nil),               // 78: hub.v1.TreasurySpendYearState
 }
 var file_hub_v1_genesis_proto_depIdxs = []int32{
 	1,  // 0: hub.v1.GenesisState.params:type_name -> hub.v1.HubParamsV2
@@ -980,11 +1011,13 @@ var file_hub_v1_genesis_proto_depIdxs = []int32{
 	74, // 73: hub.v1.GenesisState.performance_day_base:type_name -> hub.v1.PerformanceDayBaseState
 	75, // 74: hub.v1.GenesisState.security_fund:type_name -> hub.v1.SecurityFundState
 	76, // 75: hub.v1.GenesisState.model_audit_configs:type_name -> hub.v1.ModelAuditConfigState
-	76, // [76:76] is the sub-list for method output_type
-	76, // [76:76] is the sub-list for method input_type
-	76, // [76:76] is the sub-list for extension type_name
-	76, // [76:76] is the sub-list for extension extendee
-	0,  // [0:76] is the sub-list for field type_name
+	77, // 76: hub.v1.GenesisState.treasury_spend_records:type_name -> hub.v1.TreasurySpendRecordState
+	78, // 77: hub.v1.GenesisState.treasury_spend_year:type_name -> hub.v1.TreasurySpendYearState
+	78, // [78:78] is the sub-list for method output_type
+	78, // [78:78] is the sub-list for method input_type
+	78, // [78:78] is the sub-list for extension type_name
+	78, // [78:78] is the sub-list for extension extendee
+	0,  // [0:78] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_genesis_proto_init() }

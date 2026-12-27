@@ -2406,7 +2406,8 @@ func (x *WorkerMaterialCommitmentV1) GetServiceSignature() []byte {
 // MsgRegisterAuditMaterial registers the bundle of a sampled task without a
 // Task Builder (material_lock_rule 1). The signer is the current Cortex service
 // address of the task's Worker, whose transaction signature is the commitment.
-// It is refused once a bundle is locked.
+// Once a bundle is locked, registering the same one (hash, size and key
+// fingerprint) answers NOOP and any other is refused with AlreadyExists.
 type MsgRegisterAuditMaterial struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	TaskId              []byte                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`

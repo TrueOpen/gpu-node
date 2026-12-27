@@ -3,11 +3,10 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`b5dfda3dc1c5f6cc4d99a6ac54887cd910127e3b7a52c1e56d3273f3b2fab5b8`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire `pin/audit-material-on-replicas` at
-`56381f113de7`: wire main `4a49263` with the audit material commitment
-(wire #94) and the copies of the locked material between Task Builders. go.mod
-pins the same commit. Both move to the wire release tag before this is merged.
+`43e9a6eeffd1bead5ffc6f29917b999f809f379a70e7bb7e1c2633cb91cdea9b`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire main at `ff745bd3b5d3`, which has the
+audit material commitment (wire #94). go.mod pins the same commit; it is not a
+release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 

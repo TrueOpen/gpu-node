@@ -2417,13 +2417,16 @@ func (x *GenerationLimitParamsV1) GetMaxOutputTokens() uint64 {
 // The TRUEOPEN_TASK_PARAMS_V1 frame of this message depends on the body's own
 // fee_rule_version: a version 2 body frames fields 1-7 only, so a historical
 // version 2 parameter row keeps the commitment it was published with; a
-// version 3 body frames fields 1-9.
+// version 3 body frames fields 1-9, so a version 3 row keeps its commitment
+// too; a version 5 body frames fields 1-15. Version 4 is not used.
 type TaskFeeParamsV1 struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 2 is PHASE0_PER_OUTPUT_TOKEN_V2, 3 is PHASE0_PER_OUTPUT_TOKEN_V3, which adds
-	// the routing fee and the model revenue. The current body carries 3. It is
-	// changed by an upgrade migration only, never by a parameter update, and is
-	// frozen into every task at admission.
+	// the routing fee and the model revenue. 5 is CHANNEL_QUOTA_FEE_V5, which adds
+	// the protocol fee on top of the net compute amount: a lower rate inside the
+	// payer's channel quota and a higher one above it. It is set by genesis or an
+	// upgrade migration only, never by a parameter update, and is frozen into
+	// every task at admission.
 	FeeRuleVersion                      uint64     `protobuf:"varint,1,opt,name=fee_rule_version,json=feeRuleVersion,proto3" json:"fee_rule_version,omitempty"`
 	MaintenanceRateBps                  uint32     `protobuf:"varint,2,opt,name=maintenance_rate_bps,json=maintenanceRateBps,proto3" json:"maintenance_rate_bps,omitempty"`
 	FeePolicyVersion                    uint64     `protobuf:"varint,3,opt,name=fee_policy_version,json=feePolicyVersion,proto3" json:"fee_policy_version,omitempty"`
@@ -2439,8 +2442,36 @@ type TaskFeeParamsV1 struct {
 	// of the order to the address that registered the model. Fee rule 3 only;
 	// zero in a version 2 body.
 	ModelRevenueBps uint32 `protobuf:"varint,9,opt,name=model_revenue_bps,json=modelRevenueBps,proto3" json:"model_revenue_bps,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Fields 10-15 belong to fee rule 5 and are zero in a version 2 or 3 body.
+	// Under fee rule 5 maintenance_rate_bps, routing_fee_bps and
+	// model_revenue_bps must be zero. The two protocol fee rates and the channel
+	// quota are stakebook parameters, and the verify share is the model profile's
+	// own; all of them are frozen in TaskBudgetState.
+	//
+	// Parts of the protocol fee, each a share of the net compute amount in basis
+	// points: to the gateway that recorded the task, and to the validators'
+	// cash pool of emission.v1, which credits it at settlement. The treasury
+	// receives the rest. Their sum must not exceed either protocol fee rate. Those
+	// rates are StakebookParamsV1.fee_in_quota_bps and fee_over_quota_bps, so each
+	// side checks the other: an update of these two fields reads the current
+	// stakebook rates, an update of the stakebook rates reads these two fields, and
+	// the one that would break the rule is rejected.
+	GatewayFeeBps   uint32 `protobuf:"varint,10,opt,name=gateway_fee_bps,json=gatewayFeeBps,proto3" json:"gateway_fee_bps,omitempty"`
+	ValidatorFeeBps uint32 `protobuf:"varint,11,opt,name=validator_fee_bps,json=validatorFeeBps,proto3" json:"validator_fee_bps,omitempty"`
+	// Limits of one renewal group: seconds after the anchor task was recorded, and
+	// the cumulative amount of the anchor task and its renewals. What is above
+	// either limit settles as usual and earns no emission.
+	RenewalWindowSeconds uint64     `protobuf:"varint,12,opt,name=renewal_window_seconds,json=renewalWindowSeconds,proto3" json:"renewal_window_seconds,omitempty"`
+	RenewalMaxAmount     *v1.Amount `protobuf:"bytes,13,opt,name=renewal_max_amount,json=renewalMaxAmount,proto3" json:"renewal_max_amount,omitempty"`
+	// Whether a worker at or above the standard bond is paid when each task is
+	// final instead of with its batch.
+	ImmediateSettlementEnabled bool `protobuf:"varint,14,opt,name=immediate_settlement_enabled,json=immediateSettlementEnabled,proto3" json:"immediate_settlement_enabled,omitempty"`
+	// Largest amount paid this way that is still inside a publication window, in
+	// basis points of the worker's own bond. Bootstrap funds do not count. A task
+	// above the limit goes to the batch.
+	ImmediateExposureBps uint32 `protobuf:"varint,15,opt,name=immediate_exposure_bps,json=immediateExposureBps,proto3" json:"immediate_exposure_bps,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *TaskFeeParamsV1) Reset() {
@@ -2532,6 +2563,48 @@ func (x *TaskFeeParamsV1) GetRoutingFeeBps() uint32 {
 func (x *TaskFeeParamsV1) GetModelRevenueBps() uint32 {
 	if x != nil {
 		return x.ModelRevenueBps
+	}
+	return 0
+}
+
+func (x *TaskFeeParamsV1) GetGatewayFeeBps() uint32 {
+	if x != nil {
+		return x.GatewayFeeBps
+	}
+	return 0
+}
+
+func (x *TaskFeeParamsV1) GetValidatorFeeBps() uint32 {
+	if x != nil {
+		return x.ValidatorFeeBps
+	}
+	return 0
+}
+
+func (x *TaskFeeParamsV1) GetRenewalWindowSeconds() uint64 {
+	if x != nil {
+		return x.RenewalWindowSeconds
+	}
+	return 0
+}
+
+func (x *TaskFeeParamsV1) GetRenewalMaxAmount() *v1.Amount {
+	if x != nil {
+		return x.RenewalMaxAmount
+	}
+	return nil
+}
+
+func (x *TaskFeeParamsV1) GetImmediateSettlementEnabled() bool {
+	if x != nil {
+		return x.ImmediateSettlementEnabled
+	}
+	return false
+}
+
+func (x *TaskFeeParamsV1) GetImmediateExposureBps() uint32 {
+	if x != nil {
+		return x.ImmediateExposureBps
 	}
 	return 0
 }
@@ -2699,7 +2772,7 @@ type DispatchParamsV1 struct {
 	// ServiceBond slash for a Worker signing both rejection and acceptance; 0..10000.
 	WorkerDispatchContradictionSlashBps uint32 `protobuf:"varint,22,opt,name=worker_dispatch_contradiction_slash_bps,json=workerDispatchContradictionSlashBps,proto3" json:"worker_dispatch_contradiction_slash_bps,omitempty"`
 	// Maximum order_expire_height - earliest_submit_height at order admission,
-	// including takeover registration. Positive and at most 7200 blocks in V1;
+	// including takeover registration. Positive and at most 10800 blocks in V1;
 	// the Session freezes this policy. Compensation does not reauthorize orders.
 	MaxOrderLifetimeBlocks uint64 `protobuf:"varint,23,opt,name=max_order_lifetime_blocks,json=maxOrderLifetimeBlocks,proto3" json:"max_order_lifetime_blocks,omitempty"`
 	unknownFields          protoimpl.UnknownFields
@@ -3297,7 +3370,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x1dstop_sequence_max_total_bytes\x18\x03 \x01(\rR\x19stopSequenceMaxTotalBytes\x12/\n" +
 	"\x14stop_token_max_items\x18\x04 \x01(\rR\x11stopTokenMaxItems\x12\x1a\n" +
 	"\ttop_k_max\x18\x05 \x01(\rR\atopKMax\x12*\n" +
-	"\x11max_output_tokens\x18\x06 \x01(\x04R\x0fmaxOutputTokens:\x04\xe8\xa0\x1f\x01\"\xc7\x04\n" +
+	"\x11max_output_tokens\x18\x06 \x01(\x04R\x0fmaxOutputTokens:\x04\xe8\xa0\x1f\x01\"\x90\a\n" +
 	"\x0fTaskFeeParamsV1\x12(\n" +
 	"\x10fee_rule_version\x18\x01 \x01(\x04R\x0efeeRuleVersion\x120\n" +
 	"\x14maintenance_rate_bps\x18\x02 \x01(\rR\x12maintenanceRateBps\x12,\n" +
@@ -3307,7 +3380,14 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x18max_reimbursement_per_tx\x18\x06 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x15maxReimbursementPerTx\x12T\n" +
 	"\x1amax_reimbursement_per_task\x18\a \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x17maxReimbursementPerTask\x12&\n" +
 	"\x0frouting_fee_bps\x18\b \x01(\rR\rroutingFeeBps\x12*\n" +
-	"\x11model_revenue_bps\x18\t \x01(\rR\x0fmodelRevenueBps:\x04\xe8\xa0\x1f\x01\"\xe7\x05\n" +
+	"\x11model_revenue_bps\x18\t \x01(\rR\x0fmodelRevenueBps\x12&\n" +
+	"\x0fgateway_fee_bps\x18\n" +
+	" \x01(\rR\rgatewayFeeBps\x12*\n" +
+	"\x11validator_fee_bps\x18\v \x01(\rR\x0fvalidatorFeeBps\x124\n" +
+	"\x16renewal_window_seconds\x18\f \x01(\x04R\x14renewalWindowSeconds\x12E\n" +
+	"\x12renewal_max_amount\x18\r \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10renewalMaxAmount\x12@\n" +
+	"\x1cimmediate_settlement_enabled\x18\x0e \x01(\bR\x1aimmediateSettlementEnabled\x124\n" +
+	"\x16immediate_exposure_bps\x18\x0f \x01(\rR\x14immediateExposureBps:\x04\xe8\xa0\x1f\x01\"\xe7\x05\n" +
 	"\x11ChallengeParamsV1\x12(\n" +
 	"\x10max_verify_round\x18\x01 \x01(\rR\x0emaxVerifyRound\x124\n" +
 	"\x17max_open_round_per_task\x18\x02 \x01(\rR\x13maxOpenRoundPerTask\x128\n" +
@@ -3416,20 +3496,21 @@ var file_task_v1_params_proto_depIdxs = []int32{
 	18, // 19: task.v1.VerificationParamsV1.audit_pool_treasury_min_reserve:type_name -> shared.v1.Amount
 	18, // 20: task.v1.TaskFeeParamsV1.max_reimbursement_per_tx:type_name -> shared.v1.Amount
 	18, // 21: task.v1.TaskFeeParamsV1.max_reimbursement_per_task:type_name -> shared.v1.Amount
-	18, // 22: task.v1.ChallengeParamsV1.challenge_open_bond:type_name -> shared.v1.Amount
-	15, // 23: task.v1.DispatchParamsV1.prefill_compensation_by_model_tier:type_name -> task.v1.PrefillCompensationV1
-	16, // 24: task.v1.DispatchParamsV1.dispatch_fault_penalty_by_kind:type_name -> task.v1.DispatchFaultPenaltyV1
-	17, // 25: task.v1.DispatchParamsV1.dispatch_challenge_gas_cap_by_kind:type_name -> task.v1.DispatchChallengeGasCapV1
-	18, // 26: task.v1.DispatchParamsV1.builder_compensation_account_min_balance:type_name -> shared.v1.Amount
-	18, // 27: task.v1.PrefillCompensationV1.amount:type_name -> shared.v1.Amount
-	20, // 28: task.v1.DispatchFaultPenaltyV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
-	18, // 29: task.v1.DispatchFaultPenaltyV1.amount:type_name -> shared.v1.Amount
-	20, // 30: task.v1.DispatchChallengeGasCapV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
-	31, // [31:31] is the sub-list for method output_type
-	31, // [31:31] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	18, // 22: task.v1.TaskFeeParamsV1.renewal_max_amount:type_name -> shared.v1.Amount
+	18, // 23: task.v1.ChallengeParamsV1.challenge_open_bond:type_name -> shared.v1.Amount
+	15, // 24: task.v1.DispatchParamsV1.prefill_compensation_by_model_tier:type_name -> task.v1.PrefillCompensationV1
+	16, // 25: task.v1.DispatchParamsV1.dispatch_fault_penalty_by_kind:type_name -> task.v1.DispatchFaultPenaltyV1
+	17, // 26: task.v1.DispatchParamsV1.dispatch_challenge_gas_cap_by_kind:type_name -> task.v1.DispatchChallengeGasCapV1
+	18, // 27: task.v1.DispatchParamsV1.builder_compensation_account_min_balance:type_name -> shared.v1.Amount
+	18, // 28: task.v1.PrefillCompensationV1.amount:type_name -> shared.v1.Amount
+	20, // 29: task.v1.DispatchFaultPenaltyV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
+	18, // 30: task.v1.DispatchFaultPenaltyV1.amount:type_name -> shared.v1.Amount
+	20, // 31: task.v1.DispatchChallengeGasCapV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
+	32, // [32:32] is the sub-list for method output_type
+	32, // [32:32] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_params_proto_init() }

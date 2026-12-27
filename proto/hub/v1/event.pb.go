@@ -2408,11 +2408,14 @@ func (x *EventServiceStakeChanged) GetEffectiveEpoch() uint64 {
 
 // EventServiceUnbondingStarted is event code 7.
 type EventServiceUnbondingStarted struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UnbondingId   []byte                 `protobuf:"bytes,1,opt,name=unbonding_id,json=unbondingId,proto3" json:"unbonding_id,omitempty"`
-	Operator      string                 `protobuf:"bytes,2,opt,name=operator,proto3" json:"operator,omitempty"`
-	Amount        *v1.Amount             `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
-	MatureHeight  uint64                 `protobuf:"varint,4,opt,name=mature_height,json=matureHeight,proto3" json:"mature_height,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	UnbondingId  []byte                 `protobuf:"bytes,1,opt,name=unbonding_id,json=unbondingId,proto3" json:"unbonding_id,omitempty"`
+	Operator     string                 `protobuf:"bytes,2,opt,name=operator,proto3" json:"operator,omitempty"`
+	Amount       *v1.Amount             `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	MatureHeight uint64                 `protobuf:"varint,4,opt,name=mature_height,json=matureHeight,proto3" json:"mature_height,omitempty"`
+	// UNIX seconds; zero when the entry matures by mature_height, which is zero
+	// otherwise.
+	MatureTime    uint64 `protobuf:"varint,5,opt,name=mature_time,json=matureTime,proto3" json:"mature_time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2471,6 +2474,13 @@ func (x *EventServiceUnbondingStarted) GetAmount() *v1.Amount {
 func (x *EventServiceUnbondingStarted) GetMatureHeight() uint64 {
 	if x != nil {
 		return x.MatureHeight
+	}
+	return 0
+}
+
+func (x *EventServiceUnbondingStarted) GetMatureTime() uint64 {
+	if x != nil {
+		return x.MatureTime
 	}
 	return 0
 }
@@ -6216,12 +6226,14 @@ const file_hub_v1_event_proto_rawDesc = "" +
 	"\x06amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\x12E\n" +
 	"\x12active_bond_amount\x18\x03 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10activeBondAmount\x12!\n" +
 	"\fbond_version\x18\x04 \x01(\x04R\vbondVersion\x12'\n" +
-	"\x0feffective_epoch\x18\x05 \x01(\x04R\x0eeffectiveEpoch\"\xd3\x01\n" +
+	"\x0feffective_epoch\x18\x05 \x01(\x04R\x0eeffectiveEpoch\"\xf4\x01\n" +
 	"\x1cEventServiceUnbondingStarted\x12'\n" +
 	"\funbonding_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\vunbondingId\x124\n" +
 	"\boperator\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\boperator\x12/\n" +
 	"\x06amount\x18\x03 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\x12#\n" +
-	"\rmature_height\x18\x04 \x01(\x04R\fmatureHeight\"\xf9\x01\n" +
+	"\rmature_height\x18\x04 \x01(\x04R\fmatureHeight\x12\x1f\n" +
+	"\vmature_time\x18\x05 \x01(\x04R\n" +
+	"matureTime\"\xf9\x01\n" +
 	"\x16EventRewardEpochClosed\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12.\n" +
 	"\x13eligible_task_count\x18\x02 \x01(\x04R\x11eligibleTaskCount\x12\x1d\n" +

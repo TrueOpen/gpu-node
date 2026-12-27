@@ -20,17 +20,15 @@ import (
 // descriptorSHA256 pins the exact bytes the bindings were generated from.
 //
 // It is `buf build` (buf v1.71.0, the version wire's contract workflow pins)
-// of TrueOpen/wire pin/audit-material-on-replicas at 56381f113de7: wire main
-// 4a49263 with the audit material commitment and the copies of the locked
-// material between Task Builders. It is not a release; see
-// proto/CHAIN_BINDINGS.md.
+// of TrueOpen/wire main at ff745bd3b5d3, the commit go.mod pins. It is not a
+// release tag; see proto/CHAIN_BINDINGS.md.
 //
 // Predecessors built with the same toolchain, which is how a digest change can
 // be told from a builder change: feat/v1-PC-verifier d1216e4 built to
 // a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c, and the
 // v0.6.3 release 603bb7e86042 to
 // 5b46a8a041992811e6cf2be799d41bddf12856c03f268382bc72b14dddab18be.
-const descriptorSHA256 = "b5dfda3dc1c5f6cc4d99a6ac54887cd910127e3b7a52c1e56d3273f3b2fab5b8"
+const descriptorSHA256 = "43e9a6eeffd1bead5ffc6f29917b999f809f379a70e7bb7e1c2633cb91cdea9b"
 
 // nexusFiles are the nexus/v1 contracts Cortex is a client of: the ingress
 // (connect-go) and the audit material plane (C4, connect-go). Their imports
