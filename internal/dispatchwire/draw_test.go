@@ -3,6 +3,7 @@ package dispatchwire
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -28,6 +29,7 @@ type drawVector struct {
 	Stakeless              bool        `json:"stakeless"`
 	Unbonded               []uint32    `json:"unbonded"`
 	Sequence, Earliest     uint64
+	FullWalk               uint64 // dispatch.full_walk_height
 	LastWinner             string
 	SnapAnchor, SnapHeight uint64
 	SnapRun                uint32
@@ -72,7 +74,7 @@ func (v drawVector) check(t *testing.T) (*DrawCheck, map[uint32][]dispatch.Roste
 	for _, s := range v.Unbonded {
 		pool.Unbonded[s] = true
 	}
-	c, err := NewDrawCheck("trueopen-test-1", r, v.Sequence, pool, DrawParams{MaxDrawAttempts: 64, StickyWindowBlocks: 50, StickyMaxOrders: 4})
+	c, err := NewDrawCheck("trueopen-test-1", r, v.Sequence, pool, DrawParams{MaxDrawAttempts: 64, StickyWindowBlocks: 50, StickyMaxOrders: 4, FullWalkHeight: v.FullWalk})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +97,7 @@ func TestDrawCheckAgreesWithTheChain(t *testing.T) {
 	in := bufio.NewScanner(f)
 	in.Buffer(nil, 1<<20)
 	var cases, wrongs, broken, gaps int
+	walks := map[string]int{}
 	for in.Scan() {
 		var v drawVector
 		if err := json.Unmarshal(in.Bytes(), &v); err != nil {
@@ -106,6 +109,9 @@ func TestDrawCheckAgreesWithTheChain(t *testing.T) {
 		round, why, wrong := c.Wrong(rosters)
 		if wrong {
 			wrongs++
+		}
+		if len(v.Rounds) > 1 && !v.Stakeless {
+			walks[fmt.Sprintf("full walk %t, wrong %t", v.FullWalk != 0 && v.Earliest >= v.FullWalk, wrong)]++
 		}
 		if wrong != (first >= 0) || (wrong && int(round) != first) {
 			t.Fatalf("case %d (%s): node says wrong=%v round %d (%s), chain says %v", cases, v.Kind, wrong, round, why, v.Wrong)
@@ -146,6 +152,9 @@ func TestDrawCheckAgreesWithTheChain(t *testing.T) {
 	}
 	if err := in.Err(); err != nil || cases == 0 || wrongs == 0 || wrongs == cases {
 		t.Fatalf("%d cases, %d wrong: %v", cases, wrongs, err)
+	}
+	if len(walks) != 4 {
+		t.Fatalf("orders of several rounds: %v", walks)
 	}
 	t.Logf("%d cases, %d wrong; suspect rounds: %d broken, %d with a gap", cases, wrongs, broken, gaps)
 }

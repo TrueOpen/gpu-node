@@ -166,6 +166,9 @@ type DispatchParamsSnapshot struct {
 	// MaxOrderLifetimeBlocks bounds order_expire_height -
 	// earliest_submit_height at admission (wire b30fba8; 1..7200 in V1).
 	MaxOrderLifetimeBlocks uint64
+	// FullWalkHeight is the earliest_submit_height from which every round of an
+	// order starts at rank 0; zero when the chain has not set one.
+	FullWalkHeight uint64
 }
 
 // DispatchParams is DispatchParamsAt the latest committed height.
@@ -206,6 +209,7 @@ func dispatchParamsSnapshot(height uint64, params *taskv1.TaskParamsV1) (Dispatc
 		EvidenceRetentionBlocks:       d.GetDispatchEvidenceRetentionBlocks(),
 		MaxPrerecordOutputTokens:      d.GetMaxPrerecordOutputTokens(),
 		MaxOrderLifetimeBlocks:        d.GetMaxOrderLifetimeBlocks(),
+		FullWalkHeight:                d.GetFullWalkHeight(),
 	}, nil
 }
 

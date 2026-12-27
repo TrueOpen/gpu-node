@@ -19,6 +19,10 @@ type DrawParams struct {
 	MaxDrawAttempts    uint32 // weights.max_weighted_draw_attempts_per_selection
 	StickyWindowBlocks uint64
 	StickyMaxOrders    uint32
+	// FullWalkHeight is dispatch.full_walk_height of the current parameters, not
+	// of the frozen ones; zero when unset. Orders with an earliest_submit_height
+	// at or above it start every round at rank 0.
+	FullWalkHeight uint64
 }
 
 // DrawPool is the frozen candidate pool of one profile, in slot order. Members
@@ -176,10 +180,16 @@ func (c *DrawCheck) attemptAtRank(order []uint32, a *taskv1.DispatchAttemptV1) b
 	return ok && p.SlotVersion == m.GetSlotVersion() && p.OperatorAddress == m.GetOperatorAddress()
 }
 
-// lowerRank is the first rank round n accounts for.
+// lowerRank is the first rank round n accounts for. From the full walk height on
+// the last round accounts for every rank, and a round before it for those after
+// the round before, as the chain does.
 func (c *DrawCheck) lowerRank(n int) uint64 {
 	rounds := c.record.GetRounds()
 	if n == 0 || rounds[n-1].GetPass() != rounds[n].GetPass() {
+		return 0
+	}
+	fullWalk := c.params.FullWalkHeight != 0 && c.record.GetEarliestSubmitHeight() >= c.params.FullWalkHeight
+	if fullWalk && n == len(rounds)-1 && rounds[n].GetPass() == 0 {
 		return 0
 	}
 	prev := rounds[n-1].GetAttempts()

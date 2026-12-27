@@ -87,19 +87,39 @@ func TestDispatchPoolIsTheFrozenPoolOrAnError(t *testing.T) {
 	}
 }
 
+// Everything is taken from the frozen parameters but the full walk height, which
+// is the current one: a task frozen before it was set follows it as well.
 func TestTaskDrawParamsAreTheFrozenOnes(t *testing.T) {
 	tid := bytes.Repeat([]byte{3}, 32)
 	params := &taskv1.TaskParamsV1{Dispatch: &taskv1.DispatchParamsV1{DispatchChallengeWindowBlocks: 30, StickyWindowBlocks: 50, StickyMaxOrders: 4},
 		Weights: &taskv1.CandidateWeightParamsV1{MaxWeightedDrawAttemptsPerSelection: 64}}
+	current := &taskv1.TaskParamsV1{SchemaVersion: 1, Dispatch: &taskv1.DispatchParamsV1{RecordDeadlineBlocks: 20, DispatchChallengeWindowBlocks: 31, StickyWindowBlocks: 51, StickyMaxOrders: 5, FullWalkHeight: 700}}
 	read := func() (TaskDrawParamsSnapshot, error) {
-		return serveOne(t, taskQuery+"TaskFrozenParams", func([]byte) (proto.Message, uint32, string) {
+		server := newABCITestServer(t, func(path, height string, _ []byte) (proto.Message, uint32, string) {
+			if height != "900" {
+				t.Errorf("%s at %s", path, height)
+			}
+			if path == taskQuery+"Params" {
+				if current == nil {
+					return nil, 1, "unavailable"
+				}
+				return &taskv1.QueryTaskParamsResponse{Params: current}, 0, ""
+			}
 			return &taskv1.QueryTaskFrozenParamsResponse{Params: params, ParamsVersion: 2}, 0, ""
-		}).TaskDrawParams(context.Background(), tid)
+		})
+		defer server.Close()
+		return NewKeeperABCIClient(server.URL).TaskDrawParams(context.Background(), tid)
 	}
 	got, err := read()
-	if err != nil || got.ChallengeWindowBlocks != 30 || got.Draw.MaxDrawAttempts != 64 || got.Draw.StickyWindowBlocks != 50 || got.Draw.StickyMaxOrders != 4 {
+	if err != nil || got.ChallengeWindowBlocks != 30 || got.Draw.MaxDrawAttempts != 64 || got.Draw.StickyWindowBlocks != 50 || got.Draw.StickyMaxOrders != 4 || got.Draw.FullWalkHeight != 700 {
 		t.Fatalf("params = %+v, %v", got, err)
 	}
+	saved := current
+	current = nil
+	if _, err := read(); err == nil {
+		t.Fatal("the draw is not judged without the current parameters")
+	}
+	current = saved
 	params.Weights = nil
 	if _, err := read(); err == nil {
 		t.Fatal("params without the draw's bound are refused")

@@ -454,6 +454,10 @@ func (w *OmissionWatcher) candidates(ctx context.Context, c layout.OmissionCase,
 	return out, nil
 }
 
+// challengeProofInvalid is the chain's refusal of one proof. It says nothing
+// about a proof from another root.
+const challengeProofInvalid = "DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID"
+
 // challengeRefused: the chain refused the proof itself (S8 Q8); anything
 // else is retried.
 func challengeRefused(reason string) bool {

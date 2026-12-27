@@ -13,15 +13,16 @@ import (
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
 
-// TaskDrawParamsSnapshot is what a draw challenge needs of the parameters a
-// Task was frozen with: the draw's inputs and the challenge window.
+// TaskDrawParamsSnapshot is what a draw challenge needs of the parameters: the
+// draw's inputs and the challenge window.
 type TaskDrawParamsSnapshot struct {
 	Draw                  dispatchwire.DrawParams
 	ChallengeWindowBlocks uint64
 }
 
-// TaskDrawParams reads QueryTaskFrozenParams. Current parameters are never
-// used in its place.
+// TaskDrawParams reads QueryTaskFrozenParams, and the full walk height from the
+// current parameters, where the chain takes it from. No other current parameter
+// is used in place of a frozen one.
 func (c *KeeperABCIClient) TaskDrawParams(ctx context.Context, taskID []byte) (TaskDrawParamsSnapshot, error) {
 	if len(taskID) != 32 {
 		return TaskDrawParamsSnapshot{}, fmt.Errorf("task_id is %d bytes, want 32", len(taskID))
@@ -38,8 +39,13 @@ func (c *KeeperABCIClient) TaskDrawParams(ctx context.Context, taskID []byte) (T
 	if d.GetDispatchChallengeWindowBlocks() == 0 || w.GetMaxWeightedDrawAttemptsPerSelection() == 0 {
 		return TaskDrawParamsSnapshot{}, fmt.Errorf("Keeper frozen params of task %x carry no dispatch draw", taskID)
 	}
+	current, err := c.DispatchParamsAt(ctx, height)
+	if err != nil {
+		return TaskDrawParamsSnapshot{}, err
+	}
 	return TaskDrawParamsSnapshot{ChallengeWindowBlocks: d.GetDispatchChallengeWindowBlocks(), Draw: dispatchwire.DrawParams{
-		MaxDrawAttempts: w.GetMaxWeightedDrawAttemptsPerSelection(), StickyWindowBlocks: d.GetStickyWindowBlocks(), StickyMaxOrders: d.GetStickyMaxOrders()}}, nil
+		MaxDrawAttempts: w.GetMaxWeightedDrawAttemptsPerSelection(), StickyWindowBlocks: d.GetStickyWindowBlocks(), StickyMaxOrders: d.GetStickyMaxOrders(),
+		FullWalkHeight: current.FullWalkHeight}}, nil
 }
 
 // DispatchPool reads the frozen pool of (modelID, profileVersion) in candidate

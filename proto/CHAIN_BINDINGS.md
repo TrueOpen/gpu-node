@@ -3,10 +3,11 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`43e9a6eeffd1bead5ffc6f29917b999f809f379a70e7bb7e1c2633cb91cdea9b`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire main at `ff745bd3b5d3`, which has the
-audit material commitment (wire #94). go.mod pins the same commit; it is not a
-release tag.
+`a704b95a21b169826a11d6e4b27ff0c677a5daf60ec436152d61151096eb70e9`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire `feat/dispatch-walk-rule` at
+`35256252b6a3` (wire #104): wire main with `DispatchParamsV1.full_walk_height`
+and `DispatchRecordV1.walk_rule`. go.mod pins the same commit; it is not a
+release tag. Move both to wire main once #104 is merged.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 
