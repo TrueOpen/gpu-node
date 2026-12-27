@@ -21,9 +21,9 @@ const (
 	// maxUnpaidInBlock bounds the transactions of one Submit that were in a block unpaid and are
 	// not counted as attempts.
 	maxUnpaidInBlock = 3
-	// maxNotDueWaits bounds the polls before a message the node would not run is paid for anyway:
-	// the node may be behind the chain.
-	maxNotDueWaits = 5
+	// maxNotDuePolls is how often a message the node would not run is tried again at
+	// PollInterval, for a node just behind the chain, before the pause is FundsWait.
+	maxNotDuePolls = 5
 )
 
 // errTxUnpaid is an errTxDead that was in a block and whose fee was refused there.
@@ -47,9 +47,12 @@ func unpaid(code uint32, log string) bool {
 	return false
 }
 
-// mayWaitForFunds reports whether a message whose signer cannot pay is tried once more after
-// waits waits.
-func (b *Broadcaster) mayWaitForFunds(req Request, waits int) bool {
+// mayWait reports whether a protocol message whose fee was refused is tried once more after waits
+// waits: the chain may take it free again, or its signer may be able to pay by then.
+func (b *Broadcaster) mayWait(req Request, waits int) bool {
+	if req.CallerRetries || !ProtocolFeeExempt(req.Kind) {
+		return false
+	}
 	return req.DeadlineHeight != 0 && b.cfg.Heights != nil || waits < maxUndatedFundsWaits
 }
 

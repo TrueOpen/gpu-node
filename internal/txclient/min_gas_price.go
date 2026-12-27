@@ -65,12 +65,13 @@ func (c *CosmosHTTPClient) ChainGasPrice(ctx context.Context, denom string) (*bi
 	return new(big.Rat), true
 }
 
-// ExpireGasPrice makes the next ChainGasPrice read the price again, still at most every
-// minGasPriceRetry.
+// ExpireGasPrice makes the next ChainGasPrice read the price again, however recent the last read
+// is: a transaction was just refused for its fee. If that read fails, the price is not known until
+// one succeeds, and the amount in the refusal is followed.
 func (c *CosmosHTTPClient) ExpireGasPrice() {
 	c.gasPrice.mu.Lock()
 	defer c.gasPrice.mu.Unlock()
-	c.gasPrice.readAt = time.Time{}
+	c.gasPrice.triedAt, c.gasPrice.known = time.Time{}, false
 }
 
 // ParseMinGasPrices parses a minimum-gas-prices string ("0.005uusdc,0.1stake", "" for none) into

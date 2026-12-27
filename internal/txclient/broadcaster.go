@@ -370,6 +370,10 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 	pinned, pinnedAt, release := false, uint64(0), func() {}
 	unpin := func() { release(); pinned, release = false, func() {} }
 	defer func() { unpin() }()
+	refuse := func(obs Observation, reason string) (Observation, error) {
+		obs.Rejected, obs.Status = true, LifecycleRejected
+		return obs, b.record(ctx, req, obs, LifecycleRejected, 0, reason)
+	}
 	for attempt := 0; attempt < b.cfg.MaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return Observation{}, err
@@ -603,15 +607,22 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				}
 			}
 			continue
-		case result.Code == CodeInsufficientFee && exempt && notDueWaits < maxNotDueWaits && b.executionFails(ctx, signed):
+		case result.Code == CodeInsufficientFee && exempt && b.executionFails(ctx, signed):
 			// The node would not run the message either: it is behind the chain, or the message is
-			// not due yet or no longer. Paying would not change that, so look again first.
+			// not due yet or no longer. Paying would not change that, so it is not paid for.
+			if !b.mayWait(req, notDueWaits) {
+				return refuse(obs, result.Log)
+			}
+			pause := b.cfg.PollInterval
+			if notDueWaits >= maxNotDuePolls {
+				pause = b.cfg.FundsWait
+			}
 			notDueWaits++
-			attempt--
+			attempt = -1
 			lastRejected = obs
 			sequence = 0
 			turn.give()
-			if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
+			if err := waitPoll(ctx, pause); err != nil {
 				return obs, err
 			}
 			continue
@@ -631,11 +642,12 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			// within the cap. CheckTx refused it, so the sequence is unused.
 			lastRejected = obs
 			continue
-		case unpaid(result.Code, result.Log) && result.Code == CodeInsufficientFunds && ProtocolFeeExempt(req.Kind) && b.mayWaitForFunds(req, fundsWaits):
-			// The signer cannot pay. The chain may take the message free again, or the account may
-			// be funded, before its window closes (timeoutFor ends the wait then).
+		case unpaid(result.Code, result.Log) && b.mayWait(req, fundsWaits):
+			// The signer cannot pay, or the node asks for more than the price it reports, which
+			// just changed. The chain may take the message free again, or the fee may be paid,
+			// before its window closes (timeoutFor ends the wait then).
 			if fundsWaits == 0 {
-				slog.Error("the signer's balance does not cover the transaction fee; waiting to send the protocol message again",
+				slog.Error("the transaction fee was refused; waiting to send the protocol message again",
 					"kind", string(req.Kind), "task_id", req.TaskID, "signer", address, "fee", signReq.Fee.Amount, "denom", signReq.Fee.Denom, "log", result.Log)
 			}
 			fundsWaits++
@@ -673,12 +685,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				// Neither signature is taken: the sequence is for the transactions after it.
 				account.settle(sequence, 0)
 			}
-			obs.Rejected = true
-			obs.Status = LifecycleRejected
-			if err := b.record(ctx, req, obs, LifecycleRejected, 0, result.Log); err != nil {
-				return obs, err
-			}
-			return obs, nil
+			return refuse(obs, result.Log)
 		}
 	}
 	if lastRejected.RejectReason == "" {

@@ -193,3 +193,44 @@ func TestZeroFeeMessageNotDueYetIsNotPaidFor(t *testing.T) {
 		t.Fatalf("Submit = %+v, %v after %d broadcasts; want the third, free", obs, err, len(rpc.broadcasts))
 	}
 }
+
+// A caller that sends again itself is not held up by a refusal that may pass.
+func TestARefusalIsReturnedAtOnceToACallerThatRetries(t *testing.T) {
+	submit := func(rpc RPC) (Observation, error) {
+		b := NewBroadcaster(BroadcasterConfig{ChainID: "chain-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000, FeeDenom: "uusdc",
+			GasLimit: 400_000, FundsWait: time.Hour, PollInterval: time.Hour, Signer: &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")},
+			RPC: rpc, Confirmer: confirmAlways()})
+		req := feeRequest(t, MsgSubmitVerifyCommit, 1_000_000)
+		req.CallerRetries = true
+		return b.Submit(context.Background(), req)
+	}
+	priced := func(results ...BroadcastResult) *pricedRPC {
+		return &pricedRPC{price: big.NewRat(1, 200), known: true, simulatingRPC: &simulatingRPC{used: 150_000,
+			scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7}, results: results}}}
+	}
+	noFee := BroadcastResult{Code: CodeInsufficientFee, Log: "insufficient fees; got:  required: 2000uusdc: insufficient fee"}
+
+	noFunds := priced(noFee, BroadcastResult{Code: CodeInsufficientFunds, Log: "spendable balance 0uusdc is smaller than 2000uusdc: insufficient funds"})
+	if obs, err := submit(noFunds); err != nil || !obs.Rejected || len(noFunds.broadcasts) != 2 {
+		t.Fatalf("no funds: Submit = %+v, %v after %d broadcasts", obs, err, len(noFunds.broadcasts))
+	}
+	notDue := &failingSimulationRPC{first: 100, pricedRPC: priced(noFee)}
+	if obs, err := submit(notDue); err != nil || !obs.Rejected || obs.Fee.Amount != 0 || len(notDue.broadcasts) != 1 {
+		t.Fatalf("not due: Submit = %+v, %v after %d broadcasts", obs, err, len(notDue.broadcasts))
+	}
+}
+
+// While the node asks for more than the price it reports, a protocol message is tried again.
+func TestProtocolMessageOutlastsAPriceChange(t *testing.T) {
+	refusal := BroadcastResult{Code: CodeInsufficientFee, Log: "insufficient fees; got: 1uusdc required: 900000uusdc: insufficient fee"}
+	rpc := &pricedRPC{price: big.NewRat(1, 200), known: true, simulatingRPC: &simulatingRPC{used: 150_000,
+		scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
+			results: []BroadcastResult{refusal, refusal, refusal, refusal, {Code: CodeOK, TxHash: "0xpaid"}}}}}
+	b := NewBroadcaster(BroadcasterConfig{ChainID: "chain-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000, FeeDenom: "uusdc",
+		GasLimit: 400_000, FundsWait: time.Nanosecond, Signer: &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")},
+		RPC: rpc, Confirmer: confirmAlways()})
+	obs, err := b.Submit(context.Background(), feeRequest(t, MsgSubmitVerifyResult, 1_000_000))
+	if err != nil || obs.Rejected || len(rpc.broadcasts) != 5 {
+		t.Fatalf("Submit = %+v, %v after %d broadcasts", obs, err, len(rpc.broadcasts))
+	}
+}
