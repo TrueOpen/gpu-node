@@ -207,6 +207,9 @@ type DispatcherConfig struct {
 	ChainPause *ChainPause
 	// AuditOnly is a node with no model service: every offer is refused.
 	AuditOnly bool
+	// UnrecordedDeliveryLimitOff turns off the bound on output delivered
+	// ahead of the order's record (dispatch_unrecorded.go).
+	UnrecordedDeliveryLimitOff bool
 	// Diffusion serves image and video profiles (nil: an offer for one is
 	// refused PROFILE_UNAVAILABLE).
 	Diffusion *DiffusionWorker
@@ -286,6 +289,8 @@ type Dispatcher struct {
 	gcCursor        layout.StoredHash
 	// liab holds the task liability of accepted tickets the chain has not recorded yet (D9).
 	liab *acceptedLiabilities
+	// unrecorded bounds the output delivered ahead of the record; nil when off.
+	unrecorded *unrecordedLimit
 
 	// roomMu makes the release of a task's audit material room one step
 	// against the Reserve of an offer and the storing of a receipt
@@ -402,6 +407,12 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if err := d.recoverAcceptedLiabilities(ctx); err != nil {
 		return nil, fmt.Errorf("dispatcher: recover accepted liabilities: %w", err)
+	}
+	if !cfg.UnrecordedDeliveryLimitOff {
+		var err error
+		if d.unrecorded, err = openUnrecordedLimit(ctx, cfg.Store, cfg.Now, cfg.Logger); err != nil {
+			return nil, fmt.Errorf("dispatcher: %w", err)
+		}
 	}
 	if err := d.recoverLeases(ctx); err != nil {
 		return nil, err
@@ -584,6 +595,7 @@ func (d *Dispatcher) releaseWith(ctx context.Context, rec layout.DispatchRecord,
 	}
 	d.releaseMaterialRoom(ctx, rec.TaskID, false)
 	d.forgetDeadline(rec.TicketHash)
+	d.unrecorded.drop(rec.TicketHash)
 	d.cfg.Logger.Info("dispatch ticket released", "builder", rec.Builder, "ticket", rec.TicketHash.String(), "state", state, "why", why)
 	return nil
 }

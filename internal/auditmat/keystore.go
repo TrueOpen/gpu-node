@@ -87,6 +87,8 @@ type KeyStore struct {
 	// still be sampled (C4 code audit round 2 N5); reserved is their sum.
 	reservations map[[32]byte]Reservation
 	reserved     int64
+	// disk is the copy a reboot leaves; nil when there is none.
+	disk *DiskCopy
 }
 
 // Reservation is the room held for one accepted order's audit material until
@@ -149,6 +151,12 @@ func OpenKeyStore(dir string, allowNonRAMFS bool) (*KeyStore, error) {
 // OpenKeyStoreWithLimits opens the key directory and measures what it already
 // holds (material retained across a restart counts against the limits).
 func OpenKeyStoreWithLimits(dir string, allowNonRAMFS bool, limits Limits) (*KeyStore, error) {
+	return OpenKeyStoreWithDisk(dir, allowNonRAMFS, limits, nil)
+}
+
+// OpenKeyStoreWithDisk also reads back what the disk copy holds and keeps it
+// up to date from then on.
+func OpenKeyStoreWithDisk(dir string, allowNonRAMFS bool, limits Limits, disk *DiskCopy) (*KeyStore, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("auditmat: key directory is required")
 	}
@@ -166,7 +174,10 @@ func OpenKeyStoreWithLimits(dir string, allowNonRAMFS bool, limits Limits) (*Key
 	if limits.BrakeBPS == 0 || limits.BrakeBPS > 10_000 {
 		limits.BrakeBPS = DefaultBrakeBPS
 	}
-	ks := &KeyStore{dir: dir, limits: limits, sizes: map[[32]byte]int64{}, reservations: map[[32]byte]Reservation{}}
+	if disk != nil {
+		disk.restore(dir)
+	}
+	ks := &KeyStore{dir: dir, limits: limits, disk: disk, sizes: map[[32]byte]int64{}, reservations: map[[32]byte]Reservation{}}
 	if err := ks.measure(); err != nil {
 		return nil, err
 	}
@@ -435,6 +446,7 @@ func (s *KeyStore) PutReceipt(taskID, fp [32]byte, raw []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.brakeAfter()
+	defer s.toDisk(taskID)
 	return s.writeAccounted(taskID, fpName(fp)+".receipt", raw)
 }
 
@@ -506,6 +518,9 @@ func (s *KeyStore) Destroy(taskID [32]byte) error {
 	defer s.mu.Unlock()
 	if err := s.unreserveLocked(taskID); err != nil {
 		return err
+	}
+	if s.disk != nil {
+		defer s.disk.queue(diskJob{task: taskID, remove: true, done: make(chan struct{})})
 	}
 	dir := s.taskDir(taskID)
 	entries, err := os.ReadDir(dir)
@@ -644,8 +659,31 @@ func (s *KeyStore) phaseMaterial(chainID string, taskID [32]byte, match func(str
 // that makes PhaseMaterial find them. Nothing is uploaded before it returns,
 // so a crash in between leaves at most an unused key that is destroyed with
 // the task. It refuses with ErrCapacity when the material would not fit the
-// limits; nothing retained is evicted.
+// limits; nothing retained is evicted. With a disk copy it returns once the
+// material is on disk too, or the disk has had its time.
 func (s *KeyStore) PreparePhase(chainID string, taskID [32]byte, phase string, key auditmaterial.Key, envelope []byte) ([32]byte, error) {
+	fp, err := s.preparePhase(chainID, taskID, phase, key, envelope)
+	if err == nil && s.disk != nil {
+		s.disk.await(s.disk.sync(taskID))
+	}
+	return fp, err
+}
+
+// toDisk copies the task to disk without waiting for it.
+func (s *KeyStore) toDisk(taskID [32]byte) {
+	if s.disk != nil {
+		s.disk.sync(taskID)
+	}
+}
+
+// RetryDisk tries again to copy to disk, or to remove from it, what failed.
+func (s *KeyStore) RetryDisk() {
+	if s.disk != nil {
+		s.disk.retry()
+	}
+}
+
+func (s *KeyStore) preparePhase(chainID string, taskID [32]byte, phase string, key auditmaterial.Key, envelope []byte) ([32]byte, error) {
 	fp := auditmaterial.Fingerprint(chainID, taskID, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -891,5 +929,6 @@ func (s *KeyStore) UpdateTaskState(taskID [32]byte, update func(*TaskState) bool
 		return err
 	}
 	defer s.brakeAfter()
+	defer s.toDisk(taskID)
 	return s.writeAccounted(taskID, taskStateName, raw)
 }

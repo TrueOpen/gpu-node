@@ -25,6 +25,9 @@ const (
 	// MsgSubmitSignedMaterialReceipt is the Worker's V1 material self-rescue
 	// (C4): it carries the Task Builder's signed receipt unchanged.
 	MsgSubmitSignedMaterialReceipt Kind = "/task.v1.MsgSubmitSignedMaterialReceipt"
+	// MsgRegisterAuditMaterial registers the bundle this Worker committed to
+	// without a Task Builder (material_lock_rule 1).
+	MsgRegisterAuditMaterial Kind = "/task.v1.MsgRegisterAuditMaterial"
 )
 
 var dispatchKinds = map[Kind]func() proto.Message{
@@ -33,6 +36,7 @@ var dispatchKinds = map[Kind]func() proto.Message{
 	MsgChallengeDispatchDraw:           func() proto.Message { return &taskv1.MsgChallengeDispatchDraw{} },
 	MsgReportDispatchRosterUnavailable: func() proto.Message { return &taskv1.MsgReportDispatchRosterUnavailable{} },
 	MsgSubmitSignedMaterialReceipt:     func() proto.Message { return &taskv1.MsgSubmitSignedMaterialReceipt{} },
+	MsgRegisterAuditMaterial:           func() proto.Message { return &taskv1.MsgRegisterAuditMaterial{} },
 }
 
 func isDispatchKind(k Kind) bool { _, ok := dispatchKinds[k]; return ok }
@@ -101,6 +105,12 @@ func validateDispatchMessage(kind Kind, msg proto.Message) error {
 		if m.GetSubmitterAddress() == "" || r == nil || len(r.GetTaskId()) != 32 || len(r.GetMaterialBundleHash()) != 32 ||
 			len(r.GetAuditKeyFingerprint()) != 32 || len(r.GetBuilderServiceSignature()) != 64 || r.GetBuilderOperatorAddress() == "" {
 			return fmt.Errorf("material self-rescue needs submitter_address and a complete signed receipt")
+		}
+		return nil
+	case *taskv1.MsgRegisterAuditMaterial:
+		if m.GetSubmitterAddress() == "" || len(m.GetTaskId()) != 32 || len(m.GetMaterialBundleHash()) != 32 ||
+			len(m.GetAuditKeyFingerprint()) != 32 || m.GetMaterialSizeBytes() == 0 {
+			return fmt.Errorf("material registration needs submitter_address, task_id, bundle hash, size and key fingerprint")
 		}
 		return nil
 	}

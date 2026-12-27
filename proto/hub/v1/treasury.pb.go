@@ -155,8 +155,9 @@ func (TreasurySourceKind) EnumDescriptor() ([]byte, []int) {
 // TreasuryState is the protocol treasury balance and its monotonic version.
 //
 // V1 has no maintenance-rate controller and no automatic infrastructure
-// reward: the wire API restricts Treasury outflow to x/gov approved
-// typed TreasurySpend items, and unspent budget simply stays here. The
+// reward: the wire API restricts Treasury outflow to governance, through typed
+// TreasurySpend items or, from Hub parameter schema version 4 on,
+// MsgTreasurySpend. Unspent budget simply stays here. The
 // block-end invariant of this contract requires this balance to equal the treasury
 // module account balance.
 // TreasuryState defines the TreasuryState wire type.
@@ -666,6 +667,162 @@ func (x *TreasurySpendEpochCleanupCursorState) GetDeletedCount() uint64 {
 	return 0
 }
 
+// TreasurySpendRecordState is one executed MsgTreasurySpend (key sequence).
+type TreasurySpendRecordState struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Sequence             uint64                 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	RecipientAddress     string                 `protobuf:"bytes,2,opt,name=recipient_address,json=recipientAddress,proto3" json:"recipient_address,omitempty"`
+	Amount               *v1.Amount             `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	PurposeCode          TreasuryPurposeCode    `protobuf:"varint,4,opt,name=purpose_code,json=purposeCode,proto3,enum=hub.v1.TreasuryPurposeCode" json:"purpose_code,omitempty"`
+	Memo                 string                 `protobuf:"bytes,5,opt,name=memo,proto3" json:"memo,omitempty"`
+	SpendYear            uint64                 `protobuf:"varint,6,opt,name=spend_year,json=spendYear,proto3" json:"spend_year,omitempty"`
+	ExecutedHeight       uint64                 `protobuf:"varint,7,opt,name=executed_height,json=executedHeight,proto3" json:"executed_height,omitempty"`
+	TreasuryVersionAfter uint64                 `protobuf:"varint,8,opt,name=treasury_version_after,json=treasuryVersionAfter,proto3" json:"treasury_version_after,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *TreasurySpendRecordState) Reset() {
+	*x = TreasurySpendRecordState{}
+	mi := &file_hub_v1_treasury_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreasurySpendRecordState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreasurySpendRecordState) ProtoMessage() {}
+
+func (x *TreasurySpendRecordState) ProtoReflect() protoreflect.Message {
+	mi := &file_hub_v1_treasury_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreasurySpendRecordState.ProtoReflect.Descriptor instead.
+func (*TreasurySpendRecordState) Descriptor() ([]byte, []int) {
+	return file_hub_v1_treasury_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *TreasurySpendRecordState) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *TreasurySpendRecordState) GetRecipientAddress() string {
+	if x != nil {
+		return x.RecipientAddress
+	}
+	return ""
+}
+
+func (x *TreasurySpendRecordState) GetAmount() *v1.Amount {
+	if x != nil {
+		return x.Amount
+	}
+	return nil
+}
+
+func (x *TreasurySpendRecordState) GetPurposeCode() TreasuryPurposeCode {
+	if x != nil {
+		return x.PurposeCode
+	}
+	return TreasuryPurposeCode_TREASURY_PURPOSE_CODE_UNSPECIFIED
+}
+
+func (x *TreasurySpendRecordState) GetMemo() string {
+	if x != nil {
+		return x.Memo
+	}
+	return ""
+}
+
+func (x *TreasurySpendRecordState) GetSpendYear() uint64 {
+	if x != nil {
+		return x.SpendYear
+	}
+	return 0
+}
+
+func (x *TreasurySpendRecordState) GetExecutedHeight() uint64 {
+	if x != nil {
+		return x.ExecutedHeight
+	}
+	return 0
+}
+
+func (x *TreasurySpendRecordState) GetTreasuryVersionAfter() uint64 {
+	if x != nil {
+		return x.TreasuryVersionAfter
+	}
+	return 0
+}
+
+// TreasurySpendYearState sums what MsgTreasurySpend paid in the current spend
+// year. It restarts from zero in a new year.
+type TreasurySpendYearState struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// floor((UTC day - genesis UTC day) / 365).
+	SpendYear     uint64     `protobuf:"varint,1,opt,name=spend_year,json=spendYear,proto3" json:"spend_year,omitempty"`
+	SpentAmount   *v1.Amount `protobuf:"bytes,2,opt,name=spent_amount,json=spentAmount,proto3" json:"spent_amount,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TreasurySpendYearState) Reset() {
+	*x = TreasurySpendYearState{}
+	mi := &file_hub_v1_treasury_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreasurySpendYearState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreasurySpendYearState) ProtoMessage() {}
+
+func (x *TreasurySpendYearState) ProtoReflect() protoreflect.Message {
+	mi := &file_hub_v1_treasury_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreasurySpendYearState.ProtoReflect.Descriptor instead.
+func (*TreasurySpendYearState) Descriptor() ([]byte, []int) {
+	return file_hub_v1_treasury_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *TreasurySpendYearState) GetSpendYear() uint64 {
+	if x != nil {
+		return x.SpendYear
+	}
+	return 0
+}
+
+func (x *TreasurySpendYearState) GetSpentAmount() *v1.Amount {
+	if x != nil {
+		return x.SpentAmount
+	}
+	return nil
+}
+
 // ExecuteTreasurySpendV1 is the internal typed governance action of
 // the wire API. It is NOT a Tx Msg: it has no
 // cosmos.msg.v1.signer, no Tx RPC, no AutoCLI entry and no permissionless
@@ -693,7 +850,7 @@ type ExecuteTreasurySpendV1 struct {
 
 func (x *ExecuteTreasurySpendV1) Reset() {
 	*x = ExecuteTreasurySpendV1{}
-	mi := &file_hub_v1_treasury_proto_msgTypes[7]
+	mi := &file_hub_v1_treasury_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -705,7 +862,7 @@ func (x *ExecuteTreasurySpendV1) String() string {
 func (*ExecuteTreasurySpendV1) ProtoMessage() {}
 
 func (x *ExecuteTreasurySpendV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_treasury_proto_msgTypes[7]
+	mi := &file_hub_v1_treasury_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -718,7 +875,7 @@ func (x *ExecuteTreasurySpendV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecuteTreasurySpendV1.ProtoReflect.Descriptor instead.
 func (*ExecuteTreasurySpendV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_treasury_proto_rawDescGZIP(), []int{7}
+	return file_hub_v1_treasury_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ExecuteTreasurySpendV1) GetProposalId() uint64 {
@@ -816,7 +973,21 @@ const file_hub_v1_treasury_proto_rawDesc = "" +
 	"\x16last_recipient_address\x18\x03 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringH\x00R\x14lastRecipientAddress\x88\x01\x01\x12#\n" +
 	"\rvisited_count\x18\x04 \x01(\x04R\fvisitedCount\x12#\n" +
 	"\rdeleted_count\x18\x05 \x01(\x04R\fdeletedCountB\x19\n" +
-	"\x17_last_recipient_address\"\xd2\x02\n" +
+	"\x17_last_recipient_address\"\x80\x03\n" +
+	"\x18TreasurySpendRecordState\x12\x1a\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12E\n" +
+	"\x11recipient_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x10recipientAddress\x12/\n" +
+	"\x06amount\x18\x03 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\x12>\n" +
+	"\fpurpose_code\x18\x04 \x01(\x0e2\x1b.hub.v1.TreasuryPurposeCodeR\vpurposeCode\x12\x12\n" +
+	"\x04memo\x18\x05 \x01(\tR\x04memo\x12\x1d\n" +
+	"\n" +
+	"spend_year\x18\x06 \x01(\x04R\tspendYear\x12'\n" +
+	"\x0fexecuted_height\x18\a \x01(\x04R\x0eexecutedHeight\x124\n" +
+	"\x16treasury_version_after\x18\b \x01(\x04R\x14treasuryVersionAfter\"s\n" +
+	"\x16TreasurySpendYearState\x12\x1d\n" +
+	"\n" +
+	"spend_year\x18\x01 \x01(\x04R\tspendYear\x12:\n" +
+	"\fspent_amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vspentAmount\"\xd2\x02\n" +
 	"\x16ExecuteTreasurySpendV1\x12\x1f\n" +
 	"\vproposal_id\x18\x01 \x01(\x04R\n" +
 	"proposalId\x12\x1d\n" +
@@ -851,7 +1022,7 @@ func file_hub_v1_treasury_proto_rawDescGZIP() []byte {
 }
 
 var file_hub_v1_treasury_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_hub_v1_treasury_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_hub_v1_treasury_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_hub_v1_treasury_proto_goTypes = []any{
 	(TreasuryPurposeCode)(0),                     // 0: hub.v1.TreasuryPurposeCode
 	(TreasurySourceKind)(0),                      // 1: hub.v1.TreasurySourceKind
@@ -862,24 +1033,29 @@ var file_hub_v1_treasury_proto_goTypes = []any{
 	(*TreasurySpendEpochState)(nil),              // 6: hub.v1.TreasurySpendEpochState
 	(*TreasurySpendRecipientEpochState)(nil),     // 7: hub.v1.TreasurySpendRecipientEpochState
 	(*TreasurySpendEpochCleanupCursorState)(nil), // 8: hub.v1.TreasurySpendEpochCleanupCursorState
-	(*ExecuteTreasurySpendV1)(nil),               // 9: hub.v1.ExecuteTreasurySpendV1
-	(*v1.Amount)(nil),                            // 10: shared.v1.Amount
+	(*TreasurySpendRecordState)(nil),             // 9: hub.v1.TreasurySpendRecordState
+	(*TreasurySpendYearState)(nil),               // 10: hub.v1.TreasurySpendYearState
+	(*ExecuteTreasurySpendV1)(nil),               // 11: hub.v1.ExecuteTreasurySpendV1
+	(*v1.Amount)(nil),                            // 12: shared.v1.Amount
 }
 var file_hub_v1_treasury_proto_depIdxs = []int32{
-	10, // 0: hub.v1.TreasuryState.balance:type_name -> shared.v1.Amount
-	10, // 1: hub.v1.SecurityFundState.balance:type_name -> shared.v1.Amount
-	10, // 2: hub.v1.TreasurySpendReceiptState.amount:type_name -> shared.v1.Amount
+	12, // 0: hub.v1.TreasuryState.balance:type_name -> shared.v1.Amount
+	12, // 1: hub.v1.SecurityFundState.balance:type_name -> shared.v1.Amount
+	12, // 2: hub.v1.TreasurySpendReceiptState.amount:type_name -> shared.v1.Amount
 	0,  // 3: hub.v1.TreasurySpendReceiptState.purpose_code:type_name -> hub.v1.TreasuryPurposeCode
-	10, // 4: hub.v1.TreasurySpendProposalState.spent_amount:type_name -> shared.v1.Amount
-	10, // 5: hub.v1.TreasurySpendEpochState.spent_amount:type_name -> shared.v1.Amount
-	10, // 6: hub.v1.TreasurySpendRecipientEpochState.spent_amount:type_name -> shared.v1.Amount
-	10, // 7: hub.v1.ExecuteTreasurySpendV1.amount:type_name -> shared.v1.Amount
-	0,  // 8: hub.v1.ExecuteTreasurySpendV1.purpose_code:type_name -> hub.v1.TreasuryPurposeCode
-	9,  // [9:9] is the sub-list for method output_type
-	9,  // [9:9] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	12, // 4: hub.v1.TreasurySpendProposalState.spent_amount:type_name -> shared.v1.Amount
+	12, // 5: hub.v1.TreasurySpendEpochState.spent_amount:type_name -> shared.v1.Amount
+	12, // 6: hub.v1.TreasurySpendRecipientEpochState.spent_amount:type_name -> shared.v1.Amount
+	12, // 7: hub.v1.TreasurySpendRecordState.amount:type_name -> shared.v1.Amount
+	0,  // 8: hub.v1.TreasurySpendRecordState.purpose_code:type_name -> hub.v1.TreasuryPurposeCode
+	12, // 9: hub.v1.TreasurySpendYearState.spent_amount:type_name -> shared.v1.Amount
+	12, // 10: hub.v1.ExecuteTreasurySpendV1.amount:type_name -> shared.v1.Amount
+	0,  // 11: hub.v1.ExecuteTreasurySpendV1.purpose_code:type_name -> hub.v1.TreasuryPurposeCode
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_treasury_proto_init() }
@@ -894,7 +1070,7 @@ func file_hub_v1_treasury_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hub_v1_treasury_proto_rawDesc), len(file_hub_v1_treasury_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -162,7 +162,7 @@ func TestServiceDescriptorRefusesUnknownEndpointKind(t *testing.T) {
 // would let a Builder publish a redirect Cortex never notices.
 func TestServiceDescriptorRefusesUnknownKindEvenBesideAUsableEndpoint(t *testing.T) {
 	unknown := &hubv1.ServiceEndpointV1{
-		EndpointKind:    hubv1.ServiceEndpointKind(4),
+		EndpointKind:    hubv1.ServiceEndpointKind(9),
 		Uri:             "https://mystery.builder.example.org",
 		ProtocolVersion: "v1",
 	}

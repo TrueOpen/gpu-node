@@ -308,21 +308,36 @@ const (
 	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT SettlementItemKindV1 = 8
 	// The refund, which stays in the session balance of the session owner.
 	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_REFUND SettlementItemKindV1 = 9
+	// Kinds 10-13 are fee rule 5 only. The gateway fee, to gateway_fee_payee.
+	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE SettlementItemKindV1 = 10
+	// The validator fee, credited to the validators' cash pool of emission.v1 in
+	// the block the task settles; it does not wait for the daily rewards. No
+	// beneficiary.
+	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE SettlementItemKindV1 = 11
+	// The treasury part of the protocol fee. No beneficiary.
+	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE SettlementItemKindV1 = 12
+	// The verify share that no payout of this task used, sent to the audit pool.
+	// No beneficiary.
+	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL SettlementItemKindV1 = 13
 )
 
 // Enum value maps for SettlementItemKindV1.
 var (
 	SettlementItemKindV1_name = map[int32]string{
-		0: "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
-		1: "SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE",
-		2: "SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE",
-		3: "SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE",
-		4: "SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE",
-		5: "SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE",
-		6: "SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT",
-		7: "SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE",
-		8: "SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT",
-		9: "SETTLEMENT_ITEM_KIND_V1_REFUND",
+		0:  "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
+		1:  "SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE",
+		2:  "SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE",
+		3:  "SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE",
+		4:  "SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE",
+		5:  "SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE",
+		6:  "SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT",
+		7:  "SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE",
+		8:  "SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT",
+		9:  "SETTLEMENT_ITEM_KIND_V1_REFUND",
+		10: "SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE",
+		11: "SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE",
+		12: "SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE",
+		13: "SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL",
 	}
 	SettlementItemKindV1_value = map[string]int32{
 		"SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED":         0,
@@ -335,6 +350,10 @@ var (
 		"SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE":         7,
 		"SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT":         8,
 		"SETTLEMENT_ITEM_KIND_V1_REFUND":              9,
+		"SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE":         10,
+		"SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE":       11,
+		"SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE":        12,
+		"SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL":         13,
 	}
 )
 
@@ -960,7 +979,27 @@ func (x *TaskGasReimbursementV1) GetAcceptedHeight() uint64 {
 // A fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,
 // and fields 20-28 must be zero or empty. A fee rule 3 plan commits under
 // TRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and
-// both payees must be present.
+// both payees must be present. Fields 29-42 must be zero or empty in both.
+//
+// A fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19
+// followed by fields 29-42, and fields 20-28 must be zero or empty. There,
+// compute_amount is G, the net compute amount the buyer owes, and in_quota_amount
+// is q, its part inside the channel quota:
+//
+//	verify share      V = floor(G * verify_share_bps / 10000)
+//	worker_gross        = worker_net = G - V
+//	protocol_fee        = floor(q * fee_in_quota_bps / 10000) +
+//	                      floor((G - q) * fee_over_quota_bps / 10000)
+//	validator_fee       = min(floor(G * validator_fee_bps / 10000), protocol_fee)
+//	gateway_fee         = min(floor(G * gateway_fee_bps / 10000),
+//	                          protocol_fee - validator_fee)
+//	treasury_fee        = protocol_fee - gateway_fee - validator_fee
+//	verify_pool_amount  = V - the gross of every verifier payout
+//
+// worker_maintenance, maintenance_fee and every payout maintenance are zero, and
+// G + protocol_fee + the reimbursed gas + refund_amount equals
+// original_reserved_amount. A task that is refunded in full has G = 0 and pays
+// no protocol fee.
 // SettlementPlanV1 defines the SettlementPlanV1 wire type.
 type SettlementPlanV1 struct {
 	state                  protoimpl.MessageState    `protogen:"open.v1"`
@@ -1006,8 +1045,25 @@ type SettlementPlanV1 struct {
 	ModelRevenueBps   uint32     `protobuf:"varint,26,opt,name=model_revenue_bps,json=modelRevenueBps,proto3" json:"model_revenue_bps,omitempty"`
 	ModelRevenuePayee string     `protobuf:"bytes,27,opt,name=model_revenue_payee,json=modelRevenuePayee,proto3" json:"model_revenue_payee,omitempty"`
 	ModelRevenue      *v1.Amount `protobuf:"bytes,28,opt,name=model_revenue,json=modelRevenue,proto3" json:"model_revenue,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Fields 29-42 belong to fee rule 5. The rates, the gateway, the channel and
+	// the day are the admission snapshots.
+	ComputeAmount    *v1.Amount `protobuf:"bytes,29,opt,name=compute_amount,json=computeAmount,proto3" json:"compute_amount,omitempty"`
+	InQuotaAmount    *v1.Amount `protobuf:"bytes,30,opt,name=in_quota_amount,json=inQuotaAmount,proto3" json:"in_quota_amount,omitempty"`
+	FeeInQuotaBps    uint32     `protobuf:"varint,31,opt,name=fee_in_quota_bps,json=feeInQuotaBps,proto3" json:"fee_in_quota_bps,omitempty"`
+	FeeOverQuotaBps  uint32     `protobuf:"varint,32,opt,name=fee_over_quota_bps,json=feeOverQuotaBps,proto3" json:"fee_over_quota_bps,omitempty"`
+	ProtocolFee      *v1.Amount `protobuf:"bytes,33,opt,name=protocol_fee,json=protocolFee,proto3" json:"protocol_fee,omitempty"`
+	GatewayFeeBps    uint32     `protobuf:"varint,34,opt,name=gateway_fee_bps,json=gatewayFeeBps,proto3" json:"gateway_fee_bps,omitempty"`
+	GatewayFeePayee  string     `protobuf:"bytes,35,opt,name=gateway_fee_payee,json=gatewayFeePayee,proto3" json:"gateway_fee_payee,omitempty"`
+	GatewayFee       *v1.Amount `protobuf:"bytes,36,opt,name=gateway_fee,json=gatewayFee,proto3" json:"gateway_fee,omitempty"`
+	ValidatorFeeBps  uint32     `protobuf:"varint,37,opt,name=validator_fee_bps,json=validatorFeeBps,proto3" json:"validator_fee_bps,omitempty"`
+	ValidatorFee     *v1.Amount `protobuf:"bytes,38,opt,name=validator_fee,json=validatorFee,proto3" json:"validator_fee,omitempty"`
+	TreasuryFee      *v1.Amount `protobuf:"bytes,39,opt,name=treasury_fee,json=treasuryFee,proto3" json:"treasury_fee,omitempty"`
+	VerifyShareBps   uint32     `protobuf:"varint,40,opt,name=verify_share_bps,json=verifyShareBps,proto3" json:"verify_share_bps,omitempty"`
+	VerifyPoolAmount *v1.Amount `protobuf:"bytes,41,opt,name=verify_pool_amount,json=verifyPoolAmount,proto3" json:"verify_pool_amount,omitempty"`
+	// Channel whose quota was used; empty when the payer has none.
+	ChannelAddress string `protobuf:"bytes,42,opt,name=channel_address,json=channelAddress,proto3" json:"channel_address,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SettlementPlanV1) Reset() {
@@ -1236,12 +1292,111 @@ func (x *SettlementPlanV1) GetModelRevenue() *v1.Amount {
 	return nil
 }
 
+func (x *SettlementPlanV1) GetComputeAmount() *v1.Amount {
+	if x != nil {
+		return x.ComputeAmount
+	}
+	return nil
+}
+
+func (x *SettlementPlanV1) GetInQuotaAmount() *v1.Amount {
+	if x != nil {
+		return x.InQuotaAmount
+	}
+	return nil
+}
+
+func (x *SettlementPlanV1) GetFeeInQuotaBps() uint32 {
+	if x != nil {
+		return x.FeeInQuotaBps
+	}
+	return 0
+}
+
+func (x *SettlementPlanV1) GetFeeOverQuotaBps() uint32 {
+	if x != nil {
+		return x.FeeOverQuotaBps
+	}
+	return 0
+}
+
+func (x *SettlementPlanV1) GetProtocolFee() *v1.Amount {
+	if x != nil {
+		return x.ProtocolFee
+	}
+	return nil
+}
+
+func (x *SettlementPlanV1) GetGatewayFeeBps() uint32 {
+	if x != nil {
+		return x.GatewayFeeBps
+	}
+	return 0
+}
+
+func (x *SettlementPlanV1) GetGatewayFeePayee() string {
+	if x != nil {
+		return x.GatewayFeePayee
+	}
+	return ""
+}
+
+func (x *SettlementPlanV1) GetGatewayFee() *v1.Amount {
+	if x != nil {
+		return x.GatewayFee
+	}
+	return nil
+}
+
+func (x *SettlementPlanV1) GetValidatorFeeBps() uint32 {
+	if x != nil {
+		return x.ValidatorFeeBps
+	}
+	return 0
+}
+
+func (x *SettlementPlanV1) GetValidatorFee() *v1.Amount {
+	if x != nil {
+		return x.ValidatorFee
+	}
+	return nil
+}
+
+func (x *SettlementPlanV1) GetTreasuryFee() *v1.Amount {
+	if x != nil {
+		return x.TreasuryFee
+	}
+	return nil
+}
+
+func (x *SettlementPlanV1) GetVerifyShareBps() uint32 {
+	if x != nil {
+		return x.VerifyShareBps
+	}
+	return 0
+}
+
+func (x *SettlementPlanV1) GetVerifyPoolAmount() *v1.Amount {
+	if x != nil {
+		return x.VerifyPoolAmount
+	}
+	return nil
+}
+
+func (x *SettlementPlanV1) GetChannelAddress() string {
+	if x != nil {
+		return x.ChannelAddress
+	}
+	return ""
+}
+
 // SettlementItemV1 is one amount of a settled task. The list is a pure function
 // of the SettlementPlanV1, the Worker and session owner addresses and
 // TaskSettlementState.worker_net_held_for_batch; it is not committed by any
 // hash. Items with a zero amount are omitted, and the amounts sum to
 // original_reserved_amount. Under fee rule 2 only kinds 1, 3, 6, 7 and 9
-// appear: worker_net and maintenance_fee are not split.
+// appear: worker_net and maintenance_fee are not split. Under fee rule 5 only
+// kinds 1, 3, 6 and 9-13 appear, and kind 1 is the whole worker_net.
 //
 // QuerySettlement serves the list while the task's settlement row exists. Once
 // the task is compacted, EventTaskSettled.items is the record; an indexer that
@@ -1250,7 +1405,8 @@ func (x *SettlementPlanV1) GetModelRevenue() *v1.Amount {
 type SettlementItemV1 struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Kind  SettlementItemKindV1   `protobuf:"varint,1,opt,name=kind,proto3,enum=task.v1.SettlementItemKindV1" json:"kind,omitempty"`
-	// Empty for NETWORK_FEE and UNPAID_SEAT.
+	// Empty for NETWORK_FEE, UNPAID_SEAT, VALIDATOR_FEE, TREASURY_FEE and
+	// VERIFY_POOL.
 	Beneficiary string     `protobuf:"bytes,2,opt,name=beneficiary,proto3" json:"beneficiary,omitempty"`
 	Amount      *v1.Amount `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
 	// Set on the two Worker kinds when the Worker's net was held for its batch
@@ -1462,8 +1618,33 @@ type TaskSettlementState struct {
 	// QuerySettlement derive the same SettlementItemV1 list as the settled
 	// event. Rows written before the field existed read false.
 	WorkerNetHeldForBatch bool `protobuf:"varint,38,opt,name=worker_net_held_for_batch,json=workerNetHeldForBatch,proto3" json:"worker_net_held_for_batch,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Fields 39-52 copy SettlementPlanV1 fields 29-42; they are zero or empty
+	// under fee rules 2 and 3.
+	ComputeAmount    *v1.Amount `protobuf:"bytes,39,opt,name=compute_amount,json=computeAmount,proto3" json:"compute_amount,omitempty"`
+	InQuotaAmount    *v1.Amount `protobuf:"bytes,40,opt,name=in_quota_amount,json=inQuotaAmount,proto3" json:"in_quota_amount,omitempty"`
+	FeeInQuotaBps    uint32     `protobuf:"varint,41,opt,name=fee_in_quota_bps,json=feeInQuotaBps,proto3" json:"fee_in_quota_bps,omitempty"`
+	FeeOverQuotaBps  uint32     `protobuf:"varint,42,opt,name=fee_over_quota_bps,json=feeOverQuotaBps,proto3" json:"fee_over_quota_bps,omitempty"`
+	ProtocolFee      *v1.Amount `protobuf:"bytes,43,opt,name=protocol_fee,json=protocolFee,proto3" json:"protocol_fee,omitempty"`
+	GatewayFeeBps    uint32     `protobuf:"varint,44,opt,name=gateway_fee_bps,json=gatewayFeeBps,proto3" json:"gateway_fee_bps,omitempty"`
+	GatewayFeePayee  string     `protobuf:"bytes,45,opt,name=gateway_fee_payee,json=gatewayFeePayee,proto3" json:"gateway_fee_payee,omitempty"`
+	GatewayFee       *v1.Amount `protobuf:"bytes,46,opt,name=gateway_fee,json=gatewayFee,proto3" json:"gateway_fee,omitempty"`
+	ValidatorFeeBps  uint32     `protobuf:"varint,47,opt,name=validator_fee_bps,json=validatorFeeBps,proto3" json:"validator_fee_bps,omitempty"`
+	ValidatorFee     *v1.Amount `protobuf:"bytes,48,opt,name=validator_fee,json=validatorFee,proto3" json:"validator_fee,omitempty"`
+	TreasuryFee      *v1.Amount `protobuf:"bytes,49,opt,name=treasury_fee,json=treasuryFee,proto3" json:"treasury_fee,omitempty"`
+	VerifyShareBps   uint32     `protobuf:"varint,50,opt,name=verify_share_bps,json=verifyShareBps,proto3" json:"verify_share_bps,omitempty"`
+	VerifyPoolAmount *v1.Amount `protobuf:"bytes,51,opt,name=verify_pool_amount,json=verifyPoolAmount,proto3" json:"verify_pool_amount,omitempty"`
+	ChannelAddress   string     `protobuf:"bytes,52,opt,name=channel_address,json=channelAddress,proto3" json:"channel_address,omitempty"`
+	// Fee rule 5: what the task counted for emission before the daily model rules,
+	// and why a part or all of it did not. Both are fixed when the task is final,
+	// so a later whitelist change does not rewrite them. They are not part of the
+	// settlement plan and no hash covers them.
+	EmissionAmount          *v1.Amount                `protobuf:"bytes,53,opt,name=emission_amount,json=emissionAmount,proto3" json:"emission_amount,omitempty"`
+	EmissionExclusionReason EmissionExclusionReasonV1 `protobuf:"varint,54,opt,name=emission_exclusion_reason,json=emissionExclusionReason,proto3,enum=task.v1.EmissionExclusionReasonV1" json:"emission_exclusion_reason,omitempty"`
+	// UTC day (floor(unix seconds / 86400)) the order was reported to emission.v1
+	// on; zero when it was not reported. No hash covers it either.
+	EmissionDay   uint64 `protobuf:"varint,55,opt,name=emission_day,json=emissionDay,proto3" json:"emission_day,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TaskSettlementState) Reset() {
@@ -1760,6 +1941,125 @@ func (x *TaskSettlementState) GetWorkerNetHeldForBatch() bool {
 		return x.WorkerNetHeldForBatch
 	}
 	return false
+}
+
+func (x *TaskSettlementState) GetComputeAmount() *v1.Amount {
+	if x != nil {
+		return x.ComputeAmount
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetInQuotaAmount() *v1.Amount {
+	if x != nil {
+		return x.InQuotaAmount
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetFeeInQuotaBps() uint32 {
+	if x != nil {
+		return x.FeeInQuotaBps
+	}
+	return 0
+}
+
+func (x *TaskSettlementState) GetFeeOverQuotaBps() uint32 {
+	if x != nil {
+		return x.FeeOverQuotaBps
+	}
+	return 0
+}
+
+func (x *TaskSettlementState) GetProtocolFee() *v1.Amount {
+	if x != nil {
+		return x.ProtocolFee
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetGatewayFeeBps() uint32 {
+	if x != nil {
+		return x.GatewayFeeBps
+	}
+	return 0
+}
+
+func (x *TaskSettlementState) GetGatewayFeePayee() string {
+	if x != nil {
+		return x.GatewayFeePayee
+	}
+	return ""
+}
+
+func (x *TaskSettlementState) GetGatewayFee() *v1.Amount {
+	if x != nil {
+		return x.GatewayFee
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetValidatorFeeBps() uint32 {
+	if x != nil {
+		return x.ValidatorFeeBps
+	}
+	return 0
+}
+
+func (x *TaskSettlementState) GetValidatorFee() *v1.Amount {
+	if x != nil {
+		return x.ValidatorFee
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetTreasuryFee() *v1.Amount {
+	if x != nil {
+		return x.TreasuryFee
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetVerifyShareBps() uint32 {
+	if x != nil {
+		return x.VerifyShareBps
+	}
+	return 0
+}
+
+func (x *TaskSettlementState) GetVerifyPoolAmount() *v1.Amount {
+	if x != nil {
+		return x.VerifyPoolAmount
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetChannelAddress() string {
+	if x != nil {
+		return x.ChannelAddress
+	}
+	return ""
+}
+
+func (x *TaskSettlementState) GetEmissionAmount() *v1.Amount {
+	if x != nil {
+		return x.EmissionAmount
+	}
+	return nil
+}
+
+func (x *TaskSettlementState) GetEmissionExclusionReason() EmissionExclusionReasonV1 {
+	if x != nil {
+		return x.EmissionExclusionReason
+	}
+	return EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED
+}
+
+func (x *TaskSettlementState) GetEmissionDay() uint64 {
+	if x != nil {
+		return x.EmissionDay
+	}
+	return 0
 }
 
 // SettlementFactsRetainedState keeps the fixed audit inputs needed after
@@ -2212,7 +2512,7 @@ var File_task_v1_settlement_proto protoreflect.FileDescriptor
 
 const file_task_v1_settlement_proto_rawDesc = "" +
 	"\n" +
-	"\x18task/v1/settlement.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x14task/v1/result.proto\"\xf0\x03\n" +
+	"\x18task/v1/settlement.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x18task/v1/fee_rule_5.proto\x1a\x14task/v1/result.proto\"\xf0\x03\n" +
 	"\x18ConsensusClusterMemberV1\x126\n" +
 	"\x17selected_verifier_index\x18\x01 \x01(\rR\x15selectedVerifierIndex\x12T\n" +
 	"\x19verifier_operator_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x17verifierOperatorAddress\x12#\n" +
@@ -2268,7 +2568,7 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\x11reimbursed_amount\x18\t \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10reimbursedAmount\x12,\n" +
 	"\x12fee_policy_version\x18\n" +
 	" \x01(\x04R\x10feePolicyVersion\x12'\n" +
-	"\x0faccepted_height\x18\v \x01(\x04R\x0eacceptedHeight\"\xc9\r\n" +
+	"\x0faccepted_height\x18\v \x01(\x04R\x0eacceptedHeight\"\xde\x13\n" +
 	"\x10SettlementPlanV1\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12)\n" +
 	"\rsettlement_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\fsettlementId\x12(\n" +
@@ -2300,7 +2600,22 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"routingFee\x12*\n" +
 	"\x11model_revenue_bps\x18\x1a \x01(\rR\x0fmodelRevenueBps\x12H\n" +
 	"\x13model_revenue_payee\x18\x1b \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x11modelRevenuePayee\x12<\n" +
-	"\rmodel_revenue\x18\x1c \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\fmodelRevenue\"\xd8\x01\n" +
+	"\rmodel_revenue\x18\x1c \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\fmodelRevenue\x12>\n" +
+	"\x0ecompute_amount\x18\x1d \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rcomputeAmount\x12?\n" +
+	"\x0fin_quota_amount\x18\x1e \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rinQuotaAmount\x12'\n" +
+	"\x10fee_in_quota_bps\x18\x1f \x01(\rR\rfeeInQuotaBps\x12+\n" +
+	"\x12fee_over_quota_bps\x18  \x01(\rR\x0ffeeOverQuotaBps\x12:\n" +
+	"\fprotocol_fee\x18! \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vprotocolFee\x12&\n" +
+	"\x0fgateway_fee_bps\x18\" \x01(\rR\rgatewayFeeBps\x12D\n" +
+	"\x11gateway_fee_payee\x18# \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0fgatewayFeePayee\x128\n" +
+	"\vgateway_fee\x18$ \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\n" +
+	"gatewayFee\x12*\n" +
+	"\x11validator_fee_bps\x18% \x01(\rR\x0fvalidatorFeeBps\x12<\n" +
+	"\rvalidator_fee\x18& \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\fvalidatorFee\x12:\n" +
+	"\ftreasury_fee\x18' \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vtreasuryFee\x12(\n" +
+	"\x10verify_share_bps\x18( \x01(\rR\x0everifyShareBps\x12E\n" +
+	"\x12verify_pool_amount\x18) \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10verifyPoolAmount\x12A\n" +
+	"\x0fchannel_address\x18* \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echannelAddress\"\xd8\x01\n" +
 	"\x10SettlementItemV1\x121\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1d.task.v1.SettlementItemKindV1R\x04kind\x12:\n" +
 	"\vbeneficiary\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\vbeneficiary\x12/\n" +
@@ -2313,7 +2628,7 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\x17selected_verifier_index\x18\x04 \x01(\rR\x15selectedVerifierIndex\x12-\n" +
 	"\x05gross\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x05gross\x129\n" +
 	"\vmaintenance\x18\x06 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vmaintenance\x12)\n" +
-	"\x03net\x18\a \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x03net\"\xb0\x12\n" +
+	"\x03net\x18\a \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x03net\"\x8a\x1a\n" +
 	"\x13TaskSettlementState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12)\n" +
 	"\rsettlement_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\fsettlementId\x12(\n" +
@@ -2355,7 +2670,25 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\x11model_revenue_bps\x18# \x01(\rR\x0fmodelRevenueBps\x12H\n" +
 	"\x13model_revenue_payee\x18$ \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x11modelRevenuePayee\x12<\n" +
 	"\rmodel_revenue\x18% \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\fmodelRevenue\x128\n" +
-	"\x19worker_net_held_for_batch\x18& \x01(\bR\x15workerNetHeldForBatchB\x1a\n" +
+	"\x19worker_net_held_for_batch\x18& \x01(\bR\x15workerNetHeldForBatch\x12>\n" +
+	"\x0ecompute_amount\x18' \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rcomputeAmount\x12?\n" +
+	"\x0fin_quota_amount\x18( \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rinQuotaAmount\x12'\n" +
+	"\x10fee_in_quota_bps\x18) \x01(\rR\rfeeInQuotaBps\x12+\n" +
+	"\x12fee_over_quota_bps\x18* \x01(\rR\x0ffeeOverQuotaBps\x12:\n" +
+	"\fprotocol_fee\x18+ \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vprotocolFee\x12&\n" +
+	"\x0fgateway_fee_bps\x18, \x01(\rR\rgatewayFeeBps\x12D\n" +
+	"\x11gateway_fee_payee\x18- \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0fgatewayFeePayee\x128\n" +
+	"\vgateway_fee\x18. \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\n" +
+	"gatewayFee\x12*\n" +
+	"\x11validator_fee_bps\x18/ \x01(\rR\x0fvalidatorFeeBps\x12<\n" +
+	"\rvalidator_fee\x180 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\fvalidatorFee\x12:\n" +
+	"\ftreasury_fee\x181 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vtreasuryFee\x12(\n" +
+	"\x10verify_share_bps\x182 \x01(\rR\x0everifyShareBps\x12E\n" +
+	"\x12verify_pool_amount\x183 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10verifyPoolAmount\x12A\n" +
+	"\x0fchannel_address\x184 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echannelAddress\x12@\n" +
+	"\x0femission_amount\x185 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x0eemissionAmount\x12^\n" +
+	"\x19emission_exclusion_reason\x186 \x01(\x0e2\".task.v1.EmissionExclusionReasonV1R\x17emissionExclusionReason\x12!\n" +
+	"\femission_day\x187 \x01(\x04R\vemissionDayB\x1a\n" +
 	"\x18_worker_operator_address\"\xda\f\n" +
 	"\x1cSettlementFactsRetainedState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12!\n" +
@@ -2437,7 +2770,7 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"(TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT\x10\x05\x12,\n" +
 	"(TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT\x10\x06\x123\n" +
 	"/TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE\x10\b\x12.\n" +
-	"*TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST\x10\t\"\x04\b\x01\x10\x01*+TASK_REIMBURSEMENT_KIND_V1_WORKER_HANDRAISE*\xc1\x03\n" +
+	"*TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST\x10\t\"\x04\b\x01\x10\x01*+TASK_REIMBURSEMENT_KIND_V1_WORKER_HANDRAISE*\xe8\x04\n" +
 	"\x14SettlementItemKindV1\x12'\n" +
 	"#SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED\x10\x00\x12,\n" +
 	"(SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE\x10\x01\x12/\n" +
@@ -2448,7 +2781,12 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	")SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT\x10\x06\x12'\n" +
 	"#SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE\x10\a\x12'\n" +
 	"#SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT\x10\b\x12\"\n" +
-	"\x1eSETTLEMENT_ITEM_KIND_V1_REFUND\x10\tB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"\x1eSETTLEMENT_ITEM_KIND_V1_REFUND\x10\t\x12'\n" +
+	"#SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE\x10\n" +
+	"\x12)\n" +
+	"%SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE\x10\v\x12(\n" +
+	"$SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE\x10\f\x12'\n" +
+	"#SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL\x10\rB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_settlement_proto_rawDescOnce sync.Once
@@ -2484,7 +2822,8 @@ var file_task_v1_settlement_proto_goTypes = []any{
 	(MetricSampleVerdictV1)(0),           // 16: task.v1.MetricSampleVerdictV1
 	(v1.Duty)(0),                         // 17: shared.v1.Duty
 	(*v1.Amount)(nil),                    // 18: shared.v1.Amount
-	(v1.FailureClassificationSource)(0),  // 19: shared.v1.FailureClassificationSource
+	(EmissionExclusionReasonV1)(0),       // 19: task.v1.EmissionExclusionReasonV1
+	(v1.FailureClassificationSource)(0),  // 20: shared.v1.FailureClassificationSource
 }
 var file_task_v1_settlement_proto_depIdxs = []int32{
 	16, // 0: task.v1.ConsensusClusterMemberV1.sample_verdict:type_name -> task.v1.MetricSampleVerdictV1
@@ -2513,35 +2852,51 @@ var file_task_v1_settlement_proto_depIdxs = []int32{
 	18, // 23: task.v1.SettlementPlanV1.unpaid_seat_total:type_name -> shared.v1.Amount
 	18, // 24: task.v1.SettlementPlanV1.routing_fee:type_name -> shared.v1.Amount
 	18, // 25: task.v1.SettlementPlanV1.model_revenue:type_name -> shared.v1.Amount
-	3,  // 26: task.v1.SettlementItemV1.kind:type_name -> task.v1.SettlementItemKindV1
-	18, // 27: task.v1.SettlementItemV1.amount:type_name -> shared.v1.Amount
-	18, // 28: task.v1.VerifierPayoutState.gross:type_name -> shared.v1.Amount
-	18, // 29: task.v1.VerifierPayoutState.maintenance:type_name -> shared.v1.Amount
-	18, // 30: task.v1.VerifierPayoutState.net:type_name -> shared.v1.Amount
-	0,  // 31: task.v1.TaskSettlementState.verdict:type_name -> task.v1.TaskVerdict
-	1,  // 32: task.v1.TaskSettlementState.failure_class:type_name -> task.v1.TaskFailureClass
-	18, // 33: task.v1.TaskSettlementState.worker_gross:type_name -> shared.v1.Amount
-	18, // 34: task.v1.TaskSettlementState.worker_maintenance:type_name -> shared.v1.Amount
-	18, // 35: task.v1.TaskSettlementState.worker_net:type_name -> shared.v1.Amount
-	18, // 36: task.v1.TaskSettlementState.verifier_slot_gross:type_name -> shared.v1.Amount
-	18, // 37: task.v1.TaskSettlementState.maintenance_fee:type_name -> shared.v1.Amount
-	18, // 38: task.v1.TaskSettlementState.refund_amount:type_name -> shared.v1.Amount
-	18, // 39: task.v1.TaskSettlementState.original_reserved_amount:type_name -> shared.v1.Amount
-	18, // 40: task.v1.TaskSettlementState.gas_reimbursed_total:type_name -> shared.v1.Amount
-	18, // 41: task.v1.TaskSettlementState.worker_verify_share_gross:type_name -> shared.v1.Amount
-	18, // 42: task.v1.TaskSettlementState.worker_verify_share_maintenance:type_name -> shared.v1.Amount
-	18, // 43: task.v1.TaskSettlementState.unpaid_seat_total:type_name -> shared.v1.Amount
-	18, // 44: task.v1.TaskSettlementState.routing_fee:type_name -> shared.v1.Amount
-	18, // 45: task.v1.TaskSettlementState.model_revenue:type_name -> shared.v1.Amount
-	0,  // 46: task.v1.SettlementFactsRetainedState.recomputed_verdict:type_name -> task.v1.TaskVerdict
-	1,  // 47: task.v1.SettlementFactsRetainedState.failure_class:type_name -> task.v1.TaskFailureClass
-	1,  // 48: task.v1.TaskFailureClassState.failure_class:type_name -> task.v1.TaskFailureClass
-	19, // 49: task.v1.TaskFailureClassState.classification_source:type_name -> shared.v1.FailureClassificationSource
-	50, // [50:50] is the sub-list for method output_type
-	50, // [50:50] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	18, // 26: task.v1.SettlementPlanV1.compute_amount:type_name -> shared.v1.Amount
+	18, // 27: task.v1.SettlementPlanV1.in_quota_amount:type_name -> shared.v1.Amount
+	18, // 28: task.v1.SettlementPlanV1.protocol_fee:type_name -> shared.v1.Amount
+	18, // 29: task.v1.SettlementPlanV1.gateway_fee:type_name -> shared.v1.Amount
+	18, // 30: task.v1.SettlementPlanV1.validator_fee:type_name -> shared.v1.Amount
+	18, // 31: task.v1.SettlementPlanV1.treasury_fee:type_name -> shared.v1.Amount
+	18, // 32: task.v1.SettlementPlanV1.verify_pool_amount:type_name -> shared.v1.Amount
+	3,  // 33: task.v1.SettlementItemV1.kind:type_name -> task.v1.SettlementItemKindV1
+	18, // 34: task.v1.SettlementItemV1.amount:type_name -> shared.v1.Amount
+	18, // 35: task.v1.VerifierPayoutState.gross:type_name -> shared.v1.Amount
+	18, // 36: task.v1.VerifierPayoutState.maintenance:type_name -> shared.v1.Amount
+	18, // 37: task.v1.VerifierPayoutState.net:type_name -> shared.v1.Amount
+	0,  // 38: task.v1.TaskSettlementState.verdict:type_name -> task.v1.TaskVerdict
+	1,  // 39: task.v1.TaskSettlementState.failure_class:type_name -> task.v1.TaskFailureClass
+	18, // 40: task.v1.TaskSettlementState.worker_gross:type_name -> shared.v1.Amount
+	18, // 41: task.v1.TaskSettlementState.worker_maintenance:type_name -> shared.v1.Amount
+	18, // 42: task.v1.TaskSettlementState.worker_net:type_name -> shared.v1.Amount
+	18, // 43: task.v1.TaskSettlementState.verifier_slot_gross:type_name -> shared.v1.Amount
+	18, // 44: task.v1.TaskSettlementState.maintenance_fee:type_name -> shared.v1.Amount
+	18, // 45: task.v1.TaskSettlementState.refund_amount:type_name -> shared.v1.Amount
+	18, // 46: task.v1.TaskSettlementState.original_reserved_amount:type_name -> shared.v1.Amount
+	18, // 47: task.v1.TaskSettlementState.gas_reimbursed_total:type_name -> shared.v1.Amount
+	18, // 48: task.v1.TaskSettlementState.worker_verify_share_gross:type_name -> shared.v1.Amount
+	18, // 49: task.v1.TaskSettlementState.worker_verify_share_maintenance:type_name -> shared.v1.Amount
+	18, // 50: task.v1.TaskSettlementState.unpaid_seat_total:type_name -> shared.v1.Amount
+	18, // 51: task.v1.TaskSettlementState.routing_fee:type_name -> shared.v1.Amount
+	18, // 52: task.v1.TaskSettlementState.model_revenue:type_name -> shared.v1.Amount
+	18, // 53: task.v1.TaskSettlementState.compute_amount:type_name -> shared.v1.Amount
+	18, // 54: task.v1.TaskSettlementState.in_quota_amount:type_name -> shared.v1.Amount
+	18, // 55: task.v1.TaskSettlementState.protocol_fee:type_name -> shared.v1.Amount
+	18, // 56: task.v1.TaskSettlementState.gateway_fee:type_name -> shared.v1.Amount
+	18, // 57: task.v1.TaskSettlementState.validator_fee:type_name -> shared.v1.Amount
+	18, // 58: task.v1.TaskSettlementState.treasury_fee:type_name -> shared.v1.Amount
+	18, // 59: task.v1.TaskSettlementState.verify_pool_amount:type_name -> shared.v1.Amount
+	18, // 60: task.v1.TaskSettlementState.emission_amount:type_name -> shared.v1.Amount
+	19, // 61: task.v1.TaskSettlementState.emission_exclusion_reason:type_name -> task.v1.EmissionExclusionReasonV1
+	0,  // 62: task.v1.SettlementFactsRetainedState.recomputed_verdict:type_name -> task.v1.TaskVerdict
+	1,  // 63: task.v1.SettlementFactsRetainedState.failure_class:type_name -> task.v1.TaskFailureClass
+	1,  // 64: task.v1.TaskFailureClassState.failure_class:type_name -> task.v1.TaskFailureClass
+	20, // 65: task.v1.TaskFailureClassState.classification_source:type_name -> shared.v1.FailureClassificationSource
+	66, // [66:66] is the sub-list for method output_type
+	66, // [66:66] is the sub-list for method input_type
+	66, // [66:66] is the sub-list for extension type_name
+	66, // [66:66] is the sub-list for extension extendee
+	0,  // [0:66] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_settlement_proto_init() }
@@ -2549,6 +2904,7 @@ func file_task_v1_settlement_proto_init() {
 	if File_task_v1_settlement_proto != nil {
 		return
 	}
+	file_task_v1_fee_rule_5_proto_init()
 	file_task_v1_result_proto_init()
 	file_task_v1_settlement_proto_msgTypes[9].OneofWrappers = []any{}
 	file_task_v1_settlement_proto_msgTypes[11].OneofWrappers = []any{}

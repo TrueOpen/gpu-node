@@ -119,8 +119,11 @@ type V1DataUnavailableReportState struct {
 	// The outage clock was paused when the report was made: a false
 	// WORKER_EVIDENCE_INVALID report made then is not charged.
 	OutagePausedAtReport bool `protobuf:"varint,13,opt,name=outage_paused_at_report,json=outagePausedAtReport,proto3" json:"outage_paused_at_report,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// material_lock_rule 1: height at which the material sources open unless the
+	// reporter's own seat has committed by then; zero when nothing is scheduled.
+	NoProgressDueHeight uint64 `protobuf:"varint,14,opt,name=no_progress_due_height,json=noProgressDueHeight,proto3" json:"no_progress_due_height,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *V1DataUnavailableReportState) Reset() {
@@ -242,6 +245,13 @@ func (x *V1DataUnavailableReportState) GetOutagePausedAtReport() bool {
 		return x.OutagePausedAtReport
 	}
 	return false
+}
+
+func (x *V1DataUnavailableReportState) GetNoProgressDueHeight() uint64 {
+	if x != nil {
+		return x.NoProgressDueHeight
+	}
+	return 0
 }
 
 // V1HolderDisputeStatsState counts, per holding Task Builder, its
@@ -635,7 +645,7 @@ var File_task_v1_v1_wiring_proto protoreflect.FileDescriptor
 
 const file_task_v1_v1_wiring_proto_rawDesc = "" +
 	"\n" +
-	"\x17task/v1/v1_wiring.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x1etask/v1/msg_verification.proto\x1a\x1ctask/v1/v1_consequence.proto\"\xc9\x05\n" +
+	"\x17task/v1/v1_wiring.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x1etask/v1/msg_verification.proto\x1a\x1ctask/v1/v1_consequence.proto\"\xfe\x05\n" +
 	"\x1cV1DataUnavailableReportState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x124\n" +
 	"\breporter\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\breporter\x127\n" +
@@ -650,7 +660,8 @@ const file_task_v1_v1_wiring_proto_rawDesc = "" +
 	" \x01(\bR\fmissDeferred\x12?\n" +
 	"\x0eholder_builder\x18\v \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rholderBuilder\x125\n" +
 	"\x17panel_excused_at_report\x18\f \x01(\bR\x14panelExcusedAtReport\x125\n" +
-	"\x17outage_paused_at_report\x18\r \x01(\bR\x14outagePausedAtReport\"\xb7\x01\n" +
+	"\x17outage_paused_at_report\x18\r \x01(\bR\x14outagePausedAtReport\x123\n" +
+	"\x16no_progress_due_height\x18\x0e \x01(\x04R\x13noProgressDueHeight\"\xb7\x01\n" +
 	"\x19V1HolderDisputeStatsState\x12?\n" +
 	"\x0eholder_builder\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rholderBuilder\x120\n" +
 	"\x14false_report_rulings\x18\x02 \x01(\x04R\x12falseReportRulings\x12'\n" +

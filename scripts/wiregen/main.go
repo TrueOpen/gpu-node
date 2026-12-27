@@ -20,23 +20,15 @@ import (
 // descriptorSHA256 pins the exact bytes the bindings were generated from.
 //
 // It is `buf build` (buf v1.71.0, the version wire's contract workflow pins)
-// of TrueOpen/wire feat/v1-PC-verifier at d1216e4: the unified off-chain
-// integration wire integ/v1-offchain 27fd59b (feat/v1-C5-probes 0da49fa with
-// C1-C3, C5, D3, merged with the C4 materials wire f65cd67 and the C6 wire
-// fab780e, which carries D5) merged with the package B chain wire 47f69f8
-// (task/v1/v1_wiring.proto). It is not a release; see proto/CHAIN_BINDINGS.md
-// "Off-chain integration descriptor". The predecessor of this branch,
-// integ/v1-offchain 27fd59b, built to
-// 0743d6f87841ae4e495a4a6c5fc012ee41f1c053dffdad7be794ed3e85d37539.
+// of TrueOpen/wire main at ff745bd3b5d3, the commit go.mod pins. It is not a
+// release tag; see proto/CHAIN_BINDINGS.md.
 //
 // Predecessors built with the same toolchain, which is how a digest change can
-// be told from a builder change: the v0.6.3 release 603bb7e86042 built to
-// 5b46a8a041992811e6cf2be799d41bddf12856c03f268382bc72b14dddab18be, its release
-// candidate 30d1b61e8c00 to
-// bf2186f47f9c4d6df4d6b58296ec7ee55186f24c3d007756be7e200a7bda0398, and the
-// head of TrueOpen/wire#69, be633fcdb038, to
-// 12b762684ce5c6c2b69e946e78960dca29b4c367c9698cf2883078e5aff5be18.
-const descriptorSHA256 = "a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c"
+// be told from a builder change: feat/v1-PC-verifier d1216e4 built to
+// a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c, and the
+// v0.6.3 release 603bb7e86042 to
+// 5b46a8a041992811e6cf2be799d41bddf12856c03f268382bc72b14dddab18be.
+const descriptorSHA256 = "43e9a6eeffd1bead5ffc6f29917b999f809f379a70e7bb7e1c2633cb91cdea9b"
 
 // nexusFiles are the nexus/v1 contracts Cortex is a client of: the ingress
 // (connect-go) and the audit material plane (C4, connect-go). Their imports
@@ -103,7 +95,7 @@ func main() {
 	// Three plugins, three different target sets. go covers every selected file;
 	// the two service plugins are NOT interchangeable: the nexus ingress, the
 	// audit material service (Worker to Builder) and the audit key service
-	// (Builder to Worker) are connect-go, and the model-service boundary is
+	// (Builder to Worker) and the Worker's material service are connect-go, and the model-service boundary is
 	// plain gRPC. Running either over the other's files would emit a second,
 	// unused client for the same service.
 	_, protocErr := exec.LookPath("protoc")
@@ -117,7 +109,7 @@ func main() {
 		case plugin == "go":
 			targets = names
 		case plugin == "connect-go":
-			targets = []string{"cortex/v1/audit_key.proto", "nexus/v1/audit_material.proto", "nexus/v1/ingress.proto"}
+			targets = []string{"cortex/v1/audit_key.proto", "cortex/v1/worker_material.proto", "nexus/v1/audit_material.proto", "nexus/v1/ingress.proto"}
 		case plugin == "go-grpc":
 			targets = []string{"cortex/v1/model_management.proto"}
 		}

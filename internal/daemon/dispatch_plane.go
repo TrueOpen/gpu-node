@@ -133,6 +133,9 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 	disp, err := NewDispatcher(ctx, DispatcherConfig{
 		ChainID: cfg.ChainID, Operator: cfg.Operator, FeeDenom: cfg.FeeDenom, Profiles: cfg.Profiles, MinPriceBid: d.MinPriceBid, MaxOutputTokens: d.MaxOutputTokens, MaxInputBytes: d.MaxInputBytes,
 		OfferInputCheckOff:      d.OfferInputCheckOff,
+
+		UnrecordedDeliveryLimitOff: d.UnrecordedDeliveryLimitOff,
+
 		InlineInputMaxBytes:     d.InlineInputMaxBytes,
 		AsyncInlineInputCommit:  d.AsyncInlineInputCommit,
 		AnchorMaxSequenceTokens: d.AnchorMaxSequenceTokens, AnchorInputBytesPerToken: d.AnchorInputBytesPerToken, AnchorRequireSequenceLimit: true,
@@ -183,6 +186,11 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 	s.router.verifier.Store(vs)
 	s.plane.Store(p)
 	return p, nil
+}
+
+// ObserveSettled hands EventTaskSettled to the Dispatcher (Runtime.SetTaskSettledObserver).
+func (p *DispatchPlane) ObserveSettled(ctx context.Context, event chainclient.KeeperEvent) error {
+	return p.dispatcher.ObserveSettled(ctx, event)
 }
 
 // ServesPanelRounds reports whether the plane answers OPEN_VERIFY for the

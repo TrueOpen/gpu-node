@@ -12,6 +12,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/diagnostics"
+	"github.com/TrueOpen/cortex/internal/modelmanifest"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 )
 
@@ -41,21 +42,33 @@ type V1Judge struct {
 	StepRegistration func(registrationHash string) bool
 }
 
-// billingQuery is nil when the chain serves the billing attestation query
+// billingQuery reports whether the chain serves the billing attestation query
 // (any answer for an unknown task but "unknown query path") or declares the
-// billing check off.
-func (j V1Judge) billingQuery(ctx context.Context) error {
+// billing check off. An error means the chain could not be read, which says
+// nothing about the profile: a caller must not take it for a "no".
+func (j V1Judge) billingQuery(ctx context.Context) (bool, error) {
 	_, err := j.Keeper.TaskBillingAttestation(ctx, make([]byte, 32))
 	switch {
 	case err == nil, errors.Is(err, chainclient.ErrNotFound):
-		return nil
-	case errors.Is(err, chainclient.ErrBillingQueryMissing):
-		return V1VerifyChain{Keeper: j.Keeper}.billingQueryMayBeMissing(ctx)
+		return true, nil
+	case !errors.Is(err, chainclient.ErrBillingQueryMissing):
+		return false, fmt.Errorf("read whether the chain serves the billing attestation query: %w", err)
 	}
-	return err
+	d, ok := j.Keeper.(BillingCheckDeclarer)
+	if !ok {
+		return false, nil
+	}
+	enabled, declared, err := d.BillingCheckDeclared(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read the billing check flag: %w", err)
+	}
+	return declared && !enabled, nil
 }
 
-// Profile is nil when this node can judge V1 audits of the profile.
+// Profile is nil when this node can judge V1 audits of the profile. The error
+// wraps v1verify.ErrNotJudgeable only when it cannot; a failed read (the chain,
+// the manifest) is another error, because the support renewer withdraws support
+// on ErrNotJudgeable and nothing declares it again on its own.
 func (j V1Judge) Profile(ctx context.Context, modelID string, version uint32) error {
 	snap, err := j.Keeper.CurrentModelProfile(ctx, modelID, strconv.FormatUint(uint64(version), 10))
 	if err != nil {
@@ -71,11 +84,25 @@ func (j V1Judge) Profile(ctx context.Context, modelID string, version uint32) er
 		}
 	}
 	if snap.Profile.RuntimeClass == chainclient.RuntimeClassCausalLMPrefillLogprobs {
-		a.BillingQuery = j.billingQuery(ctx) == nil
+		// A profile that stays unjudgeable whatever the reads below answer is
+		// refused without them.
+		able := a
+		able.BillingQuery, able.TemplateChecked = true, true
+		if err := v1verify.Judgeable(snap.Profile, able); err != nil {
+			return err
+		}
+		if a.BillingQuery, err = j.billingQuery(ctx); err != nil {
+			return fmt.Errorf("profile %s@%d: %w", modelID, version, err)
+		}
 		if j.ChatTemplate != nil {
-			if text, err := j.ChatTemplate(ctx, snap); err == nil {
-				a.TemplateChecked, a.TemplateReadsClock = true, dispatch.ChatTemplateTimeDependent(text)
+			text, err := j.ChatTemplate(ctx, snap)
+			if modelmanifest.ChatTemplateUnusable(err) {
+				return fmt.Errorf("%w: model %s profile %d: %w", v1verify.ErrNotJudgeable, modelID, version, err)
 			}
+			if err != nil {
+				return fmt.Errorf("read the chat template of %s@%d: %w", modelID, version, err)
+			}
+			a.TemplateChecked, a.TemplateReadsClock = true, dispatch.ChatTemplateTimeDependent(text)
 		}
 	}
 	return v1verify.Judgeable(snap.Profile, a)

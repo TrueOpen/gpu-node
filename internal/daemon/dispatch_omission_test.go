@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -44,7 +43,6 @@ type omChain struct {
 	record     chainclient.DispatchRecordSnapshot
 	records    map[[32]byte]chainclient.DispatchRecordSnapshot // by session; record otherwise
 	recordErr  error
-	pool       map[string]chainclient.CandidateMemberRefSnapshot // by snapshot hex
 	profile    chainclient.TaskProfileSnapshot
 	challenges map[[32]byte]chainclient.DispatchChallengeSnapshot
 	params     chainclient.DispatchParamsSnapshot
@@ -70,14 +68,6 @@ func (c *omChain) TaskProfile(context.Context, []byte) (chainclient.TaskProfileS
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.profile, nil
-}
-func (c *omChain) CandidatePoolMember(_ context.Context, snapshot []byte, operator string) (chainclient.CandidateMemberRefSnapshot, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if m, ok := c.pool[hex.EncodeToString(snapshot)]; ok && m.OperatorAddress == operator {
-		return m, nil
-	}
-	return chainclient.CandidateMemberRefSnapshot{}, chainclient.ErrNotFound
 }
 func (c *omChain) DispatchChallenge(_ context.Context, id []byte) (chainclient.DispatchChallengeSnapshot, error) {
 	c.mu.Lock()
@@ -158,6 +148,7 @@ type omTx struct {
 	mu     sync.Mutex
 	reqs   []txclient.Request
 	reject string
+	first  int // with reject set: how many are refused, 0 for all
 	land   func(txclient.Request)
 	paid   bool // a refusal happens in a block
 	lost   bool // the Tx lands but its result is lost (a crash after broadcast)
@@ -170,6 +161,9 @@ func (f *omTx) Submit(_ context.Context, r txclient.Request) (txclient.Observati
 	f.mu.Lock()
 	f.reqs = append(f.reqs, r)
 	reject, land := f.reject, f.land
+	if f.first != 0 && len(f.reqs) > f.first {
+		reject = ""
+	}
 	f.mu.Unlock()
 	if reject != "" {
 		obs := txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, RejectReason: reject, Status: txclient.LifecycleRejected}
@@ -527,5 +521,68 @@ func TestRefusedChallengeIsAbandonedButADuplicateIsOurs(t *testing.T) {
 	z.sweepAt(211)
 	if c := z.state(); c.State != layout.OmissionResolved || len(z.tx.requests()) != 2 {
 		t.Fatalf("any other refusal retries: %+v", c)
+	}
+}
+
+// Some proofs are refused although another root proves the omission.
+func TestNextRootIsTriedAfterARefusedProof(t *testing.T) {
+	const refused = "failed to execute message; message index: 0: DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID: evidence root"
+	with := func(newer int, leaf func(i int) *taskv1.HandraiseRootLeafV1) *omFixture {
+		x := newOmission(t, omLeaf(2, 250, "m"))
+		x.chain.record.EarliestSubmitHeight = 199
+		for i := range newer {
+			r, _ := omRoot(t, 181+uint64(i), 1, leaf(i))
+			x.roots.roots = append([]HeldRoot{r}, x.roots.roots...)
+		}
+		return x
+	}
+	good := func(int) *taskv1.HandraiseRootLeafV1 { return omLeaf(2, 250, "m") }
+
+	x := with(2, good)
+	x.tx.reject, x.tx.first = refused, 1
+	x.observe()
+	x.sweepAt(201)
+	reqs := x.tx.requests()
+	if c := x.state(); c.State != layout.OmissionResolved || len(reqs) != 2 {
+		t.Fatalf("%d challenges, case %+v", len(reqs), c)
+	}
+	if omChallenge(t, reqs[0]).GetHandraiseRoot().GetRootHeight() != 180 || omChallenge(t, reqs[1]).GetHandraiseRoot().GetRootHeight() != 182 {
+		t.Fatal("the bound root comes first, then the newest one")
+	}
+
+	y := with(8, good)
+	y.tx.reject = refused
+	y.observe()
+	y.sweepAt(201)
+	if c := y.state(); c.State != layout.OmissionAbandoned || len(y.tx.requests()) != maxRefusedOmissionProofs {
+		t.Fatalf("%d challenges, case %+v", len(y.tx.requests()), c)
+	}
+
+	// A closed window refuses every proof.
+	z := with(2, good)
+	z.tx.reject = "DISPATCH_REJECT_CODE_V1_CHALLENGE_WINDOW_CLOSED"
+	z.observe()
+	z.sweepAt(201)
+	if c := z.state(); c.State != layout.OmissionAbandoned || len(z.tx.requests()) != 1 {
+		t.Fatalf("%d challenges, case %+v", len(z.tx.requests()), c)
+	}
+}
+
+func TestLeafOfAnotherSnapshotIsNoEvidence(t *testing.T) {
+	other := omLeaf(2, 250, "m")
+	other.Handraise.Member.CandidatePoolSnapshotId = bytes.Repeat([]byte{0x65}, 32)
+	x := newOmission(t, other)
+	x.observe()
+	x.sweepAt(201)
+	if c := x.state(); c.State != layout.OmissionClear || len(x.tx.requests()) != 0 {
+		t.Fatalf("%d challenges, case %+v", len(x.tx.requests()), c)
+	}
+	y := newOmission(t, other)
+	newer, newerRoot := omRoot(t, 180, 2, omLeaf(2, 250, "m"))
+	y.roots.roots = append([]HeldRoot{newer}, y.roots.roots...)
+	y.observe()
+	y.sweepAt(201)
+	if reqs := y.tx.requests(); len(reqs) != 1 || !proto.Equal(omChallenge(t, reqs[0]).GetHandraiseRoot(), newerRoot) {
+		t.Fatalf("%d challenges", len(reqs))
 	}
 }

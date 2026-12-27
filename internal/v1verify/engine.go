@@ -152,6 +152,8 @@ type Tx interface {
 const (
 	ReasonBuilderUnavailable    uint32 = 1
 	ReasonWorkerEvidenceInvalid uint32 = 2
+	// ReasonCheckVersionUnsupported gives the seat up without a miss.
+	ReasonCheckVersionUnsupported uint32 = 3
 )
 
 // Config tunes the engine.
@@ -198,6 +200,10 @@ type Config struct {
 	// chain's reference request (ReferenceSubmitHeight); 0 is
 	// DefaultReferenceStaggerBlocks / DefaultReferenceTurnBlocks.
 	ReferenceStaggerBlocks, ReferenceTurnBlocks uint64
+	// SourceHedgeAfter is how long the holder (then each further Task Builder
+	// of the task) may take before the next one is asked as well; one that
+	// fails is followed at once. 0 is DefaultSourceHedgeAfter.
+	SourceHedgeAfter time.Duration
 }
 
 // Engine drives this node's V1 panel seats and reference tasks.
@@ -245,6 +251,10 @@ func (e *Engine) Resume() { e.stopped.Store(false) }
 type Stats struct {
 	Commits, Reveals, Reports, ReferenceVerdicts, FetchFailures, NotHolderReroutes, RevealAlarms uint64
 	LocalFaults, TxRefusals, ReconciledSeats, PollerLagAlarms, BalanceAlarms, SeatListTruncated  uint64
+	// ReplicaDownloads: materials another Task Builder than the holder served.
+	ReplicaDownloads uint64
+	// WorkerDownloads: materials the Worker itself served.
+	WorkerDownloads uint64
 }
 
 // New builds an engine; it starts nothing.
@@ -278,6 +288,9 @@ func New(cfg Config, chain Chain, fetch Fetcher, compute Computer, id Identity, 
 	}
 	if cfg.MaxDownloadsPerHolder <= 0 {
 		cfg.MaxDownloadsPerHolder = 2
+	}
+	if cfg.SourceHedgeAfter <= 0 {
+		cfg.SourceHedgeAfter = DefaultSourceHedgeAfter
 	}
 	if cfg.PollerLagAlarmBlocks == 0 {
 		cfg.PollerLagAlarmBlocks = 30
@@ -629,6 +642,11 @@ func (e *Engine) stepSeat(ctx context.Context, rec *Record, id [32]byte, view *t
 			// A substitute not woken (yet): its activation event wakes this.
 			return nil
 		}
+		if CommittedByWorker(view) && rec.ReportedLockHeight != 0 && rec.ReportedLockHeight == lockHeight {
+			// Given up while its report stands: the chain gives the seat back
+			// when it opens the material sources. The conclusion closes this.
+			return nil
+		}
 		return e.close(ctx, rec, height, "this node holds no seat of the panel")
 	}
 	rec.Role, rec.SeatIndex = RoleSeat, seat
@@ -668,8 +686,8 @@ func (e *Engine) stepSeat(ctx context.Context, rec *Record, id [32]byte, view *t
 		}
 		return nil
 	}
-	if rec.ReportedLockHeight == lockHeight && rec.ReportedReason == ReasonWorkerEvidenceInvalid {
-		return nil // the task went to the reference group
+	if rec.ReportedLockHeight == lockHeight && (rec.ReportedReason == ReasonWorkerEvidenceInvalid || rec.ReportedReason == ReasonCheckVersionUnsupported) {
+		return nil // the task went to the reference group, or to another seat
 	}
 	if rec.CommitBlocked {
 		return nil // the chain holds a commit this node cannot open: an alarm was raised
@@ -700,6 +718,11 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 	if height < rec.LocalRetryHeight {
 		return nil // this node's own failure a few blocks ago: wait (LocalRetryBlocks)
 	}
+	rec.Committed = CommittedByWorker(view)
+	if v := view.GetPanel().GetJudge().GetMaterialCheckVersion(); v > SupportedMaterialCheckVersion {
+		return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureVersion,
+			fmt.Errorf("ALARM: the task is judged under material check version %d, this program has %d: update it", v, SupportedMaterialCheckVersion))
+	}
 	facts, err := e.chain.Facts(ctx, id)
 	if err != nil {
 		return fmt.Errorf("chain facts: %w", err)
@@ -715,7 +738,7 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 	}
 	limit := attemptLimit(height, deadline, e.cfg.ReportMarginBlocks)
 	attemptCtx, cancel := e.untilHeight(ctx, limit)
-	download, err := e.downloadInSlot(attemptCtx, id, lock.GetHolderBuilder())
+	download, err := e.obtainMaterial(attemptCtx, id, view)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -732,6 +755,21 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 		return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureUnavailable, err)
 	}
 	bundle, err := CheckMaterial(e.cfg.ChainID, id, lock, facts, download, e.cfg.MaxBundleBytes)
+	var failed *CheckError
+	if CommittedByWorker(view) && errors.As(err, &failed) {
+		// These are the bytes and the key the Worker committed to, whoever
+		// served them. Checked once more before it is held against the Worker.
+		e.log.Warn("a committed V1 bundle fails a check; checking it again", "task", rec.TaskID, "error", err)
+		if facts, err = e.chain.Facts(ctx, id); err != nil {
+			download.Key.Zero()
+			return fmt.Errorf("chain facts: %w", err)
+		}
+		bundle, err = CheckMaterial(e.cfg.ChainID, id, lock, facts, download, e.cfg.MaxBundleBytes)
+		if errors.As(err, &failed) {
+			download.Key.Zero()
+			return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureEvidence, err)
+		}
+	}
 	download.Key.Zero()
 	if err != nil {
 		// Every byte has arrived here, so the holder can prove delivery
@@ -1001,6 +1039,16 @@ var errDownloadSlot = errors.New("no download slot for this holder before the at
 // attempt as a transport failure of that holder; a global slot that stays
 // busy is this node's own capacity (ErrLocalFault).
 func (e *Engine) downloadInSlot(ctx context.Context, id [32]byte, holder string) (Download, error) {
+	return e.inSlot(ctx, holder, func() (Download, error) { return e.download(ctx, id, holder) })
+}
+
+// fetchInSlot asks one other Task Builder within the same slots, without the
+// holder's re-route: NOT_HOLDER there means it keeps no copy.
+func (e *Engine) fetchInSlot(ctx context.Context, id [32]byte, builder string) (Download, error) {
+	return e.inSlot(ctx, builder, func() (Download, error) { return e.fetch.Fetch(ctx, builder, id) })
+}
+
+func (e *Engine) inSlot(ctx context.Context, holder string, fetch func() (Download, error)) (Download, error) {
 	hs := e.holderSlots(holder)
 	select {
 	case hs <- struct{}{}:
@@ -1014,7 +1062,7 @@ func (e *Engine) downloadInSlot(ctx context.Context, id [32]byte, holder string)
 		return Download{}, fmt.Errorf("%w: every download slot of this node stayed busy", ErrLocalFault)
 	}
 	defer func() { <-e.dl }()
-	return e.download(ctx, id, holder)
+	return fetch()
 }
 
 func (e *Engine) holderSlots(holder string) chan struct{} {
@@ -1056,9 +1104,21 @@ func (e *Engine) download(ctx context.Context, id [32]byte, holder string) (Down
 	return e.fetch.Fetch(ctx, fresh, id)
 }
 
+// failedLongEnough: the material could not be had from any Task Builder in
+// FetchRetry tries over the longer of ReportAfterBlocks and a quarter of the
+// time the seat had left at the first failure (the other Task Builders need
+// some of it to copy the material).
+func (e *Engine) failedLongEnough(rec *Record, height, deadline uint64) bool {
+	if rec.FetchFailures < e.cfg.FetchRetry || rec.FirstFailHeight == 0 || deadline <= rec.FirstFailHeight || height < rec.FirstFailHeight {
+		return false
+	}
+	return height-rec.FirstFailHeight >= max(e.cfg.ReportAfterBlocks, (deadline-rec.FirstFailHeight)/4)
+}
+
 // fetchFailed records a failed attempt (one per height) and reports when due:
-// after FetchRetry failures spread over ReportAfterBlocks, or once the seat's
-// deadline is within ReportMarginBlocks (第 3 节第 9 条). An evidence failure
+// after FetchRetry failures over the longer of ReportAfterBlocks and a quarter
+// of the seat's window, or once its deadline is within ReportMarginBlocks
+// (第 3 节第 9 条). An evidence failure
 // is deterministic in the locked bytes and is reported at once.
 func (e *Engine) fetchFailed(ctx context.Context, rec *Record, id [32]byte, height, deadline uint64, stage taskv1.V1DataUnavailableStageV1, kind string, cause error) error {
 	e.count(func(s *Stats) { s.FetchFailures++ })
@@ -1075,16 +1135,22 @@ func (e *Engine) fetchFailed(ctx context.Context, rec *Record, id [32]byte, heig
 		return err
 	}
 	reason := ReasonBuilderUnavailable
-	// A transport failure may be the network's or a passing overload: it is
-	// reported only once the deadline is near (and after FetchRetry tries
-	// when there was time for them). A material that fails a check against
-	// the chain fails the same way on every try and is reported at once.
-	due := deadline > 0 && height+e.cfg.ReportMarginBlocks >= deadline
+	// A transport failure may be the network's or a passing overload, so it is
+	// not reported on the first tries; but a seat whose report comes too late
+	// is charged a miss for a material nobody served, so it does not wait for
+	// the deadline either. Reporting early costs a seat nothing: the
+	// holder rules a report false only when it delivered the whole object
+	// before it, and a later commit withdraws the report. A material that
+	// fails a check against the chain fails the same way on every try and is
+	// reported at once.
+	due := deadline > 0 && (height+e.cfg.ReportMarginBlocks >= deadline || e.failedLongEnough(rec, height, deadline))
 	switch kind {
 	case FailureCorrupt:
 		due = true
 	case FailureEvidence:
 		reason, due = ReasonWorkerEvidenceInvalid, true
+	case FailureVersion:
+		reason, due = ReasonCheckVersionUnsupported, true
 	}
 	if !due {
 		return nil
@@ -1092,8 +1158,10 @@ func (e *Engine) fetchFailed(ctx context.Context, rec *Record, id [32]byte, heig
 	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedReason == reason && rec.ReportedStage == stage.String() {
 		return nil // already taken for this material and stage
 	}
-	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedStage == stage.String() && rec.ReportedReason != 0 && rec.ReportedReason != reason {
-		// The chain refuses another reason while the first is open.
+	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedStage == stage.String() && rec.ReportedReason != 0 && rec.ReportedReason != reason &&
+		!(rec.Committed && rec.ReportedReason == ReasonBuilderUnavailable && reason == ReasonWorkerEvidenceInvalid) {
+		// The chain refuses another reason while the first is open, except that
+		// a committed material may turn out invalid once another source served it.
 		e.log.Warn("material failure of another kind after a report; the open report stands", "task", rec.TaskID, "reported", rec.ReportedReason, "now", reason)
 		return nil
 	}
@@ -1409,7 +1477,7 @@ func (e *Engine) stepReference(ctx context.Context, rec *Record, id [32]byte, vi
 	if rec.Stage == StageReferenceSubmitted || !e.txAllowed(rec, TxReference, height) {
 		return nil
 	}
-	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedReason == ReasonWorkerEvidenceInvalid &&
+	if rec.ReportedLockHeight == rec.MaterialLockedHeight && (rec.ReportedReason == ReasonWorkerEvidenceInvalid || rec.ReportedReason == ReasonCheckVersionUnsupported) &&
 		rec.ReportedStage == taskv1.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_REFERENCE.String() {
 		return nil // reported on this material: nothing is recomputed again (问题 10)
 	}
