@@ -73,6 +73,11 @@ func (d *Dispatcher) Sweep(ctx context.Context) error {
 	// lock, so a slow chain never holds the state machine (M-d). Without it
 	// no input is re-requested this pass.
 	height, herr := d.chain.CommittedHeight(ctx)
+	if herr == nil {
+		if err := d.refreshAttestationSchedule(ctx, height); err != nil {
+			d.cfg.Logger.Warn("input attestation schedule not read; keeping the last one", "err", err)
+		}
+	}
 	if err := d.lock(ctx); err != nil {
 		return err
 	}
@@ -98,6 +103,9 @@ func (d *Dispatcher) Sweep(ctx context.Context) error {
 		maybeSent := e.State != layout.DispatchAccepted || (e.AcceptSeq != 0 && enq.WasSent(e.AcceptSeq)) || (e.AcceptSeq == 0 && e.AcceptEnqueuing)
 		live := now.Before(d.deadlineOf(e.TicketHash, e.AcceptDeadlineUnixMs))
 		due := rebound[e.Builder] || now.Sub(time.UnixMilli(e.InputRequestedAtUnixMs)) >= d.cfg.InputRetryEvery
+		if e.InputHeld && e.State == layout.DispatchRecorded {
+			due = true // recorded: the stored input is all it needs
+		}
 		// Input is asked for until the ticket's own bound: D_ticket before
 		// the record (settleDeadlines decides the ticket there, I8),
 		// infer_deadline_height after.
@@ -116,6 +124,9 @@ func (d *Dispatcher) Sweep(ctx context.Context) error {
 			}
 		case maybeSent && due && !claimable:
 			act = func(rec layout.DispatchRecord) error {
+				if rec.InputHeld && rec.State == layout.DispatchRecorded {
+					return d.startCommittedInput(ctx, rec)
+				}
 				return d.requestInput(ctx, enq, rec, now.Add(d.cfg.InputRequestTTL))
 			}
 		}

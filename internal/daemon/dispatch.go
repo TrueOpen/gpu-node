@@ -243,6 +243,9 @@ type DispatcherConfig struct {
 	// check: the check is given up (and the offer accepted as before) when
 	// it has not finished by then. Default 300 ms.
 	OfferInputAnswerMargin time.Duration
+	// IssueHeightTolerance is how many blocks a ticket's issue_height may be
+	// from the height the offer is evaluated at. Default 50.
+	IssueHeightTolerance uint64
 }
 
 // Dispatcher answers DispatchOfferV1, DispatchRevokeV1 and
@@ -257,6 +260,8 @@ type Dispatcher struct {
 	// head is the newest committed height RunWarm read; it judges whether the
 	// held read-ahead height is fresh enough to answer an offer at.
 	head atomic.Uint64
+	// attestation is the input attestation schedule last read.
+	attestation atomic.Pointer[attestationSchedule]
 
 	// work serialises the store-side state machine: offer answers, revokes,
 	// input responses and sweeps. It is a semaphore so a waiter gives up with
@@ -379,6 +384,9 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if cfg.OfferInputAnswerMargin <= 0 {
 		cfg.OfferInputAnswerMargin = defaultOfferInputAnswerMargin
+	}
+	if cfg.IssueHeightTolerance == 0 {
+		cfg.IssueHeightTolerance = defaultIssueHeightTolerance
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

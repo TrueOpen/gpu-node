@@ -134,6 +134,7 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 
 		UnrecordedDeliveryLimitOff: d.UnrecordedDeliveryLimitOff,
 
+		IssueHeightTolerance:    d.IssueHeightToleranceBlocks,
 		InlineInputMaxBytes:     d.InlineInputMaxBytes,
 		AsyncInlineInputCommit:  d.AsyncInlineInputCommit,
 		AnchorMaxSequenceTokens: d.AnchorMaxSequenceTokens, AnchorInputBytesPerToken: d.AnchorInputBytesPerToken, AnchorRequireSequenceLimit: true,

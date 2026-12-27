@@ -752,6 +752,10 @@ type DispatchConfig struct {
 	// bound an order is still accepted and generated, and its output is sent
 	// once the chain has recorded it.
 	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
+	// IssueHeightToleranceBlocks is how many blocks the issue_height of a
+	// dispatch ticket may be from this node's own height (wire PHASE1_CONTRACT
+	// "Input attestation"). 0 means the default, 50.
+	IssueHeightToleranceBlocks uint64 `yaml:"issue_height_tolerance_blocks"`
 	// InlineInputMaxBytes is the largest order input this node takes inline
 	// in a dispatch offer (wire DispatchOfferV1.inline_input), so that a text
 	// order starts without a separate input read. 0, the default, takes
