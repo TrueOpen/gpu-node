@@ -32,7 +32,7 @@ import (
 //
 // The disk never holds anything up: files are written by one goroutine, a new
 // bundle waits diskWait for it at most, and a failure leaves the copy in RAM
-// alone, as before, with an alarm.
+// alone, as before, with an alarm. What failed is tried again by RetryDisk.
 
 const (
 	// DiskKeep is how long a task's files are kept when nothing else removes
@@ -47,7 +47,11 @@ const (
 	phaseSuffix  = ".phase"
 )
 
-var errMasterKey = errors.New("the stored master key does not open with this secret")
+var (
+	errMasterKey = errors.New("the stored master key does not open with this secret")
+	// errPartialKey: a key file is still being written, or is damaged.
+	errPartialKey = errors.New("a key file does not hold the key it is named after")
+)
 
 // DiskSecret opens the master key.
 type DiskSecret struct {
@@ -75,11 +79,15 @@ type DiskCopy struct {
 	mu     sync.Mutex
 	stuck  bool
 	warned time.Time
+	// failed are the tasks whose last job did not succeed, and whether that
+	// job was a removal.
+	failed map[[32]byte]bool
 }
 
 type diskJob struct {
 	task   [32]byte
 	remove bool
+	again  bool // from retry
 	done   chan struct{}
 }
 
@@ -97,7 +105,7 @@ func OpenDiskCopy(cfg DiskConfig) (*DiskCopy, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	d := &DiskCopy{cfg: cfg, jobs: make(chan diskJob, diskQueue)}
+	d := &DiskCopy{cfg: cfg, jobs: make(chan diskJob, diskQueue), failed: map[[32]byte]bool{}}
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -374,10 +382,42 @@ func (d *DiskCopy) queue(j diskJob) <-chan struct{} {
 	select {
 	case d.jobs <- j:
 	default:
+		d.settle(j, false)
 		d.alarm(errors.New("the disk does not keep up"))
 		close(j.done)
 	}
 	return j.done
+}
+
+// settle notes whether a job is still to be done.
+func (d *DiskCopy) settle(j diskJob, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ok {
+		delete(d.failed, j.task)
+	} else {
+		d.failed[j.task] = j.remove
+	}
+}
+
+// retry queues again what failed, unless the disk still has work.
+func (d *DiskCopy) retry() {
+	if len(d.jobs) > 0 {
+		return
+	}
+	d.mu.Lock()
+	jobs := make([]diskJob, 0, len(d.failed))
+	for id, remove := range d.failed {
+		jobs = append(jobs, diskJob{task: id, remove: remove, again: true, done: make(chan struct{})})
+	}
+	d.mu.Unlock()
+	for _, j := range jobs {
+		select {
+		case d.jobs <- j:
+		default:
+			return // the next retry
+		}
+	}
 }
 
 // await waits for a new bundle's copy, unless the disk is known to hang.
@@ -408,7 +448,9 @@ func (d *DiskCopy) run() {
 		} else if d.aead != nil {
 			err = d.write(j.task)
 		}
-		if err != nil {
+		d.settle(j, err == nil)
+		// A key that was still being written is there at the retry.
+		if err != nil && (j.again || !errors.Is(err, errPartialKey)) {
 			d.alarm(err)
 		}
 		d.mu.Lock()
@@ -433,13 +475,16 @@ func (d *DiskCopy) write(id [32]byte) error {
 		return err
 	}
 	var last []string
+	var partial error
 	for _, f := range files {
 		switch name := f.Name(); {
 		case strings.HasPrefix(name, ".") || !f.Type().IsRegular():
 		case strings.HasSuffix(name, phaseSuffix):
 			last = append(last, name)
 		default:
-			if err := d.copyFile(id, from, to, name); err != nil {
+			if err := d.copyFile(id, from, to, name); errors.Is(err, errPartialKey) {
+				partial = err
+			} else if err != nil {
 				return err
 			}
 		}
@@ -449,7 +494,7 @@ func (d *DiskCopy) write(id [32]byte) error {
 			return err
 		}
 	}
-	return syncDir(d.cfg.Dir)
+	return errors.Join(partial, syncDir(d.cfg.Dir))
 }
 
 func (d *DiskCopy) copyFile(id [32]byte, from, to, name string) error {
@@ -474,7 +519,7 @@ func (d *DiskCopy) copyFile(id [32]byte, from, to, name string) error {
 	if isKey {
 		if !d.isKey(id, fp, raw) {
 			auditmaterial.ZeroBytes(raw)
-			return nil // still being written; it is copied when the store is done
+			return errPartialKey
 		}
 		sealed, err := d.sealKey(id, fp, raw)
 		auditmaterial.ZeroBytes(raw)

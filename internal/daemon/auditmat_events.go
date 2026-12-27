@@ -312,6 +312,7 @@ func (p *AuditMaterialPlane) driveOne(ctx context.Context, task auditmat.TaskRef
 // reconcile wakes every task the key directory holds; one that does not fit
 // the watch set is advanced here directly.
 func (p *AuditMaterialPlane) reconcile(ctx context.Context) {
+	p.keys.RetryDisk()
 	// Room held for orders whose draw has passed unsampled goes back (N5).
 	if head, err := p.cfg.Keeper.CommittedHeight(ctx); err == nil {
 		if n, err := p.keys.ExpireReservations(head); err != nil {

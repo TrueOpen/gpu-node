@@ -147,6 +147,14 @@ func TestAHalfWrittenKeyIsNotCopied(t *testing.T) {
 		}
 		ks.toDisk(task)
 		ks.disk.flush()
+		if len(ks.disk.failed) != 1 || !ks.disk.warned.IsZero() {
+			t.Fatal("a key that is still being written is neither forgotten nor an alarm")
+		}
+	}
+	ks.RetryDisk()
+	ks.disk.flush()
+	if ks.disk.warned.IsZero() {
+		t.Fatal("no alarm for a key that stays damaged")
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -230,6 +238,42 @@ func TestDiskFailureDoesNotStopTheMaterial(t *testing.T) {
 	r.holds(ks, task, key, envelope)
 	if ks.disk.warned.IsZero() {
 		t.Fatal("no alarm")
+	}
+
+	// Nothing is written of the task again; the retry alone completes the copy.
+	ks.RetryDisk()
+	ks.disk.flush()
+	if len(ks.disk.failed) != 1 {
+		t.Fatal("given up while the disk still fails")
+	}
+	if err := os.Remove(ks.disk.taskDir(task)); err != nil {
+		t.Fatal(err)
+	}
+	ks.RetryDisk()
+	ks.disk.flush()
+	if len(ks.disk.failed) != 0 {
+		t.Fatal("still to be copied")
+	}
+	ks = r.reboot()
+	r.holds(ks, task, key, envelope)
+
+	// A copy that was to be written but whose task is over is not retried.
+	other := testTask(2)
+	if err := os.WriteFile(ks.disk.taskDir(other), []byte("in the way"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.prepare(ks, other)
+	if err := ks.Destroy(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ks.disk.taskDir(other)); err != nil {
+		t.Fatal(err)
+	}
+	ks.disk.flush()
+	ks.RetryDisk()
+	ks.disk.flush()
+	if _, err := os.Stat(ks.disk.taskDir(other)); err == nil || len(ks.disk.failed) != 0 {
+		t.Fatalf("a concluded task is on disk again: %v, %v", err, ks.disk.failed)
 	}
 }
 
