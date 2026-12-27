@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/evidence"
 	"github.com/TrueOpen/cortex/internal/store"
@@ -83,5 +84,104 @@ func TestGCFinishesTheStopOfARevokedTicket(t *testing.T) {
 	}
 	if _, err := layout.GetDispatchRecord(ctx, x.st, rec.TicketHash); err != nil {
 		t.Fatal("the record itself waits for its retention")
+	}
+}
+
+// The input of a ticket that was never recorded goes with the ticket's record,
+// not before; the input stays while the task may have used it here.
+func TestUnusedInputIsCollectedWithItsTicket(t *testing.T) {
+	ctx := context.Background()
+	ownRecord := chainclient.DispatchRecordSnapshot{TaskID: []byte{1}, Winner: hrCortex}
+	otherRecord := chainclient.DispatchRecordSnapshot{TaskID: []byte{1}, Winner: "someone else"}
+	for name, tc := range map[string]struct {
+		setup func(t *testing.T, x *dispatchHarness, rec layout.DispatchRecord)
+		keep  bool
+	}{
+		"no record":           {setup: func(*testing.T, *dispatchHarness, layout.DispatchRecord) {}},
+		"recorded for others": {setup: func(_ *testing.T, x *dispatchHarness, _ layout.DispatchRecord) { x.chain.record = otherRecord }},
+		"recorded here":       {keep: true, setup: func(_ *testing.T, x *dispatchHarness, _ layout.DispatchRecord) { x.chain.record = ownRecord }},
+		"verified here": {keep: true, setup: func(t *testing.T, x *dispatchHarness, rec layout.DispatchRecord) {
+			if err := layout.MergeVerify(ctx, x.st, rec.TaskHash, layout.VerifyRecord{TaskID: rec.TaskID.String(), Stage: layout.StageQueued}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"other objects": {keep: true, setup: func(t *testing.T, x *dispatchHarness, rec layout.DispatchRecord) {
+			if _, err := x.ev.Write(ctx, evidence.WriteRequest{TaskHash: codec.Hash(rec.TaskHash), TaskID: rec.TaskID.String(), Kind: "worker-output-fin", Data: []byte("fin")}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x, _ := claimHarness(t) // span 75
+			if err := x.handle(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := x.d.HandleInputResponse(ctx, hrBuilderA, x.fx.inputResponse(0, 1, x.fx.input)); err != nil {
+				t.Fatal(err)
+			}
+			if err := x.d.HandleRevoke(ctx, hrBuilderA, dpRevoke(t, x, nexusv1.DispatchRevokeReasonV1_DISPATCH_REVOKE_REASON_V1_RBF)); err != nil {
+				t.Fatal(err)
+			}
+			rec := x.record(t)
+			tc.setup(t, x, rec)
+			stored := func() bool {
+				_, err := x.ev.ReadTaskKind(ctx, codec.Hash(rec.TaskHash), string(layout.ArtifactTaskInput))
+				return err == nil
+			}
+			until := rec.ClaimFromHeight + 75
+			x.atHeight(t, until-1)
+			if !stored() {
+				t.Fatal("the input went before the retention ended")
+			}
+			x.atHeight(t, until)
+			x.d.trashWG.Wait()
+			if _, err := layout.GetDispatchRecord(ctx, x.st, rec.TicketHash); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("collected: %v", err)
+			}
+			if stored() != tc.keep {
+				t.Fatalf("stored = %v, want %v", stored(), tc.keep)
+			}
+		})
+	}
+}
+
+// Two tickets of one task share its input: only the last one collected takes it.
+// A chain that cannot be read keeps the ticket and the input for a later pass.
+func TestUnusedInputWaitsForTheLastTicketAndTheChain(t *testing.T) {
+	ctx := context.Background()
+	x, _ := claimHarness(t)
+	if err := x.handle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.d.HandleInputResponse(ctx, hrBuilderA, x.fx.inputResponse(0, 1, x.fx.input)); err != nil {
+		t.Fatal(err)
+	}
+	first := x.record(t)
+	x.fx.ticket.DispatchRound++
+	x.fx.signTicket(hrBuilderKey)
+	if err := x.handle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second := x.record(t)
+	if first.TicketHash == second.TicketHash {
+		t.Fatal("one ticket")
+	}
+	stored := func() bool {
+		_, err := x.ev.ReadTaskKind(ctx, codec.Hash(first.TaskHash), string(layout.ArtifactTaskInput))
+		return err == nil
+	}
+	if err := x.d.dropUnusedInput(ctx, first); err != nil || !stored() {
+		t.Fatalf("the input went while another ticket of the task is kept: %v", err)
+	}
+	if err := layout.DeleteDispatchRecord(ctx, x.st, first.TicketHash); err != nil {
+		t.Fatal(err)
+	}
+	x.chain.with(func(f *fakeDispatchChain) { f.recordErr = errors.New("unreachable") })
+	if err := x.d.dropUnusedInput(ctx, second); err == nil || !stored() {
+		t.Fatalf("the input went without an answer from the chain: %v", err)
+	}
+	x.chain.with(func(f *fakeDispatchChain) { f.recordErr = nil })
+	if err := x.d.dropUnusedInput(ctx, second); err != nil || stored() {
+		t.Fatalf("the input is still there: %v", err)
 	}
 }

@@ -31,6 +31,7 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 			// Off-loop inline input commits (dispatch.async_inline_input_commit) finish before
 			// the dispatcher reports itself stopped, so they never run into a closed store.
 			d.waitInputCommitsFor(inlineInputCommitTimeout)
+			d.trashWG.Wait()
 			return ctx.Err()
 		case <-tick.C:
 		case <-d.wake:

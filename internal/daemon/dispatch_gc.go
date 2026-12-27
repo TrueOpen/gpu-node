@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/chainclient"
@@ -14,6 +15,9 @@ import (
 
 // gcBatch bounds the tickets one GC pass looks at.
 const gcBatch = 256
+
+// trashSweepTimeout bounds one trash sweep.
+const trashSweepTimeout = time.Minute
 
 // retentionSpan is how long past D_ticket a settled ticket is kept: every
 // window its signed material can still be asked for (claim + rebuttal;
@@ -67,7 +71,59 @@ func (d *Dispatcher) collectGarbage(ctx context.Context, height uint64) error {
 		d.gcCursor = tickets[len(tickets)-1]
 	}
 	d.mu.Unlock()
+	d.sweepTrash()
 	return errors.Join(errs...)
+}
+
+// sweepTrash deletes retired evidence on its own goroutine: deleting files
+// needs no work lock. One sweep runs at a time.
+func (d *Dispatcher) sweepTrash() {
+	if d.cfg.Evidence == nil || !d.trashSweeping.CompareAndSwap(false, true) {
+		return
+	}
+	d.trashWG.Add(1)
+	go func() {
+		defer d.trashWG.Done()
+		defer d.trashSweeping.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), trashSweepTimeout)
+		defer cancel()
+		if n, err := d.cfg.Evidence.SweepTrash(ctx, d.cfg.TrashGrace); err != nil {
+			d.cfg.Logger.Warn("dispatch GC: retired evidence not deleted; the next pass goes on", "deleted", n, "err", err)
+		}
+	}()
+}
+
+// dropUnusedInput retires the stored input of a ticket that was never recorded,
+// once no other use of it is left: no other ticket of the task, no inference
+// and no verification of this node, and no record on chain that names this
+// node. In doubt the input stays.
+func (d *Dispatcher) dropUnusedInput(ctx context.Context, rec layout.DispatchRecord) error {
+	if ok, err := d.cfg.Evidence.HasNamespace(codec.Hash(rec.TaskHash)); err != nil || !ok {
+		return err
+	}
+	others, err := layout.DispatchRecordsForTask(ctx, d.cfg.Store, rec.TaskID)
+	if err != nil {
+		return err
+	}
+	for _, o := range others {
+		if o.TicketHash != rec.TicketHash {
+			return nil // the last ticket of the task takes it along
+		}
+	}
+	if _, err := layout.GetInferRecord(ctx, d.cfg.Store, rec.TaskHash); !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if _, err := layout.GetVerifyRecord(ctx, d.cfg.Store, rec.TaskHash); !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	switch r, err := d.cfg.Chain.DispatchRecord(ctx, rec.SessionID[:], rec.OrderSequence); {
+	case err != nil && !errors.Is(err, chainclient.ErrNotFound):
+		return fmt.Errorf("read the record before dropping the input: %w", err)
+	case err == nil && r.Winner == d.cfg.Operator:
+		return nil
+	}
+	_, err = d.cfg.Evidence.DropInput(ctx, codec.Hash(rec.TaskHash))
+	return err
 }
 
 func (d *Dispatcher) collectTicket(ctx context.Context, ticket layout.StoredHash, height, span uint64) error {
@@ -118,6 +174,9 @@ func (d *Dispatcher) collectTicket(ctx context.Context, ticket layout.StoredHash
 	// disagreement; every other one was never referenced by the chain.
 	if rec.State != layout.DispatchRecorded && rec.State != layout.DispatchConflict && d.cfg.Evidence != nil && !rec.TaskHash.IsZero() {
 		if err := d.cfg.Evidence.DropNamespace(ctx, codec.Hash(layout.DispatchEvidenceScope(rec.TaskHash, rec.TicketHash))); err != nil {
+			return err
+		}
+		if err := d.dropUnusedInput(ctx, rec); err != nil {
 			return err
 		}
 	}
