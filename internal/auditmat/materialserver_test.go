@@ -3,8 +3,11 @@ package auditmat
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -35,10 +38,11 @@ func newMaterialRig(t *testing.T) *materialRig {
 	r.vpriv, _ = secp256k1.GeneratePrivateKey()
 	f.chain.keys["CORTEX/"+r.verifier] = ServiceKey{Current: r.vpriv.PubKey().SerializeCompressed(), CurrentNonce: 5, CurrentActive: true}
 	f.chain.views[f.task.TaskID].Panel.SeatOccupants = []string{addr(t, 0x52), r.verifier, ""}
-	r.server = &MaterialServer{ChainID: testChain, WorkerOperator: f.worker, Keys: f.keys, Chain: f.chain, Now: func() time.Time { return f.now }}
+	r.server = NewMaterialServer(testChain, f.worker, f.keys, f.chain)
+	r.server.Now = func() time.Time { return f.now }
 	mux := http.NewServeMux()
 	path, h := cortexv1connect.NewWorkerMaterialServiceHandler(r.server)
-	mux.Handle(path, WithWriteDeadlines(h))
+	mux.Handle(path, WithDeadlines(h))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	r.client = cortexv1connect.NewWorkerMaterialServiceClient(srv.Client(), srv.URL)
@@ -189,18 +193,69 @@ func TestPublishedPublicKeyIsKept(t *testing.T) {
 	}
 }
 
-func TestOneAddressCannotTakeEveryCheck(t *testing.T) {
-	s := &MaterialServer{}
-	for range materialAuthPerPeer {
-		if !s.beginAuth("198.51.100.1") {
-			t.Fatal("refused within the bound")
+func TestOneAddressCannotTakeEveryPlace(t *testing.T) {
+	g := &peerGate{total: 5, perPeer: 2}
+	leave, ok := g.enter("198.51.100.1")
+	if _, second := g.enter("198.51.100.1"); !ok || !second {
+		t.Fatal("refused within the bound")
+	}
+	if _, third := g.enter("198.51.100.1"); third {
+		t.Fatal("no bound per address")
+	}
+	if _, other := g.enter("198.51.100.2"); !other {
+		t.Fatal("one address kept another out")
+	}
+	leave()
+	leave()
+	if _, again := g.enter("198.51.100.1"); !again {
+		t.Fatal("a finished one still counts")
+	}
+	if _, more := g.enter("198.51.100.1"); more {
+		t.Fatal("one end gave back two places")
+	}
+}
+
+// Connections above the bound are closed at once; a closed one makes room.
+func TestConnectionsOfOneAddressAreBounded(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := LimitConns(inner)
+	defer l.Close()
+	accepted := make(chan net.Conn, endpointConnsPerPeer+2)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
 		}
+	}()
+	dial := func() net.Conn {
+		c, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
 	}
-	if s.beginAuth("198.51.100.1") || !s.beginAuth("198.51.100.2") {
-		t.Fatal("the bound is not per address")
+	var last net.Conn
+	for range endpointConnsPerPeer {
+		dial()
+		last = <-accepted
 	}
-	s.endAuth("198.51.100.1")
-	if !s.beginAuth("198.51.100.1") {
-		t.Fatal("a finished check still counts")
+	over := dial()
+	_ = over.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := over.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a connection above the bound stays open: %v", err)
+	}
+	last.Close()
+	dial()
+	select {
+	case <-accepted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a closed connection still counts")
 	}
 }

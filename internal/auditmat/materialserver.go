@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -56,12 +55,17 @@ type MaterialServer struct {
 	Now            func() time.Time
 	Window         time.Duration
 
+	auth    peerGate
 	mu      sync.Mutex
-	auth    int
-	peers   map[string]int
 	streams map[sharedv1.ParticipantType]int
 	callers map[string]int
 	starts  map[string]*startBudget
+}
+
+// NewMaterialServer returns the server with its bounds.
+func NewMaterialServer(chainID, worker string, keys *KeyStore, chain Chain) *MaterialServer {
+	return &MaterialServer{ChainID: chainID, WorkerOperator: worker, Keys: keys, Chain: chain,
+		auth: peerGate{total: materialAuthParallel, perPeer: materialAuthPerPeer}}
 }
 
 type startBudget struct {
@@ -80,17 +84,32 @@ func (k *MaterialServer) now() time.Time {
 
 type responseControllerKey struct{}
 
-// WithWriteDeadlines lets the handlers below it bound each write.
-func WithWriteDeadlines(next http.Handler) http.Handler {
+// requestReadMax bounds how long a request may take to arrive.
+const requestReadMax = 15 * time.Second
+
+// WithDeadlines bounds the arrival of each request and lets the handlers below
+// bound each write.
+func WithDeadlines(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), responseControllerKey{}, http.NewResponseController(w))))
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(time.Now().Add(requestReadMax))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), responseControllerKey{}, rc)))
 	})
+}
+
+// requestArrived ends the bound on the request's arrival: the answer may take
+// longer.
+func requestArrived(ctx context.Context) {
+	if rc, ok := ctx.Value(responseControllerKey{}).(*http.ResponseController); ok {
+		_ = rc.SetReadDeadline(time.Time{})
+	}
 }
 
 var errMaterialBusy = connect.NewError(connect.CodeResourceExhausted, errors.New("too many requests, try again later"))
 
 // FetchWorkerMaterial implements cortexv1connect.WorkerMaterialServiceHandler.
 func (k *MaterialServer) FetchWorkerMaterial(ctx context.Context, req *connect.Request[cortexv1.FetchWorkerMaterialRequestV1], stream *connect.ServerStream[cortexv1.FetchWorkerMaterialResponseV1]) error {
+	requestArrived(ctx)
 	m := req.Msg
 	if m.GetSchemaVersion() != 1 || m.GetChainId() != k.ChainID || m.GetWorkerOperatorAddress() != k.WorkerOperator ||
 		len(m.GetTaskId()) != 32 || len(m.GetServiceSignature()) != dispatch.SignatureSize {
@@ -108,12 +127,12 @@ func (k *MaterialServer) FetchWorkerMaterial(ctx context.Context, req *connect.R
 	if !k.Keys.Has(taskID) {
 		return connect.NewError(connect.CodeNotFound, errors.New("no material of this task is retained"))
 	}
-	peer := peerHost(req.Peer().Addr)
-	if !k.beginAuth(peer) {
+	checked, ok := k.auth.enter(peerHost(req.Peer().Addr))
+	if !ok {
 		return errMaterialBusy
 	}
 	lock, err := k.authorize(ctx, taskID, m)
-	k.endAuth(peer)
+	checked()
 	if err != nil {
 		return err
 	}
@@ -219,36 +238,6 @@ func (k *MaterialServer) send(ctx context.Context, taskID [32]byte, lock *taskv1
 		rest = rest[n:]
 	}
 	return nil
-}
-
-func peerHost(addr string) string {
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		return host
-	}
-	return addr
-}
-
-func (k *MaterialServer) beginAuth(peer string) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.auth >= materialAuthParallel || k.peers[peer] >= materialAuthPerPeer {
-		return false
-	}
-	if k.peers == nil {
-		k.peers = map[string]int{}
-	}
-	k.auth++
-	k.peers[peer]++
-	return true
-}
-
-func (k *MaterialServer) endAuth(peer string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.auth--
-	if k.peers[peer]--; k.peers[peer] <= 0 {
-		delete(k.peers, peer)
-	}
 }
 
 // admit takes a stream slot and one start of an authenticated caller.

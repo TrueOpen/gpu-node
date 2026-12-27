@@ -486,13 +486,12 @@ func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
-	server := &auditmat.KeyServer{ChainID: p.cfg.ChainID, WorkerOperator: p.cfg.Operator, Keys: p.keys, Chain: auditMaterialChain{keeper: p.cfg.Keeper}}
+	chain := auditMaterialChain{keeper: p.cfg.Keeper}
 	mux := http.NewServeMux()
-	path, handler := cortexv1connect.NewAuditKeyServiceHandler(server)
+	path, handler := cortexv1connect.NewAuditKeyServiceHandler(auditmat.NewKeyServer(p.cfg.ChainID, p.cfg.Operator, p.keys, chain), connect.WithReadMaxBytes(64<<10))
 	mux.Handle(path, handler)
-	path, handler = cortexv1connect.NewWorkerMaterialServiceHandler(&auditmat.MaterialServer{ChainID: p.cfg.ChainID, WorkerOperator: p.cfg.Operator,
-		Keys: p.keys, Chain: auditMaterialChain{keeper: p.cfg.Keeper}}, connect.WithReadMaxBytes(64<<10))
-	mux.Handle(path, auditmat.WithWriteDeadlines(handler))
+	path, handler = cortexv1connect.NewWorkerMaterialServiceHandler(auditmat.NewMaterialServer(p.cfg.ChainID, p.cfg.Operator, p.keys, chain), connect.WithReadMaxBytes(64<<10))
+	mux.Handle(path, handler)
 	listener, err := net.Listen("tcp", p.cfg.KeyListen)
 	if err != nil {
 		return fmt.Errorf("audit key service: %w", err)
@@ -500,10 +499,10 @@ func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
 	p.keyAddrMu.Lock()
 	p.keyAddr = listener.Addr().String()
 	p.keyAddrMu.Unlock()
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second,
+	srv := &http.Server{Handler: auditmat.WithDeadlines(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{p.tls.Certificate}, MinVersion: tls.VersionTLS12}}
 	done := make(chan error, 1)
-	go func() { done <- srv.ServeTLS(listener, "", "") }()
+	go func() { done <- srv.ServeTLS(auditmat.LimitConns(listener), "", "") }()
 	p.log.Info("audit key service listening (TLS)", "listen", listener.Addr().String(), "endpoint", p.cfg.KeyEndpoint,
 		"tls_leaf_sha256", hex.EncodeToString(p.tls.LeafSHA256[:]))
 	select {
