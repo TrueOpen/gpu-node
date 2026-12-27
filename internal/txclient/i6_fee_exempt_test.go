@@ -49,13 +49,13 @@ func TestI6ProtocolTransactionsCarryNoFee(t *testing.T) {
 }
 
 // A zero-fee protocol transaction the chain refuses for its fee (insufficient fee, 13) is signed
-// again paying ceil(gas × price) — or what the node asked for — within the cap, and lands.
+// again paying ceil(gas × price) within the cap, whatever amount the refusal names, and lands.
 func TestI6RefusedZeroFeeFallsBackToPaying(t *testing.T) {
 	for _, tc := range []struct {
 		name, log string
 		want      func(gas uint64) uint64
 	}{
-		{"node names its fee", "insufficient fees; got:  required: 1500uusdc: insufficient fee", func(gas uint64) uint64 { return max((gas*5+999)/1000, 1500) }},
+		{"node names more than the price", "insufficient fees; got:  required: 1500uusdc: insufficient fee", func(gas uint64) uint64 { return (gas*5 + 999) / 1000 }},
 		{"no amount in the log", "insufficient fee", func(gas uint64) uint64 { return (gas*5 + 999) / 1000 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

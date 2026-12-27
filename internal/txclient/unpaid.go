@@ -1,0 +1,87 @@
+package txclient
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// A transaction whose fee is refused has no effect: its messages do not run, nothing is charged
+// and its sequence stays unused. That happens in CheckTx, and also in a block, when what CheckTx
+// saw changed before the block. The message is still owed, so it is signed again while its
+// window is open.
+
+const (
+	// DefaultFundsWait is the default BroadcasterConfig.FundsWait.
+	DefaultFundsWait = 5 * time.Second
+	// maxUndatedFundsWaits bounds the waits of a message that names no window; one that does is
+	// tried until its window closes.
+	maxUndatedFundsWaits = 24
+	// maxUnpaidInBlock bounds the transactions of one Submit that were in a block unpaid and are
+	// not counted as attempts.
+	maxUnpaidInBlock = 3
+	// maxNotDueWaits bounds the polls before a message the node would not run is paid for anyway:
+	// the node may be behind the chain.
+	maxNotDueWaits = 5
+)
+
+// errTxUnpaid is an errTxDead that was in a block and whose fee was refused there.
+var errTxUnpaid = fmt.Errorf("%w: its fee was refused in the block", errTxDead)
+
+// executionFailedLog is what baseapp puts before the error of a message that ran and failed.
+const executionFailedLog = "failed to execute message"
+
+// unpaid reports a refusal of the fee (sdk codes 5 and 13), as opposed to a message that ran and
+// failed with the same code.
+func unpaid(code uint32, log string) bool {
+	if strings.Contains(log, executionFailedLog) {
+		return false
+	}
+	switch code {
+	case CodeInsufficientFee:
+		return strings.Contains(log, "insufficient fee")
+	case CodeInsufficientFunds:
+		return strings.Contains(log, "insufficient funds")
+	}
+	return false
+}
+
+// mayWaitForFunds reports whether a message whose signer cannot pay is tried once more after
+// waits waits.
+func (b *Broadcaster) mayWaitForFunds(req Request, waits int) bool {
+	return req.DeadlineHeight != 0 && b.cfg.Heights != nil || waits < maxUndatedFundsWaits
+}
+
+// executionFails reports that the node, asked to simulate signed, ran its message and failed.
+// Any other answer, or none, is false.
+func (b *Broadcaster) executionFails(ctx context.Context, signed []byte) bool {
+	sim, ok := b.cfg.RPC.(GasSimulator)
+	if !ok {
+		return false
+	}
+	simCtx, cancel := context.WithTimeout(ctx, simulateGasTimeout)
+	defer cancel()
+	_, err := sim.Simulate(simCtx, signed)
+	return err != nil && strings.Contains(err.Error(), executionFailedLog)
+}
+
+// gasPriceExpirer is a ChainGasPricer that can be told its price is out of date.
+type gasPriceExpirer interface{ ExpireGasPrice() }
+
+// priceAfterRefusal looks for a higher fee after an insufficient-fee refusal and reports whether
+// there is one. The chain's price is read again and decides; the amount in the refusal is only a
+// text of the node, so it is followed, within the cap, only while no price can be read.
+func (b *Broadcaster) priceAfterRefusal(ctx context.Context, capFee, paid Coin, gasLimit uint64, log string, floor *uint64) bool {
+	if pricer, ok := b.cfg.RPC.(ChainGasPricer); ok {
+		if expirer, ok := pricer.(gasPriceExpirer); ok {
+			expirer.ExpireGasPrice()
+		}
+		if _, known := pricer.ChainGasPrice(ctx, capFee.Denom); known {
+			// A fee above the cap is reported by the next attempt.
+			next, err := b.feeFor(capFee, gasLimit, *floor, b.gasPrice(ctx, capFee.Denom))
+			return err != nil || next.Amount > paid.Amount
+		}
+	}
+	return b.raiseFee(capFee, paid, log, floor)
+}
