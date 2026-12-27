@@ -112,6 +112,18 @@ func (s fakeSource) Bundle(context.Context, TaskRef) (auditmaterial.Bundle, erro
 type fakeRescuer struct {
 	mu   sync.Mutex
 	sent []*taskv1.MsgSubmitSignedMaterialReceipt
+	// registered records the Worker's own registrations; refuse fails them.
+	registered []*taskv1.MsgRegisterAuditMaterial
+	refuse     error
+}
+
+func (r *fakeRescuer) RegisterAuditMaterial(_ context.Context, _ [32]byte, m *taskv1.MsgRegisterAuditMaterial) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refuse == nil {
+		r.registered = append(r.registered, m)
+	}
+	return r.refuse
 }
 
 func (r *fakeRescuer) SubmitSignedMaterialReceipt(_ context.Context, _ [32]byte, m *taskv1.MsgSubmitSignedMaterialReceipt) error {
@@ -156,6 +168,27 @@ type fakeBuilder struct {
 	badSig    bool
 	failItem  uint32
 	hintDelta int64
+	// commitments records the Worker's commitments; noCommitments answers them
+	// as a version without the call does.
+	commitments   []*taskv1.WorkerMaterialCommitmentV1
+	noCommitments bool
+}
+
+func (b *fakeBuilder) SubmitMaterialCommitment(_ context.Context, req *connect.Request[nexusv1.SubmitMaterialCommitmentRequestV1]) (*connect.Response[nexusv1.SubmitMaterialCommitmentResponseV1], error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.unavailable {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("nexus down"))
+	}
+	if b.noCommitments {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("unknown call"))
+	}
+	c := req.Msg.GetCommitment()
+	if err := b.verifyWorker(c, c.GetServiceSignature()); err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+	b.commitments = append(b.commitments, proto.Clone(c).(*taskv1.WorkerMaterialCommitmentV1))
+	return connect.NewResponse(&nexusv1.SubmitMaterialCommitmentResponseV1{}), nil
 }
 
 func (b *fakeBuilder) verifyWorker(msg proto.Message, sig []byte) error {

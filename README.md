@@ -898,6 +898,45 @@ node:
 `cortexctl` commands that read the chain directly (`--rpc`) do not read
 `node.tls`; point them at a node the system roots trust, or set `SSL_CERT_FILE`.
 
+### Audit material endpoint
+
+A Worker with `audit_material.enabled` serves two calls on
+`audit_material.key_service_listen`, over TLS: `AuditKeyService` for the task's
+Builders, and `WorkerMaterialService`, which hands the encrypted audit bundle to
+the task's Builders and, once the chain has opened the task's sources, to its
+Verifiers. The second call matters only for tasks under the chain parameter
+`material_lock_rule` 1. For tasks under rule 0 the Worker's uploads and
+transactions are unchanged.
+
+Upgrade in this order:
+
+1. Upgrade the chain to `v0.6.20-task-lifecycle`. An earlier chain does not
+   accept the endpoint kind below.
+2. Upgrade this node, as a Worker and as a Verifier.
+3. Publish the endpoint in the Worker's service descriptor
+   (`MsgUpdateServiceDescriptor`). A descriptor is replaced as a whole, so list
+   the endpoints it already has as well:
+   - `endpoint_kind`: `SERVICE_ENDPOINT_KIND_WORKER_MATERIAL`
+   - `uri`: `audit_material.key_service_endpoint`. It must be `https`, and
+     Verifiers must be able to reach it from the public internet.
+   - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
+     (SubjectPublicKeyInfo).
+4. Governance sets `material_lock_rule` to 1.
+
+The node compares the published endpoint with the one it serves at startup and
+every hour. When they differ it logs `material endpoint: publish it` with the
+three values to publish.
+
+The generated certificate is kept in `<artifacts.root>/audit-tls`. Back that
+directory up: with a new key the published hash no longer matches, and Verifiers
+refuse the connection until the descriptor is updated. A changed host name keeps
+the key.
+
+Keep the node online until its sampled tasks have concluded. A sampled task
+whose material could not be verified is refunded to the user and not paid. A node
+that is offline for a long time can lose all its unpaid income from that period.
+Its stake is not touched for this.
+
 ### Keeper state reads over gRPC (optional)
 
 By default every Keeper state read goes through CometBFT `/abci_query`, and the

@@ -46,7 +46,7 @@ type AuditMaterialConfig struct {
 	KeyServiceEndpoint string `yaml:"key_service_endpoint"`
 	// KeyServiceTLSCertFile and KeyServiceTLSKeyFile name the service's
 	// certificate and key (PEM). Both empty: a self-signed certificate is
-	// generated and kept (0600) in key_dir.
+	// generated and kept (0600) in <artifacts.root>/audit-tls.
 	KeyServiceTLSCertFile string `yaml:"key_service_tls_cert_file"`
 	KeyServiceTLSKeyFile  string `yaml:"key_service_tls_key_file"`
 	// MaxKeyDirBytes and MaxKeyDirTasks bound the RAM the key directory may

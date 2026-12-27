@@ -632,8 +632,12 @@ type V1JudgeSnapshotV1 struct {
 	StepPassMaxFp_1E6           []uint32 `protobuf:"varint,6,rep,packed,name=step_pass_max_fp_1e6,json=stepPassMaxFp1e6,proto3" json:"step_pass_max_fp_1e6,omitempty"`
 	StepHardRejectMinFp_1E6     []uint32 `protobuf:"varint,7,rep,packed,name=step_hard_reject_min_fp_1e6,json=stepHardRejectMinFp1e6,proto3" json:"step_hard_reject_min_fp_1e6,omitempty"`
 	TolVerifiedBillingUnits     uint64   `protobuf:"varint,8,opt,name=tol_verified_billing_units,json=tolVerifiedBillingUnits,proto3" json:"tol_verified_billing_units,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Version of the bundle checks the task is judged under; zero on a task
+	// sampled before the version was recorded. A Verifier whose program does not
+	// implement it reports CHECK_VERSION_UNSUPPORTED.
+	MaterialCheckVersion uint32 `protobuf:"varint,9,opt,name=material_check_version,json=materialCheckVersion,proto3" json:"material_check_version,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *V1JudgeSnapshotV1) Reset() {
@@ -718,6 +722,13 @@ func (x *V1JudgeSnapshotV1) GetStepHardRejectMinFp_1E6() []uint32 {
 func (x *V1JudgeSnapshotV1) GetTolVerifiedBillingUnits() uint64 {
 	if x != nil {
 		return x.TolVerifiedBillingUnits
+	}
+	return 0
+}
+
+func (x *V1JudgeSnapshotV1) GetMaterialCheckVersion() uint32 {
+	if x != nil {
+		return x.MaterialCheckVersion
 	}
 	return 0
 }
@@ -2860,7 +2871,7 @@ const file_task_v1_v1_panel_proto_rawDesc = "" +
 	"\x05judge\x18\x1e \x01(\v2\x1a.task.v1.V1JudgeSnapshotV1R\x05judge\x12!\n" +
 	"\tstep_seed\x18\x1f \x01(\fB\x04\xc8\xf3\x18\x02R\bstepSeed\x12(\n" +
 	"\x10step_seed_height\x18  \x01(\x04R\x0estepSeedHeight\x12,\n" +
-	"\x12step_seed_degraded\x18! \x01(\bR\x10stepSeedDegraded\"\xda\x03\n" +
+	"\x12step_seed_degraded\x18! \x01(\bR\x10stepSeedDegraded\"\x90\x04\n" +
 	"\x11V1JudgeSnapshotV1\x12\x1e\n" +
 	"\n" +
 	"configured\x18\x01 \x01(\bR\n" +
@@ -2871,7 +2882,8 @@ const file_task_v1_v1_panel_proto_rawDesc = "" +
 	"\x1estep_primary_tolerances_fp_1e6\x18\x05 \x03(\rR\x1astepPrimaryTolerancesFp1e6\x12.\n" +
 	"\x14step_pass_max_fp_1e6\x18\x06 \x03(\rR\x10stepPassMaxFp1e6\x12;\n" +
 	"\x1bstep_hard_reject_min_fp_1e6\x18\a \x03(\rR\x16stepHardRejectMinFp1e6\x12;\n" +
-	"\x1atol_verified_billing_units\x18\b \x01(\x04R\x17tolVerifiedBillingUnits\"\x82\a\n" +
+	"\x1atol_verified_billing_units\x18\b \x01(\x04R\x17tolVerifiedBillingUnits\x124\n" +
+	"\x16material_check_version\x18\t \x01(\rR\x14materialCheckVersion\"\x82\a\n" +
 	"\x10V1PanelVoteState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x124\n" +
 	"\bverifier\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\bverifier\x12\x1d\n" +

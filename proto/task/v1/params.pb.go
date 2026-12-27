@@ -1029,8 +1029,47 @@ type VerificationParamsV1 struct {
 	// Every panel is reference-majority (no purely random panel). It stays on
 	// until the persistent entity graph is in place.
 	ForceReferenceMajority bool `protobuf:"varint,192,opt,name=force_reference_majority,json=forceReferenceMajority,proto3" json:"force_reference_majority,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// V1 protocol, C2: rule for audit material that is submitted late or not at
+	// all. Fields 193-198 are framed in the params hash only when at least one of
+	// them is set.
+	// 0: the rule of v0.7.0; fields 194-198 must be unset.
+	// 1: late_unsubmitted_slash_tier1_bps and fields 194-198 apply; each may be
+	// zero. The late window itself is the same under both rules.
+	LateUnsubmittedRule uint32 `protobuf:"varint,193,opt,name=late_unsubmitted_rule,json=lateUnsubmittedRule,proto3" json:"late_unsubmitted_rule,omitempty"`
+	// Slash from the second time in the window on; 0..10000, not below tier 1.
+	LateUnsubmittedSlashTier2Bps uint32 `protobuf:"varint,194,opt,name=late_unsubmitted_slash_tier2_bps,json=lateUnsubmittedSlashTier2Bps,proto3" json:"late_unsubmitted_slash_tier2_bps,omitempty"`
+	// Count in the window from which the Worker is tombstoned; 0 never does,
+	// otherwise 2..64.
+	LateUnsubmittedTombstoneCount uint32 `protobuf:"varint,195,opt,name=late_unsubmitted_tombstone_count,json=lateUnsubmittedTombstoneCount,proto3" json:"late_unsubmitted_tombstone_count,omitempty"`
+	// The Worker's settlement batch of the task's period is forfeited.
+	LateUnsubmittedForfeitBatch bool `protobuf:"varint,196,opt,name=late_unsubmitted_forfeit_batch,json=lateUnsubmittedForfeitBatch,proto3" json:"late_unsubmitted_forfeit_batch,omitempty"`
+	// Stop of new dispatch, counted from the height the material expired; 0 adds
+	// none. While a penalty waits for its execution the Worker is stopped in any
+	// case.
+	LateUnsubmittedJailBlocks uint64 `protobuf:"varint,197,opt,name=late_unsubmitted_jail_blocks,json=lateUnsubmittedJailBlocks,proto3" json:"late_unsubmitted_jail_blocks,omitempty"`
+	// Rule 1: slash of a material submitted in the late window, beyond the free
+	// periods, in place of anchor_timeout_slash_bps. 0 charges nothing and books
+	// no late period.
+	LateSubmissionSlashBps uint32 `protobuf:"varint,198,opt,name=late_submission_slash_bps,json=lateSubmissionSlashBps,proto3" json:"late_submission_slash_bps,omitempty"`
+	// V1 protocol: who fixes the audit material of a task. Fields 199, 200, 214
+	// and 215 are framed in the params hash only when at least one of them is set.
+	// 0: the Task Builder's receipt locks the material; the others must be unset.
+	// 1: a lock needs the Worker's own commitment (WorkerMaterialCommitmentV1).
+	// The first valid one fixes the task's only bundle hash, further Task Builders
+	// may add themselves as holders of the same bundle, and the Worker may
+	// register the bundle itself with MsgRegisterAuditMaterial.
+	MaterialLockRule uint32 `protobuf:"varint,199,opt,name=material_lock_rule,json=materialLockRule,proto3" json:"material_lock_rule,omitempty"`
+	// Rule 1: blocks after a Verifier's open BUILDER_UNAVAILABLE report from which
+	// the material sources open when that Verifier still has not committed.
+	MaterialNoProgressBlocks uint64 `protobuf:"varint,200,opt,name=material_no_progress_blocks,json=materialNoProgressBlocks,proto3" json:"material_no_progress_blocks,omitempty"`
+	// Rule 1: times an escalation's supplement phase is extended while orders it
+	// drew are given back unverified, or no order comes.
+	EscalationExtensionsMax uint32 `protobuf:"varint,214,opt,name=escalation_extensions_max,json=escalationExtensionsMax,proto3" json:"escalation_extensions_max,omitempty"`
+	// Rule 1: distinct reference Verifiers that must agree before a bundle that
+	// matches its commitment but fails bundle checks 1-4 is a hard reject.
+	MaterialFaultMinReferences uint32 `protobuf:"varint,215,opt,name=material_fault_min_references,json=materialFaultMinReferences,proto3" json:"material_fault_min_references,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *VerificationParamsV1) Reset() {
@@ -1837,6 +1876,76 @@ func (x *VerificationParamsV1) GetForceReferenceMajority() bool {
 		return x.ForceReferenceMajority
 	}
 	return false
+}
+
+func (x *VerificationParamsV1) GetLateUnsubmittedRule() uint32 {
+	if x != nil {
+		return x.LateUnsubmittedRule
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetLateUnsubmittedSlashTier2Bps() uint32 {
+	if x != nil {
+		return x.LateUnsubmittedSlashTier2Bps
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetLateUnsubmittedTombstoneCount() uint32 {
+	if x != nil {
+		return x.LateUnsubmittedTombstoneCount
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetLateUnsubmittedForfeitBatch() bool {
+	if x != nil {
+		return x.LateUnsubmittedForfeitBatch
+	}
+	return false
+}
+
+func (x *VerificationParamsV1) GetLateUnsubmittedJailBlocks() uint64 {
+	if x != nil {
+		return x.LateUnsubmittedJailBlocks
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetLateSubmissionSlashBps() uint32 {
+	if x != nil {
+		return x.LateSubmissionSlashBps
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetMaterialLockRule() uint32 {
+	if x != nil {
+		return x.MaterialLockRule
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetMaterialNoProgressBlocks() uint64 {
+	if x != nil {
+		return x.MaterialNoProgressBlocks
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetEscalationExtensionsMax() uint32 {
+	if x != nil {
+		return x.EscalationExtensionsMax
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetMaterialFaultMinReferences() uint32 {
+	if x != nil {
+		return x.MaterialFaultMinReferences
+	}
+	return 0
 }
 
 // EvidenceLimitParamsV1 bounds evidence payloads and supported version catalogs.
@@ -3022,7 +3131,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\ak_stake\x18\t \x01(\rR\x06kStake\x127\n" +
 	"\x18candidate_weight_ppm_max\x18\n" +
 	" \x01(\rR\x15candidateWeightPpmMax\x12U\n" +
-	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xe78\n" +
+	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xe3=\n" +
 	"\x14VerificationParamsV1\x12B\n" +
 	"\x1eworker_infer_timeout_slash_bps\x18\x01 \x01(\rR\x1aworkerInferTimeoutSlashBps\x12D\n" +
 	"\x1fresult_reveal_missing_slash_bps\x18\x04 \x01(\rR\x1bresultRevealMissingSlashBps\x125\n" +
@@ -3134,7 +3243,17 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x1amax_audit_lifecycle_blocks\x18\xab\x01 \x01(\x04R\x17maxAuditLifecycleBlocks\x12D\n" +
 	"\x1fmin_avail_entity_share_bps_pure\x18\xbe\x01 \x01(\rR\x1aminAvailEntityShareBpsPure\x12F\n" +
 	"\x1fdefault_verifier_max_concurrent\x18\xbf\x01 \x01(\rR\x1cdefaultVerifierMaxConcurrent\x129\n" +
-	"\x18force_reference_majority\x18\xc0\x01 \x01(\bR\x16forceReferenceMajority:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
+	"\x18force_reference_majority\x18\xc0\x01 \x01(\bR\x16forceReferenceMajority\x123\n" +
+	"\x15late_unsubmitted_rule\x18\xc1\x01 \x01(\rR\x13lateUnsubmittedRule\x12G\n" +
+	" late_unsubmitted_slash_tier2_bps\x18\xc2\x01 \x01(\rR\x1clateUnsubmittedSlashTier2Bps\x12H\n" +
+	" late_unsubmitted_tombstone_count\x18\xc3\x01 \x01(\rR\x1dlateUnsubmittedTombstoneCount\x12D\n" +
+	"\x1elate_unsubmitted_forfeit_batch\x18\xc4\x01 \x01(\bR\x1blateUnsubmittedForfeitBatch\x12@\n" +
+	"\x1clate_unsubmitted_jail_blocks\x18\xc5\x01 \x01(\x04R\x19lateUnsubmittedJailBlocks\x12:\n" +
+	"\x19late_submission_slash_bps\x18\xc6\x01 \x01(\rR\x16lateSubmissionSlashBps\x12-\n" +
+	"\x12material_lock_rule\x18\xc7\x01 \x01(\rR\x10materialLockRule\x12>\n" +
+	"\x1bmaterial_no_progress_blocks\x18\xc8\x01 \x01(\x04R\x18materialNoProgressBlocks\x12;\n" +
+	"\x19escalation_extensions_max\x18\xd6\x01 \x01(\rR\x17escalationExtensionsMax\x12B\n" +
+	"\x1dmaterial_fault_min_references\x18\xd7\x01 \x01(\rR\x1amaterialFaultMinReferences:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
 	"\x15EvidenceLimitParamsV1\x12A\n" +
 	"\x1dmax_evidence_retention_blocks\x18\x02 \x01(\x04R\x1amaxEvidenceRetentionBlocks\x12Y\n" +
 	"*max_infer_evidence_commitments_per_receipt\x18\x03 \x01(\rR%maxInferEvidenceCommitmentsPerReceipt\x12J\n" +

@@ -152,6 +152,8 @@ type Tx interface {
 const (
 	ReasonBuilderUnavailable    uint32 = 1
 	ReasonWorkerEvidenceInvalid uint32 = 2
+	// ReasonCheckVersionUnsupported gives the seat up without a miss.
+	ReasonCheckVersionUnsupported uint32 = 3
 )
 
 // Config tunes the engine.
@@ -251,6 +253,8 @@ type Stats struct {
 	LocalFaults, TxRefusals, ReconciledSeats, PollerLagAlarms, BalanceAlarms, SeatListTruncated  uint64
 	// ReplicaDownloads: materials another Task Builder than the holder served.
 	ReplicaDownloads uint64
+	// WorkerDownloads: materials the Worker itself served.
+	WorkerDownloads uint64
 }
 
 // New builds an engine; it starts nothing.
@@ -638,6 +642,11 @@ func (e *Engine) stepSeat(ctx context.Context, rec *Record, id [32]byte, view *t
 			// A substitute not woken (yet): its activation event wakes this.
 			return nil
 		}
+		if CommittedByWorker(view) && rec.ReportedLockHeight != 0 && rec.ReportedLockHeight == lockHeight {
+			// Given up while its report stands: the chain gives the seat back
+			// when it opens the material sources. The conclusion closes this.
+			return nil
+		}
 		return e.close(ctx, rec, height, "this node holds no seat of the panel")
 	}
 	rec.Role, rec.SeatIndex = RoleSeat, seat
@@ -677,8 +686,8 @@ func (e *Engine) stepSeat(ctx context.Context, rec *Record, id [32]byte, view *t
 		}
 		return nil
 	}
-	if rec.ReportedLockHeight == lockHeight && rec.ReportedReason == ReasonWorkerEvidenceInvalid {
-		return nil // the task went to the reference group
+	if rec.ReportedLockHeight == lockHeight && (rec.ReportedReason == ReasonWorkerEvidenceInvalid || rec.ReportedReason == ReasonCheckVersionUnsupported) {
+		return nil // the task went to the reference group, or to another seat
 	}
 	if rec.CommitBlocked {
 		return nil // the chain holds a commit this node cannot open: an alarm was raised
@@ -709,6 +718,11 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 	if height < rec.LocalRetryHeight {
 		return nil // this node's own failure a few blocks ago: wait (LocalRetryBlocks)
 	}
+	rec.Committed = CommittedByWorker(view)
+	if v := view.GetPanel().GetJudge().GetMaterialCheckVersion(); v > SupportedMaterialCheckVersion {
+		return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureVersion,
+			fmt.Errorf("ALARM: the task is judged under material check version %d, this program has %d: update it", v, SupportedMaterialCheckVersion))
+	}
 	facts, err := e.chain.Facts(ctx, id)
 	if err != nil {
 		return fmt.Errorf("chain facts: %w", err)
@@ -724,7 +738,7 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 	}
 	limit := attemptLimit(height, deadline, e.cfg.ReportMarginBlocks)
 	attemptCtx, cancel := e.untilHeight(ctx, limit)
-	download, err := e.downloadAny(attemptCtx, id, lock)
+	download, err := e.obtainMaterial(attemptCtx, id, view)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -741,6 +755,21 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 		return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureUnavailable, err)
 	}
 	bundle, err := CheckMaterial(e.cfg.ChainID, id, lock, facts, download, e.cfg.MaxBundleBytes)
+	var failed *CheckError
+	if CommittedByWorker(view) && errors.As(err, &failed) {
+		// These are the bytes and the key the Worker committed to, whoever
+		// served them. Checked once more before it is held against the Worker.
+		e.log.Warn("a committed V1 bundle fails a check; checking it again", "task", rec.TaskID, "error", err)
+		if facts, err = e.chain.Facts(ctx, id); err != nil {
+			download.Key.Zero()
+			return fmt.Errorf("chain facts: %w", err)
+		}
+		bundle, err = CheckMaterial(e.cfg.ChainID, id, lock, facts, download, e.cfg.MaxBundleBytes)
+		if errors.As(err, &failed) {
+			download.Key.Zero()
+			return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureEvidence, err)
+		}
+	}
 	download.Key.Zero()
 	if err != nil {
 		// Every byte has arrived here, so the holder can prove delivery
@@ -1120,6 +1149,8 @@ func (e *Engine) fetchFailed(ctx context.Context, rec *Record, id [32]byte, heig
 		due = true
 	case FailureEvidence:
 		reason, due = ReasonWorkerEvidenceInvalid, true
+	case FailureVersion:
+		reason, due = ReasonCheckVersionUnsupported, true
 	}
 	if !due {
 		return nil
@@ -1127,8 +1158,10 @@ func (e *Engine) fetchFailed(ctx context.Context, rec *Record, id [32]byte, heig
 	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedReason == reason && rec.ReportedStage == stage.String() {
 		return nil // already taken for this material and stage
 	}
-	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedStage == stage.String() && rec.ReportedReason != 0 && rec.ReportedReason != reason {
-		// The chain refuses another reason while the first is open.
+	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedStage == stage.String() && rec.ReportedReason != 0 && rec.ReportedReason != reason &&
+		!(rec.Committed && rec.ReportedReason == ReasonBuilderUnavailable && reason == ReasonWorkerEvidenceInvalid) {
+		// The chain refuses another reason while the first is open, except that
+		// a committed material may turn out invalid once another source served it.
 		e.log.Warn("material failure of another kind after a report; the open report stands", "task", rec.TaskID, "reported", rec.ReportedReason, "now", reason)
 		return nil
 	}
@@ -1444,7 +1477,7 @@ func (e *Engine) stepReference(ctx context.Context, rec *Record, id [32]byte, vi
 	if rec.Stage == StageReferenceSubmitted || !e.txAllowed(rec, TxReference, height) {
 		return nil
 	}
-	if rec.ReportedLockHeight == rec.MaterialLockedHeight && rec.ReportedReason == ReasonWorkerEvidenceInvalid &&
+	if rec.ReportedLockHeight == rec.MaterialLockedHeight && (rec.ReportedReason == ReasonWorkerEvidenceInvalid || rec.ReportedReason == ReasonCheckVersionUnsupported) &&
 		rec.ReportedStage == taskv1.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_REFERENCE.String() {
 		return nil // reported on this material: nothing is recomputed again (问题 10)
 	}

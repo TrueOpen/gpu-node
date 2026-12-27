@@ -145,6 +145,20 @@ func CheckMaterial(chainID string, taskID [32]byte, lock *taskv1.MaterialLockSta
 	return bundle, nil
 }
 
+// SupportedMaterialCheckVersion is the newest version of the bundle checks
+// (CheckMaterial) this program runs; a panel names the one its task is judged
+// under.
+const SupportedMaterialCheckVersion = 1
+
+// CheckSealedBundle runs CheckMaterial on a bundle the chain has not locked yet.
+func CheckSealedBundle(chainID string, taskID [32]byte, facts Facts, d Download) error {
+	sum, fp := sha256.Sum256(d.Envelope), auditmaterial.Fingerprint(chainID, taskID, d.Key)
+	lock := &taskv1.MaterialLockState{BundleHash: sum[:], SizeBytes: uint64(len(d.Envelope)), KeyFingerprint: fp[:]}
+	b, err := CheckMaterial(chainID, taskID, lock, facts, d, 0)
+	b.Zero()
+	return err
+}
+
 func checkContents(chainID string, taskID [32]byte, b auditmaterial.Bundle, facts Facts) error {
 	input, ok := b.Get(auditmaterial.InputName)
 	if !ok {

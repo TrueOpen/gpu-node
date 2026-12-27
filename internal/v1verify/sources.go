@@ -177,3 +177,116 @@ func matchesLock(chainID string, id [32]byte, lock *taskv1.MaterialLockState, d 
 	}
 	return nil
 }
+
+// CommittedByWorker reports a task whose bundle the Worker committed to
+// (material_lock_rule 1): the chain sets the check version on its panel.
+func CommittedByWorker(view *taskv1.V1AuditMaterialViewV1) bool {
+	return view.GetPanel().GetJudge().GetMaterialCheckVersion() != 0
+}
+
+// WorkerFetcher is implemented by a Fetcher that can also download the locked
+// bundle, of the given size, from the task's Worker.
+type WorkerFetcher interface {
+	FetchFromWorker(ctx context.Context, worker string, taskID [32]byte, size uint64) (Download, error)
+}
+
+type materialSource struct {
+	name   string
+	worker bool
+	fetch  func(ctx context.Context) (Download, error)
+}
+
+// committedSources are the sources of a committed bundle in the order they are
+// asked: the Worker once the chain opened the sources, the Task Builders the
+// chain lists as holders, then the task's others.
+func (e *Engine) committedSources(ctx context.Context, id [32]byte, view *taskv1.V1AuditMaterialViewV1) []materialSource {
+	lock := view.GetMaterial()
+	var out []materialSource
+	if w, ok := e.fetch.(WorkerFetcher); ok && lock.GetSourcesOpenHeight() != 0 && view.GetWorker() != "" {
+		out = append(out, materialSource{name: view.GetWorker(), worker: true, fetch: func(ctx context.Context) (Download, error) {
+			return e.inSlot(ctx, view.GetWorker(), func() (Download, error) { return w.FetchFromWorker(ctx, view.GetWorker(), id, lock.GetSizeBytes()) })
+		}})
+	}
+	seen := map[string]bool{"": true}
+	for _, b := range append(append([]string{lock.GetHolderBuilder()}, lock.GetHolderBuilders()...), e.otherBuilders(ctx, id, lock.GetHolderBuilder())...) {
+		if !seen[b] {
+			seen[b] = true
+			out = append(out, materialSource{name: b, fetch: func(ctx context.Context) (Download, error) { return e.fetchInSlot(ctx, id, b) }})
+		}
+	}
+	return out
+}
+
+// obtainMaterial downloads the locked material. For a committed bundle every
+// source is equal: only the locked bytes and key are taken, from whoever serves
+// them, and anything else means that source does not have the material. A source
+// that fails is followed at once by the next, one that takes longer than
+// SourceHedgeAfter is joined by it.
+func (e *Engine) obtainMaterial(ctx context.Context, id [32]byte, view *taskv1.V1AuditMaterialViewV1) (Download, error) {
+	lock := view.GetMaterial()
+	if !CommittedByWorker(view) {
+		return e.downloadAny(ctx, id, lock)
+	}
+	sources := e.committedSources(ctx, id, view)
+	if len(sources) == 0 {
+		return Download{}, errors.New("no source of the committed material is known")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan sourceResult, len(sources))
+	started, done := 0, 0
+	start := func() {
+		if started < len(sources) && ctx.Err() == nil {
+			i := started
+			started++
+			go func() {
+				d, err := sources[i].fetch(ctx)
+				if err == nil {
+					if err = matchesLock(e.cfg.ChainID, id, lock, d); err != nil {
+						d.Key.Zero()
+						d = Download{}
+					}
+				}
+				results <- sourceResult{index: i, download: d, err: err}
+			}()
+		}
+	}
+	start()
+	if started == 0 {
+		return Download{}, ctx.Err()
+	}
+	hedge := time.NewTicker(e.cfg.SourceHedgeAfter)
+	defer hedge.Stop()
+	var failures []string
+	local := true
+	for done < started {
+		select {
+		case <-hedge.C:
+			start()
+		case r := <-results:
+			done++
+			from := sources[r.index]
+			if r.err == nil {
+				go discardResults(results, started-done)
+				if from.worker {
+					e.count(func(s *Stats) { s.WorkerDownloads++ })
+				} else if from.name != lock.GetHolderBuilder() {
+					e.count(func(s *Stats) { s.ReplicaDownloads++ })
+				}
+				if len(failures) > 0 {
+					e.log.Warn("V1 material served after other sources failed", "task", hex.EncodeToString(id[:]), "served_by", from.name, "failures", strings.Join(failures, "; "))
+				}
+				return r.download, nil
+			}
+			local = local && errors.Is(r.err, ErrLocalFault)
+			failures = append(failures, fmt.Sprintf("%s: %v", from.name, r.err))
+			start()
+		}
+	}
+	err := fmt.Errorf("no source served the committed material: %s", strings.Join(failures, "; "))
+	if local {
+		// Nobody could even be asked: this node's own fault.
+		err = fmt.Errorf("%w: %w", ErrLocalFault, err)
+	}
+	return Download{}, err
+}

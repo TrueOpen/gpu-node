@@ -117,9 +117,11 @@ type Builders interface {
 	AuditMaterialClient(ctx context.Context, builder string) (nexusv1connect.AuditMaterialServiceClient, error)
 }
 
-// Rescuer broadcasts MsgSubmitSignedMaterialReceipt.
+// Rescuer broadcasts MsgSubmitSignedMaterialReceipt and, for a material this
+// Worker commits to, MsgRegisterAuditMaterial.
 type Rescuer interface {
 	SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt) error
+	RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial) error
 }
 
 // Config configures the Worker side.
@@ -144,8 +146,12 @@ type Config struct {
 	// fetch the key back over a pinned TLS connection.
 	KeyServiceEndpoint   string
 	KeyServiceCertSHA256 [32]byte
-	Now                  func() time.Time
-	Log                  *slog.Logger
+	// CheckBundle runs the Verifier's checks on a sealed bundle before this
+	// Worker commits to it. An error wrapping ErrBundleInvalid says the bundle
+	// fails them; any other says they could not be run. Nil checks nothing.
+	CheckBundle func(ctx context.Context, taskID [32]byte, key auditmaterial.Key, envelope []byte) error
+	Now         func() time.Time
+	Log         *slog.Logger
 }
 
 // Service runs the Worker side of the material plane for the tasks it is
@@ -164,6 +170,8 @@ type Service struct {
 	// offerMu lets one round of copy offers run at a time; offers tracks it.
 	offerMu sync.Mutex
 	offers  sync.WaitGroup
+	// commits bounds the tasks whose commitments are being sent (commitment.go).
+	commits chan struct{}
 }
 
 type taskState struct {
@@ -185,6 +193,16 @@ type taskState struct {
 	// of the material locked at offerLock (copies.go).
 	offerLock uint64
 	offerNext time.Time
+	// committed (under Service.mu) holds the nonce of the commitment to
+	// committedRef each Task Builder took; commitNext paces them.
+	committedRef bundleRef
+	committed    map[string]uint64
+	commitNext   time.Time
+	// windowSeen is the height at which the window ending at windowDue was
+	// first seen; the others pace this Worker's own registration.
+	windowDue, windowSeen uint64
+	registerNext          time.Time
+	registerFailures      int
 }
 
 // New builds a Service.
@@ -219,7 +237,8 @@ func New(cfg Config, chain Chain, source MaterialSource, builders Builders, resc
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Service{cfg: cfg, chain: chain, source: source, builders: builders, rescuer: rescuer, tasks: map[[32]byte]*taskState{}}, nil
+	return &Service{cfg: cfg, chain: chain, source: source, builders: builders, rescuer: rescuer, tasks: map[[32]byte]*taskState{},
+		commits: make(chan struct{}, commitParallel)}, nil
 }
 
 func (s *Service) state(id [32]byte) *taskState {
@@ -348,6 +367,9 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	if !await {
 		// LOCKED: the Verifiers work; keep the key for FetchAuditKey and offer
 		// the envelope to the task's other Task Builders.
+		if byWorker(view) && m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+			return s.offerCommitted(ctx, st, task, m), nil
+		}
 		return s.offerCopies(ctx, st, task, m), nil
 	}
 	s.setOfferNext(st, time.Time{})
@@ -355,12 +377,20 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	// rescued on chain when the window is about to close.
 	if held, fp, ok, err := s.heldReceipt(task.TaskID, m, reupload); err != nil {
 		return StatusPending, err
+	} else if ok && byWorker(view) {
+		return StatusPending, s.driveCommitted(ctx, st, task, m, head, held, fp)
 	} else if ok {
 		return StatusPending, s.maybeRescue(ctx, st, task, m, head, held, fp)
 	}
 	phaseKey := PhaseKey(reupload, m.GetReuploadRequestedHeight())
 	if st.unsupported {
 		return StatusIdle, nil
+	}
+	if byWorker(view) && s.actAlone(st, m, head) {
+		// The uploads go on as well: a Task Builder may still take the bundle.
+		if err := s.register(ctx, st, task, phaseKey); err != nil {
+			s.cfg.Log.Error("audit material not registered", "task", fmt.Sprintf("%x", task.TaskID), "due_height", m.GetDueHeight(), "error", err)
+		}
 	}
 	if st.refusedPhase != phaseKey {
 		st.refusedPhase, st.refused, st.refusals = phaseKey, map[string]bool{}, 0
@@ -369,7 +399,7 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 		return StatusPending, nil
 	}
 	st.lastAttempt = s.cfg.Now()
-	err = s.upload(ctx, st, task, m, reupload, phaseKey)
+	err = s.upload(ctx, st, task, m, reupload, phaseKey, byWorker(view))
 	switch {
 	case errors.Is(err, ErrUnsupportedProfile):
 		st.unsupported = true
@@ -473,6 +503,12 @@ func (s *Service) maybeRescue(ctx context.Context, st *taskState, task TaskRef, 
 	if !late && (due == 0 || due > head+s.cfg.RescueMarginBlocks) {
 		return nil
 	}
+	return s.rescue(ctx, st, task, m, head, r, fp)
+}
+
+// rescue broadcasts a held receipt once.
+func (s *Service) rescue(ctx context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, head uint64, r *taskv1.SignedMaterialReceiptV1, fp [32]byte) error {
+	due := m.GetDueHeight()
 	if st.rescued[fp] {
 		return nil
 	}
@@ -517,7 +553,10 @@ func (s *Service) signed(ctx context.Context, msg proto.Message, set func([]byte
 // material returns the key and envelope of the task's phase, building,
 // sealing and retaining them the first time. Every attempt of the phase, to
 // any Task Builder, sends these same bytes.
-func (s *Service) material(ctx context.Context, task TaskRef, phaseKey string) ([32]byte, auditmaterial.Key, []byte, error) {
+// With check set (a material this Worker commits to) a new envelope must pass
+// CheckBundle first: the chain locks one bundle per task, so one that failed
+// the Verifiers' checks could not be replaced.
+func (s *Service) material(ctx context.Context, task TaskRef, phaseKey string, check bool) ([32]byte, auditmaterial.Key, []byte, error) {
 	if fp, key, envelope, ok, err := s.cfg.Keys.PhaseMaterial(s.cfg.ChainID, task.TaskID, phaseKey); err != nil {
 		return fp, key, nil, err
 	} else if ok {
@@ -540,6 +579,16 @@ func (s *Service) material(ctx context.Context, task TaskRef, phaseKey string) (
 	if err != nil {
 		key.Zero()
 		return [32]byte{}, auditmaterial.Key{}, nil, err
+	}
+	if check && s.cfg.CheckBundle != nil {
+		if err := s.cfg.CheckBundle(ctx, task.TaskID, key, envelope); err != nil {
+			key.Zero()
+			if errors.Is(err, ErrBundleInvalid) {
+				s.cfg.Log.Error("ALARM: the audit bundle built here fails the Verifier's checks; nothing is committed and it is built again",
+					"task", fmt.Sprintf("%x", task.TaskID), "error", err)
+			}
+			return [32]byte{}, auditmaterial.Key{}, nil, fmt.Errorf("auditmat: check the bundle: %w", err)
+		}
 	}
 	// Retain the key and the envelope before anything leaves this node: once
 	// a Builder may hold the envelope, the key must survive a restart.
@@ -641,8 +690,8 @@ func (e *errBuilder) Unwrap() error { return e.err }
 // bundle fails a check is only one voice (it may lie, or its storage may have
 // changed the bytes): the next one is asked, and it goes last from then on. The
 // error is errAllRefused when every one of them said so.
-func (s *Service) upload(ctx context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, reupload bool, phaseKey string) error {
-	fp, key, envelope, err := s.material(ctx, task, phaseKey)
+func (s *Service) upload(ctx context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, reupload bool, phaseKey string, commit bool) error {
+	fp, key, envelope, err := s.material(ctx, task, phaseKey, commit)
 	if err != nil {
 		return err
 	}
@@ -675,8 +724,18 @@ func (s *Service) upload(ctx context.Context, st *taskState, task TaskRef, m *ta
 	var errs []error
 	refused := 0
 	for i, builder := range builders {
-		err := s.uploadTo(ctx, builder, task, m, reupload, fp, key, envelope, nonce)
+		var err error
+		if commit {
+			// Without the commitment the Task Builder cannot lock the bundle.
+			err = s.commitTo(ctx, st, builder, task.TaskID, refOf(envelope, fp), nonce)
+		}
 		if err == nil {
+			err = s.uploadTo(ctx, builder, task, m, reupload, fp, key, envelope, nonce)
+		}
+		if err == nil {
+			if commit {
+				s.commitToAll(ctx, st, task, refOf(envelope, fp))
+			}
 			if i > 0 {
 				s.cfg.Log.Warn("audit material uploaded to another selected Task Builder after the earlier ones failed",
 					"task", fmt.Sprintf("%x", task.TaskID), "builder", builder, "failed", errors.Join(errs...).Error())

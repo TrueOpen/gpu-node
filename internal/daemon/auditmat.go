@@ -295,6 +295,29 @@ func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, t
 	return nil
 }
 
+// RegisterAuditMaterial implements auditmat.Rescuer.
+func (r auditMaterialRescuer) RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial) error {
+	tx, addr := r.submitter()
+	if tx == nil || addr == "" {
+		return builderclient.Retryable(errors.New("workload is not active: no service address to register the material"))
+	}
+	m := proto.Clone(msg).(*taskv1.MsgRegisterAuditMaterial)
+	m.SubmitterAddress = addr
+	payload, err := txclient.MarshalDispatchMessage(txclient.MsgRegisterAuditMaterial, m)
+	if err != nil {
+		return err
+	}
+	digest := codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REGISTRATION_V1", append(append([]byte(nil), taskID[:]...), m.GetMaterialBundleHash()...))
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgRegisterAuditMaterial, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest})
+	if err != nil {
+		return err
+	}
+	if obs.Rejected {
+		return fmt.Errorf("registration rejected: %s", obs.RejectReason)
+	}
+	return nil
+}
+
 // AuditMaterialPlaneConfig assembles the plane.
 type AuditMaterialPlaneConfig struct {
 	ChainID      string
@@ -311,11 +334,13 @@ type AuditMaterialPlaneConfig struct {
 	LifecycleCap   uint64
 	// KeyListen serves the AuditKeyService over TLS; KeyEndpoint is its
 	// externally reachable https URL. TLSCertFile/TLSKeyFile name the
-	// operator's certificate; both empty keep a self-signed one in KeyDir.
+	// operator's certificate; both empty keep a self-signed one in TLSDir, a
+	// directory that survives a reboot (KeyDir when empty).
 	KeyListen   string
 	KeyEndpoint string
 	TLSCertFile string
 	TLSKeyFile  string
+	TLSDir      string
 	// Limits bound the key directory (ramfs).
 	Limits      auditmat.Limits
 	Keeper      AuditMaterialKeeper
@@ -360,7 +385,11 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	if err != nil {
 		return nil, err
 	}
-	identity, err := auditmat.LoadKeyServiceTLS(cfg.KeyDir, cfg.KeyEndpoint, cfg.TLSCertFile, cfg.TLSKeyFile)
+	tlsDir := nonEmpty(cfg.TLSDir, cfg.KeyDir)
+	if err := auditmat.MoveKeyServiceTLS(cfg.KeyDir, tlsDir); err != nil {
+		return nil, fmt.Errorf("audit key service TLS: %w", err)
+	}
+	identity, err := auditmat.LoadKeyServiceTLS(tlsDir, cfg.KeyEndpoint, cfg.TLSCertFile, cfg.TLSKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("audit key service TLS: %w", err)
 	}
@@ -382,11 +411,15 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 			"reserved_bytes", u.Reserved, "reservations", u.Reservations)
 	}
 	serviceAddress, _ := cfg.Runtime.WorkloadIdentity()
+	var check func(context.Context, [32]byte, auditmaterial.Key, []byte) error
+	if keeper, ok := cfg.Keeper.(V1VerifyKeeper); ok {
+		check = checkOwnBundle(cfg.ChainID, V1VerifyChain{Keeper: keeper}.Facts)
+	}
 	svc, err := auditmat.New(auditmat.Config{
 		ChainID: cfg.ChainID, WorkerOperator: cfg.Operator, WorkerServiceAddress: nonEmpty(serviceAddress, cfg.Operator),
 		Sign: cfg.Runtime.DispatchSigner(), Keys: keys, HTTP: cfg.UploadHTTP,
 		RescueMarginBlocks: cfg.RescueMargin, LifecycleCapBlocks: cfg.LifecycleCap, Log: cfg.Logger,
-		KeyServiceEndpoint: cfg.KeyEndpoint, KeyServiceCertSHA256: identity.LeafSHA256,
+		KeyServiceEndpoint: cfg.KeyEndpoint, KeyServiceCertSHA256: identity.LeafSHA256, CheckBundle: check,
 	}, auditMaterialChain{keeper: cfg.Keeper}, auditMaterialSource{evidence: cfg.Evidence, store: cfg.Store, diffusion: cfg.Diffusion},
 		auditMaterialBuilders{endpoints: cfg.Endpoints, transport: cfg.Transport, http: cfg.BuilderHTTP},
 		auditMaterialRescuer{submitter: cfg.Runtime.WorkloadSubmitter, feeCap: cfg.Runtime.TxFeeCap()})
@@ -428,7 +461,7 @@ func (p *AuditMaterialPlane) advance(ctx context.Context, task auditmat.TaskRef)
 	return status
 }
 
-// ServeKeys serves cortex.v1.AuditKeyService over TLS on cfg.KeyListen until
+// ServeKeys serves cortex.v1.AuditKeyService and WorkerMaterialService over TLS on cfg.KeyListen until
 // ctx ends. The leaf certificate's SHA-256 is what every upload confirmation
 // signs, so a Task Builder pins exactly this certificate.
 func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
@@ -440,6 +473,9 @@ func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
 	mux := http.NewServeMux()
 	path, handler := cortexv1connect.NewAuditKeyServiceHandler(server)
 	mux.Handle(path, handler)
+	path, handler = cortexv1connect.NewWorkerMaterialServiceHandler(&auditmat.MaterialServer{ChainID: p.cfg.ChainID, WorkerOperator: p.cfg.Operator,
+		Keys: p.keys, Chain: auditMaterialChain{keeper: p.cfg.Keeper}}, connect.WithReadMaxBytes(64<<10))
+	mux.Handle(path, auditmat.WithWriteDeadlines(handler))
 	listener, err := net.Listen("tcp", p.cfg.KeyListen)
 	if err != nil {
 		return fmt.Errorf("audit key service: %w", err)

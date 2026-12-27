@@ -627,8 +627,11 @@ func (t V1VerifyTx) SubmitReport(ctx context.Context, taskID [32]byte, reason ui
 		return v1verify.TxOutcome{}, err
 	}
 	name := txclient.DataUnavailableReasonBuilderUnavailable
-	if reason == v1verify.ReasonWorkerEvidenceInvalid {
+	switch reason {
+	case v1verify.ReasonWorkerEvidenceInvalid:
 		name = txclient.DataUnavailableReasonWorkerEvidenceInvalid
+	case v1verify.ReasonCheckVersionUnsupported:
+		name = txclient.DataUnavailableReasonCheckVersion
 	}
 	payload, err := txclient.MarshalMessage(txclient.MsgReportDataUnavailable, txclient.ReportDataUnavailableMessage{
 		TaskID: hex32(taskID[:]), VerifyRound: 1, SubmitterAddress: addr, EvidenceKind: txclient.EvidenceKindUnspecified, Reason: name})

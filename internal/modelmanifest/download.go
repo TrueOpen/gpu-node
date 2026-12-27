@@ -60,7 +60,7 @@ type DownloaderConfig struct {
 //
 //   - only https is fetched, and a redirect to any other scheme is refused;
 //   - the host is resolved by the downloader, every returned address is
-//     checked (see checkPublicAddr), and the connection goes to that checked
+//     checked (see CheckPublicAddr), and the connection goes to that checked
 //     IP through a dialer that never resolves a name again, so a DNS answer
 //     cannot change between the check and the connect;
 //   - TLS still verifies the certificate against the original host name;
@@ -243,7 +243,7 @@ func (d *Downloader) resolve(ctx context.Context, host string, trusted bool) (ne
 	}
 	if !trusted {
 		for _, addr := range addrs {
-			if err := checkPublicAddr(addr); err != nil {
+			if err := CheckPublicAddr(addr); err != nil {
 				return netip.Addr{}, fmt.Errorf("host %s resolves to %s: %w", host, addr, err)
 			}
 		}
@@ -270,10 +270,10 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("fec0::/10"),      // deprecated site-local
 }
 
-// checkPublicAddr refuses loopback, private, link-local, unspecified,
+// CheckPublicAddr refuses loopback, private, link-local, unspecified,
 // multicast, metadata and other special-purpose addresses, for IPv4 and IPv6.
 // An IPv4-mapped IPv6 address is judged as the IPv4 address it carries.
-func checkPublicAddr(addr netip.Addr) error {
+func CheckPublicAddr(addr netip.Addr) error {
 	addr = addr.Unmap()
 	switch {
 	case !addr.IsValid():
