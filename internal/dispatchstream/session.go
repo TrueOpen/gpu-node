@@ -28,6 +28,9 @@ import (
 
 const frameName = "nexus.v1.DispatchStreamFrameV1"
 
+// movedTimeout bounds Config.Moved, which runs in the stream's main loop.
+const movedTimeout = 2 * time.Second
+
 // Config configures one Builder's DispatchStream session.
 type Config struct {
 	ChainID         string
@@ -456,7 +459,10 @@ func (s *Session) serve(ctx context.Context) (progressed bool, err error) {
 			// The peer of a stream that is never cut can answer keepalives for
 			// ever from a machine the Builder has left.
 			if s.cfg.Moved != nil {
-				if err := s.cfg.Moved(ctx); err != nil {
+				mctx, cancel := context.WithTimeout(ctx, movedTimeout)
+				err := s.cfg.Moved(mctx)
+				cancel()
+				if err != nil {
 					return progressed, err
 				}
 			}

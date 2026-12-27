@@ -532,6 +532,66 @@ func TestSession(t *testing.T) {
 		h.bind(t)
 	})
 
+	t.Run("a Builder that moves with an order in flight gets the unacked message again", func(t *testing.T) {
+		ticks := make(chan time.Time)
+		var moved atomic.Bool
+		h := startPrepared(t, func(c *Config) {
+			c.Moved = func(context.Context) error {
+				if moved.Load() {
+					return errors.New("moved")
+				}
+				return nil
+			}
+		}, func(s *Session) { s.keepaliveTicks = ticks })
+		c, nonce := h.bind(t)
+		h.enqueue(t, reject(1))
+		h.enqueue(t, reject(2))
+		c.recvSkippingKeepalive()
+		first := innerBytes(t, c.recvSkippingKeepalive())
+		c.send(ackFrame(nonce, 1))
+		c.send(revokeFrame(nonce, 1, revoke(t, 1, builderKeyHex)))
+		if f := c.recvSkippingKeepalive(); f.GetAck() == nil {
+			t.Fatalf("want the ack of the revoke, got %v", f)
+		}
+		moved.Store(true)
+		ticks <- time.Time{}
+		c.waitGone()
+		moved.Store(false)
+
+		c2, nonce2 := h.bind(t)
+		f := c2.recvSkippingKeepalive()
+		validFrame(t, f)
+		if f.GetCursor() != 1 || !bytes.Equal(f.GetStreamNonce(), nonce2) || !bytes.Equal(innerBytes(t, f), first) {
+			t.Fatalf("want the unacked message, unchanged, at cursor 1 of the new connection, got %v", f)
+		}
+		c2.send(ackFrame(nonce2, 1))
+		// The Builder did not see the ack and sends the same message again.
+		c2.send(revokeFrame(nonce2, 1, revoke(t, 1, builderKeyHex)))
+		if f := c2.recvSkippingKeepalive(); f.GetAck() == nil {
+			t.Fatalf("want the ack of the repeated revoke, got %v", f)
+		}
+		if n := len(h.handler.calls()); n != 1 {
+			t.Fatalf("handler called %d times, want 1", n)
+		}
+	})
+
+	t.Run("a slow answer about the Builder's endpoint does not hold the stream", func(t *testing.T) {
+		ticks := make(chan time.Time)
+		h := startPrepared(t, func(c *Config) {
+			c.Moved = func(ctx context.Context) error {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Error("Moved was called without a deadline")
+				}
+				return nil
+			}
+		}, func(s *Session) { s.keepaliveTicks = ticks })
+		c, _ := h.bind(t)
+		ticks <- time.Time{}
+		if f := c.recv(); f.GetKeepalive() == nil {
+			t.Fatalf("want a probe, got %v", f)
+		}
+	})
+
 	t.Run("missed keepalives force a reconnect", func(t *testing.T) {
 		ticks := make(chan time.Time)
 		h := startPrepared(t, func(c *Config) { c.MaxMissed = 2 }, func(s *Session) { s.keepaliveTicks = ticks })
