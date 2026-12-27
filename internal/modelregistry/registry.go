@@ -71,6 +71,7 @@ type Registry struct {
 	chainID                      string
 	proposerAddress              string
 	mu                           sync.RWMutex
+	confirming                   sync.Mutex // one support confirmation at a time
 	registrationReader           RegistrationReader
 	registrationSponsor          string
 	nowHeight                    func() (uint64, error)
@@ -376,10 +377,16 @@ func (r *Registry) Support(_ context.Context, req SupportRequest) (ModelStatus, 
 	return status, nil
 }
 
+// DailySupport confirms the support of a model on the chain. mu is not held meanwhile: the
+// confirmation can take minutes, and the chain event that reports it goes through PutStatus on
+// the loop that applies all events of this node.
 func (r *Registry) DailySupport(ctx context.Context, req DailySupportRequest) (ModelStatus, error) {
+	r.confirming.Lock()
+	defer r.confirming.Unlock()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	status, err := r.ensureStatusLocked(req.ModelID)
+	manifest, known := r.manifests[status.ManifestHash]
+	r.mu.Unlock()
 	if err != nil {
 		return ModelStatus{}, err
 	}
@@ -387,14 +394,21 @@ func (r *Registry) DailySupport(ctx context.Context, req DailySupportRequest) (M
 	if req.DryRun {
 		return status, nil
 	}
-	if err := r.confirmSupportLocked(ctx, status, SupportModeDaily, req.Enabled); err != nil {
+	if err := r.confirmSupport(ctx, status, manifest, known, SupportModeDaily, req.Enabled); err != nil {
 		return ModelStatus{}, err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// An event may have changed the rest of the status since.
+	if status, err = r.ensureStatusLocked(req.ModelID); err != nil {
+		return ModelStatus{}, err
+	}
+	status.DailySupportEnabled = req.Enabled
 	r.statuses[req.ModelID] = status
 	return status, nil
 }
 
-func (r *Registry) confirmSupportLocked(ctx context.Context, status ModelStatus, mode string, enabled bool) error {
+func (r *Registry) confirmSupport(ctx context.Context, status ModelStatus, manifest Manifest, known bool, mode string, enabled bool) error {
 	if r.supportConfirmer == nil {
 		if r.requireSupportConfirmation {
 			return fmt.Errorf("support confirmation client is required")
@@ -417,7 +431,7 @@ func (r *Registry) confirmSupportLocked(ctx context.Context, status ModelStatus,
 		Supported:        enabled,
 		EpochIndex:       keepercontract.TaskEpoch(currentHeight),
 	}
-	if manifest, ok := r.manifests[status.ManifestHash]; ok {
+	if known {
 		material.CapabilityMetadataHash = strings.TrimPrefix(manifest.MetadataHash, "sha256:")
 		verificationProfile, _ := json.Marshal(manifest.Verification)
 		verificationHash := sha256.Sum256(verificationProfile)
