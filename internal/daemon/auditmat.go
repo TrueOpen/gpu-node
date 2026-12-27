@@ -285,7 +285,9 @@ func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, t
 		return err
 	}
 	digest := codec.HashWithDomain("TRUEOPEN_C4_MATERIAL_SELF_RESCUE_V1", append(append([]byte(nil), taskID[:]...), m.GetReceipt().GetAuditKeyFingerprint()...))
-	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest})
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest,
+		// The plane advances one task after another and reads the lock again before it sends again.
+		CallerRetries: true})
 	if err != nil {
 		return err
 	}

@@ -86,6 +86,9 @@ func TestRecordedReceiptIsSelfRescuedNearTheInferDeadline(t *testing.T) {
 	if len(reqs) != 1 || reqs[0].Kind != txclient.MsgSubmitInferReceipt || reqs[0].DeadlineHeight != 150 {
 		t.Fatalf("requests = %+v", reqs)
 	}
+	if !reqs[0].CallerRetries {
+		t.Fatal("a refused rescue must not hold up the next one")
+	}
 	if err := txclient.ValidateMessagePayload(txclient.MsgSubmitInferReceipt, reqs[0].Payload); err != nil {
 		t.Fatalf("the rescue payload is the frozen message: %v", err)
 	}
