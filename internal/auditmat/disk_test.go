@@ -277,6 +277,40 @@ func TestDiskFailureDoesNotStopTheMaterial(t *testing.T) {
 	}
 }
 
+// A removal that failed is still tried again after a late copy of the same task.
+func TestAFailedRemovalIsNotForgotten(t *testing.T) {
+	r := newDiskRig(t)
+	ks, task := r.open(), testTask(1)
+	r.prepare(ks, task)
+	ks.disk.flush()
+	dir := ks.disk.taskDir(task)
+	if err := os.Rename(dir, dir+".kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("in the way"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ks.Destroy(task); err != nil {
+		t.Fatal(err)
+	}
+	ks.toDisk(task)
+	ks.disk.flush()
+	if !ks.disk.failed[task] {
+		t.Fatal("the removal is forgotten")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".kept", dir); err != nil {
+		t.Fatal(err)
+	}
+	ks.RetryDisk()
+	ks.disk.flush()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) || len(ks.disk.failed) != 0 {
+		t.Fatalf("still on disk: %v, %v", err, ks.disk.failed)
+	}
+}
+
 func TestOldMaterialLeavesTheDisk(t *testing.T) {
 	r := newDiskRig(t)
 	ks := r.open()

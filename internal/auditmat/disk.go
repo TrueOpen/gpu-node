@@ -389,10 +389,15 @@ func (d *DiskCopy) queue(j diskJob) <-chan struct{} {
 	return j.done
 }
 
-// settle notes whether a job is still to be done.
+// settle notes whether a job is still to be done. A removal stays noted until
+// it succeeds: a copy queued before it finds nothing left to copy, which says
+// nothing about the files on disk.
 func (d *DiskCopy) settle(j diskJob, ok bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.failed[j.task] && !j.remove {
+		return
+	}
 	if ok {
 		delete(d.failed, j.task)
 	} else {
