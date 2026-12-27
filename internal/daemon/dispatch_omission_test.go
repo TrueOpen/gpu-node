@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -439,19 +440,42 @@ func TestNodeThatGotATicketSkipsTheTask(t *testing.T) {
 
 func TestNewerRootBeforeEarliestSubmitIsEvidence(t *testing.T) {
 	x := newOmission(t, omLeaf(0, 250, "m")) // the bound root's leaf has no free slot
-	newer, newerRoot := omRoot(t, 185, 1, omLeaf(2, 250, "m"))
+	newer, newerRoot := omRoot(t, 180, 2, omLeaf(2, 250, "m"))
 	late, _ := omRoot(t, 195, 1, omLeaf(2, 250, "m")) // signed after earliest_submit 190: no evidence
-	// wire b30fba8: root_height + 2 must not pass earliest_submit_height.
-	tooLate, _ := omRoot(t, 189, 1, omLeaf(2, 250, "m"))
+	tooLate, _ := omRoot(t, 181, 1, omLeaf(2, 250, "m"))
 	x.roots.roots = append([]HeldRoot{late, tooLate, newer}, x.roots.roots...)
 	x.observe()
 	x.sweepAt(201)
 	reqs := x.tx.requests()
 	if len(reqs) != 1 || !proto.Equal(omChallenge(t, reqs[0]).GetHandraiseRoot(), newerRoot) {
-		t.Fatal("source (b): the newer root with root_height + 2 <= earliest_submit_height")
+		t.Fatal("source (b): the newer root newerRootLeadBlocks below earliest_submit_height")
 	}
 	if !proto.Equal(omChallenge(t, reqs[0]).GetBoundHandraiseRoot(), x.bound) {
 		t.Fatal("a newer-root proof carries the round's bound root preimage (bound_handraise_root)")
+	}
+}
+
+// A newer root is measured against the last round and says nothing about the first.
+func TestNodeThatCameBackBetweenTwoRoundsWasNotOmitted(t *testing.T) {
+	x := newOmission(t, omLeaf(0, 250, "m"))
+	newer, newerRoot := omRoot(t, 180, 2, omLeaf(2, 250, "m"))
+	x.roots.roots = append([]HeldRoot{newer}, x.roots.roots...)
+	second := proto.Clone(x.roster).(*taskv1.DispatchRosterV1)
+	second.Members = slices.Insert(second.Members, 1, &taskv1.DispatchRosterMemberV1{Slot: 4, SlotVersion: 1, OperatorAddress: hrCortex, CandidateWeight: 3})
+	rh, err := dispatchwire.RosterHash(dpChainID, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.chain.record.Rounds = append(x.chain.record.Rounds, chainclient.DispatchRoundSnapshot{Round: 1, HandraiseRootDigest: newer.RootDigest[:], RosterHash: rh[:]})
+	r := x.rosters.resp[hrBuilderA]
+	r.Rounds = append(r.Rounds, &nexusv1.DispatchRosterRoundV1{DispatchRound: 1, Roster: second, HandraiseRoot: newerRoot})
+	x.observe()
+	x.sweepAt(201)
+	if n := len(x.tx.requests()); n != 0 {
+		t.Fatalf("%d challenges of a round this node was away in", n)
+	}
+	if s := x.state(); s.State != layout.OmissionClear {
+		t.Fatalf("case is %v (%s)", s.State, s.Reason)
 	}
 }
 
@@ -466,7 +490,7 @@ func TestWindowCloseAbandons(t *testing.T) {
 
 func TestRefusedChallengeIsAbandonedButADuplicateIsOurs(t *testing.T) {
 	x := newOmission(t, omLeaf(2, 250, "m"))
-	x.tx.setReject("ERR_DISPATCH_CHALLENGE_INVALID_PROOF")
+	x.tx.setReject("failed to execute message; message index: 0: DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID: evidence root")
 	x.observe()
 	x.sweepAt(201)
 	if c := x.state(); c.State != layout.OmissionAbandoned {
