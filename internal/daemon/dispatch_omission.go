@@ -397,24 +397,28 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 	return w.close(ctx, c, layout.OmissionClear, "present in every examined round's roster", 0, p)
 }
 
+// newerRootLeadBlocks is how far below an order's earliest_submit_height a root
+// newer than the round's own must be before this node calls the round an
+// omission.
+const newerRootLeadBlocks = 10
+
 func (w *OmissionWatcher) candidates(ctx context.Context, c layout.OmissionCase, rec chainclient.DispatchRecordSnapshot, prof chainclient.TaskProfileSnapshot) ([]omissionCandidate, error) {
 	serves := func(r HeldRoot) bool {
 		n, err := heldNotice(r)
 		return err == nil && w.leafServes(n.GetProof().GetLeaf(), prof, rec.RecordedHeight)
 	}
-	// wire b30fba8: a newer root must satisfy root_height + 2 <=
-	// earliest_submit_height, which excludes a root signed after dispatch of
-	// an order admitted one block ahead.
+	// root_height is the height at which the Builder collected the leaves. The
+	// lead covers the time until the root is signed and stored.
 	var pool []HeldRoot
-	if rec.EarliestSubmitHeight >= 2 {
+	if rec.EarliestSubmitHeight >= newerRootLeadBlocks {
 		var err error
-		if pool, err = w.cfg.Roots.RootsUpTo(ctx, c.Builder, rec.EarliestSubmitHeight-2, w.cfg.RootScan); err != nil {
+		if pool, err = w.cfg.Roots.RootsUpTo(ctx, c.Builder, rec.EarliestSubmitHeight-newerRootLeadBlocks, w.cfg.RootScan); err != nil {
 			return nil, err
 		}
 	}
 	pool = slices.DeleteFunc(pool, func(r HeldRoot) bool { return !serves(r) })
 	var out []omissionCandidate
-	for _, rd := range rec.Rounds {
+	for i, rd := range rec.Rounds {
 		cand := omissionCandidate{round: rd.Round}
 		digest := [32]byte(rd.HandraiseRootDigest)
 		if r, ok, err := w.cfg.Roots.RootByDigest(ctx, c.Builder, digest); err != nil {
@@ -422,8 +426,11 @@ func (w *OmissionWatcher) candidates(ctx context.Context, c layout.OmissionCase,
 		} else if ok && serves(r) {
 			cand.bound = &r
 		}
+		// The record holds one earliest_submit_height, that of the order as it
+		// was last signed. It says nothing about when an earlier round was
+		// opened, so an earlier round is held to the root it is bound to.
 		for _, r := range pool {
-			if r.RootDigest != digest {
+			if r.RootDigest != digest && i == len(rec.Rounds)-1 {
 				cand.newer = append(cand.newer, r)
 			}
 		}
