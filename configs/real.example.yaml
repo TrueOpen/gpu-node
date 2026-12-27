@@ -265,8 +265,8 @@ dispatch:
   # this node in the last 24 hours when that is more. Above it an order is
   # still accepted and generated, and its output is sent once the chain has
   # recorded it (a few blocks later). Records that never land count against
-  # their Builder until later ones land on time or days pass. true turns the
-  # bound off.
+  # their Builder until later ones land on time and are paid, or days pass.
+  # true turns the bound off.
   # unrecorded_delivery_limit_off: false
   # Largest text order input (bytes) this node takes inline in a dispatch
   # offer, so the order starts without a separate input read. Absent or 0: off

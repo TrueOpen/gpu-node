@@ -136,6 +136,7 @@ func TestUnrecordedMissesAreForgivenByRecordsAndByTime(t *testing.T) {
 	for range unrecordedForgiveStreak {
 		h.l.recorded(ctx, h.order("a", unrecText, 1000))
 	}
+	h.income("a", 10_000)
 	recs := h.admitted("a", unrecText, 1000, 2)
 	if len(recs) != 1 {
 		t.Fatalf("after one streak: %d", len(recs))
@@ -144,6 +145,43 @@ func TestUnrecordedMissesAreForgivenByRecordsAndByTime(t *testing.T) {
 	h.now = h.now.Add(3 * 24 * time.Hour)
 	if got := len(h.admitted("a", unrecText, 1000, 10)); got != 4 {
 		t.Fatalf("after three more days: %d", got)
+	}
+}
+
+// Records on time forgive a missed order only together with the income that
+// makes up for its value, in whichever order the two arrive.
+func TestUnrecordedForgivenessNeedsIncomeForTheOrdersValue(t *testing.T) {
+	ctx := context.Background()
+	h := newUnrecordedHarness(t)
+	h.l.missed(ctx, h.admitted("a", unrecText, 1_000_000, 1)[0])
+	left := func() int { return len(h.l.state.Builders["a"].Missed) }
+	for range 5 * unrecordedForgiveStreak { // small orders
+		h.l.recorded(ctx, h.order("a", unrecText, 10))
+		h.income("a", 10)
+	}
+	if left() != 1 {
+		t.Fatal("small orders forgave a large one")
+	}
+	h.reopen() // what was earned survives a restart
+	h.income("a", 10_000_000-1000-1)
+	h.income("b", 10_000_000) // another Builder's income does not count
+	if left() != 1 {
+		t.Fatal("forgiven below the income asked for")
+	}
+	h.income("a", 1)
+	if left() != 0 {
+		t.Fatal("not forgiven with both conditions met")
+	}
+	// Another miss starts both over.
+	h.l.missed(ctx, h.admitted("a", unrecText, 100, 1)[0])
+	h.income("a", 5000)
+	for range unrecordedForgiveStreak - 1 {
+		h.l.recorded(ctx, h.order("a", unrecText, 100))
+	}
+	h.l.missed(ctx, h.admitted("a", unrecText, 100, 1)[0])
+	h.l.recorded(ctx, h.order("a", unrecText, 100))
+	if left() != 2 {
+		t.Fatalf("missed = %d", left())
 	}
 }
 

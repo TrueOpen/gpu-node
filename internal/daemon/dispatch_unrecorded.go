@@ -49,8 +49,11 @@ const (
 	// unrecordedCreditBPS is the share of the last 24 hours' settled income.
 	unrecordedCreditBPS = 100
 	// A missed record is forgiven, oldest first, after this many consecutive
-	// records on time from the same Builder, or after this long.
+	// records on time from the same Builder, once what settled for this node
+	// through that Builder meanwhile is this many times the missed order's value
+	// (many small orders do not make up for a large one), or after this long.
 	unrecordedForgiveStreak = 20
+	unrecordedForgiveIncome = 10
 	unrecordedForgiveEvery  = 24 * time.Hour
 	unrecordedWindow        = 24 * time.Hour
 	unrecordedBucket        = time.Hour
@@ -80,6 +83,8 @@ type incomeBucket struct {
 type unrecordedBuilder struct {
 	Missed []unrecordedOrder `json:"missed,omitempty"`
 	Streak int               `json:"streak,omitempty"`
+	// Earned is what settled through this Builder since Streak started.
+	Earned uint64 `json:"earned,omitempty"`
 	// ForgivenUnix is when the last missed record was forgiven by time, or
 	// when the oldest one was added to an empty list.
 	ForgivenUnix int64          `json:"forgiven,omitempty"`
@@ -238,8 +243,9 @@ func (l *unrecordedLimit) recorded(ctx context.Context, rec layout.DispatchRecor
 	ticket := rec.TicketHash.String()
 	if i := slices.IndexFunc(b.Missed, func(m unrecordedOrder) bool { return m.Ticket == ticket }); i >= 0 {
 		b.Missed = slices.Delete(b.Missed, i, i+1)
-	} else if b.Streak++; b.Streak >= unrecordedForgiveStreak {
-		b.Streak, b.Missed = 0, b.Missed[1:]
+	} else {
+		b.Streak++
+		b.forgiveByRecords()
 	}
 	l.save(ctx)
 }
@@ -266,7 +272,7 @@ func (l *unrecordedLimit) missed(ctx context.Context, rec layout.DispatchRecord)
 	if len(b.Missed) == 0 {
 		b.ForgivenUnix = now.Unix()
 	}
-	b.Missed, b.Streak = append(b.Missed, o), 0
+	b.Missed, b.Streak, b.Earned = append(b.Missed, o), 0, 0
 	if n := len(b.Missed) - unrecordedMaxMissed; n > 0 {
 		b.Missed = b.Missed[n:]
 	}
@@ -304,6 +310,10 @@ func (l *unrecordedLimit) settled(ctx context.Context, builder string, at chainc
 	} else {
 		b.Income = append(b.Income, incomeBucket{StartUnix: start, Amount: amount})
 	}
+	if len(b.Missed) > 0 {
+		b.Earned = hrAddSat(b.Earned, amount)
+		b.forgiveByRecords()
+	}
 	l.save(ctx)
 }
 
@@ -326,6 +336,15 @@ func (l *unrecordedLimit) builder(name string) *unrecordedBuilder {
 		l.state.Builders[name] = b
 	}
 	return b
+}
+
+// forgiveByRecords forgives the oldest missed record when both the records on
+// time and the income since the last change are enough.
+func (b *unrecordedBuilder) forgiveByRecords() {
+	if len(b.Missed) == 0 || b.Streak < unrecordedForgiveStreak || b.Earned/unrecordedForgiveIncome < b.Missed[0].Amount {
+		return
+	}
+	b.Streak, b.Earned, b.Missed = 0, 0, b.Missed[1:]
 }
 
 func (l *unrecordedLimit) forgiveByTime(b *unrecordedBuilder, now time.Time) {
