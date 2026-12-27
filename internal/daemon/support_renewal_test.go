@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -164,6 +165,36 @@ func TestSupportRenewerSpacesResubmissionsWhileTheChainCatchesUp(t *testing.T) {
 	renewer.RunOnce(context.Background())
 	if len(confirmer.calls) != 2 {
 		t.Fatalf("renewals = %v, want a resubmission once the spacing elapsed", confirmer.calls)
+	}
+}
+
+// The chain accepts a confirmation of support that is not active yet and refreshes
+// nothing. The renewer keeps trying, further and further apart.
+func TestSupportRenewerSpacesSubmissionsTheChainDoesNotApply(t *testing.T) {
+	renewer, confirmer := renewalFixture(t, 1000, 900, nil)
+	start := time.Unix(1000, 0)
+	now := start
+	renewer.cfg.Now = func() time.Time { return now }
+
+	var sent []time.Duration
+	for ; now.Sub(start) <= 2*time.Hour; now = now.Add(time.Second) {
+		before := len(confirmer.calls)
+		renewer.RunOnce(context.Background())
+		if len(confirmer.calls) > before {
+			sent = append(sent, now.Sub(start))
+		}
+	}
+	want := []time.Duration{0, 2 * time.Minute, 6 * time.Minute, 14 * time.Minute, 30 * time.Minute, time.Hour, 90 * time.Minute, 2 * time.Hour}
+	if !slices.Equal(sent, want) {
+		t.Fatalf("submissions at %v, want %v", sent, want)
+	}
+
+	// A refresh that shows ends the spacing.
+	fresh, _ := renewalFixture(t, 1000, 10, nil)
+	renewer.cfg.Keeper = fresh.cfg.Keeper
+	renewer.RunOnce(context.Background())
+	if got := renewer.resubmitAfter(); got != SupportResubmitInterval {
+		t.Fatalf("spacing after a refresh = %v, want %v", got, SupportResubmitInterval)
 	}
 }
 

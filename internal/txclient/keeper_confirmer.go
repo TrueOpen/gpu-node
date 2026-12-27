@@ -102,24 +102,12 @@ func (c keeperConfirmer) Confirm(ctx context.Context, req Request, included Incl
 		return supportMatchesDeclaration(support, msg), nil
 
 	case MsgBatchConfirmModelSupport:
-		var msg BatchConfirmModelSupportMessage
-		if err := json.Unmarshal(req.Payload, &msg); err != nil {
-			return false, err
-		}
-		for _, item := range msg.Confirmations {
-			for _, model := range item.SupportedModels {
-				state, err := c.reader.ModelSupport(ctx, item.OperatorAddress, string(model))
-				if pendingKeeperState(err) {
-					return false, nil
-				}
-				if err != nil {
-					return false, err
-				}
-				if !state.DeclaredSupport || state.LastRefreshHeight.Uint64() < included.Height || state.OperatorAddress != item.OperatorAddress || state.ModelID != string(model) {
-					return false, nil
-				}
-			}
-		}
+		// A code-0 inclusion is the recorded confirmation. The support rows are not
+		// compared with it: the chain leaves a row as it is, and still accepts the
+		// confirmation, when the row was already refreshed in the same epoch or when
+		// the declaration has not been activated yet. A wait for such a row to show
+		// this height never ends. The support renewer reads the rows itself and
+		// confirms again if they stay stale.
 		return true, nil
 
 	case MsgSubmitInferReceipt:
