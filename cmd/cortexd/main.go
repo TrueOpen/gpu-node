@@ -1131,6 +1131,7 @@ func newTaskRunnerWithDiffusion(cfg config.Config, rt *daemon.Runtime, diffusion
 			return nil, err
 		}
 		link.Bind(plane)
+		rt.SetTaskSettledObserver(plane.ObserveSettled)
 	}
 	return runner, nil
 }
