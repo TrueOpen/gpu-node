@@ -509,6 +509,29 @@ func TestSession(t *testing.T) {
 		c.waitGone()
 	})
 
+	t.Run("a Builder that moved is dialled again at the next tick", func(t *testing.T) {
+		ticks := make(chan time.Time)
+		var moved atomic.Bool
+		h := startPrepared(t, func(c *Config) {
+			c.Moved = func(context.Context) error {
+				if moved.Load() {
+					return errors.New("moved")
+				}
+				return nil
+			}
+		}, func(s *Session) { s.keepaliveTicks = ticks })
+		c, _ := h.bind(t)
+		ticks <- time.Time{}
+		if f := c.recv(); f.GetKeepalive() == nil {
+			t.Fatalf("want a probe while the Builder has not moved, got %v", f)
+		}
+		moved.Store(true)
+		ticks <- time.Time{}
+		c.waitGone()
+		moved.Store(false)
+		h.bind(t)
+	})
+
 	t.Run("missed keepalives force a reconnect", func(t *testing.T) {
 		ticks := make(chan time.Time)
 		h := startPrepared(t, func(c *Config) { c.MaxMissed = 2 }, func(s *Session) { s.keepaliveTicks = ticks })

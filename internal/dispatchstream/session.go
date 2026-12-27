@@ -50,8 +50,13 @@ type Config struct {
 	// generation). It is called for every Builder-signed frame; caching with
 	// rotation awareness is the caller's job (daemon's builderKeyCache).
 	BuilderKeys func(context.Context) (dispatchwire.BuilderKeys, error)
-	Store       *store.Store
-	Handler     Handler
+	// Moved, when set, reports why the current connection no longer leads to
+	// the Builder's published endpoint, and nil while it does or while that is
+	// not known. It is asked at every keepalive tick; an answer closes the
+	// stream, and the reconnect dials the published endpoint.
+	Moved   func(context.Context) error
+	Store   *store.Store
+	Handler Handler
 
 	KeepaliveEvery time.Duration // default 15s
 	PruneEvery     time.Duration // outbox + dedup prune while bound; default 10m
@@ -447,6 +452,13 @@ func (s *Session) serve(ctx context.Context) (progressed bool, err error) {
 			// failed read is not such an observation.
 			if keys, err := s.cfg.BuilderKeys(ctx); err == nil && !keys.CurrentActive {
 				return progressed, fmt.Errorf("Builder %s current service key is no longer ACTIVE", s.cfg.BuilderOperator)
+			}
+			// The peer of a stream that is never cut can answer keepalives for
+			// ever from a machine the Builder has left.
+			if s.cfg.Moved != nil {
+				if err := s.cfg.Moved(ctx); err != nil {
+					return progressed, err
+				}
 			}
 			c.kaMu.Lock()
 			v, ok := c.ka.probe(uint64(max(s.cfg.Now().UnixMilli(), 0)))
