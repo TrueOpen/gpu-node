@@ -505,9 +505,14 @@ func (w *Worker) handleAssignmentFinalized(ctx context.Context, event chainclien
 		}
 	}
 	// Frames and the Fin are pre-chain delivery to the dispatching Builder
-	// (W7-W11); only the receipt and the evidence wait for the record.
+	// (W7-W11); only the receipt and the evidence wait for the record. A
+	// dispatching Builder whose service key is revoked takes no Fin, and that
+	// does not hold the receipt of a recorded order.
 	if err := w.ensureFinDelivered(ctx, event); err != nil {
-		return InferResult{}, err
+		if !errors.Is(err, builderdirectory.ErrServiceKeyRevoked) {
+			return InferResult{}, err
+		}
+		w.cfg.Trace.Event("fin_delivery_skipped", tasktrace.Str("task", event.TaskID), tasktrace.Err("error", err))
 	}
 	if state.InferDeadlineHeight == 0 {
 		return InferResult{}, ErrAwaitingDispatchRecord
