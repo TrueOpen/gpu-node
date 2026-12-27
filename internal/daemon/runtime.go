@@ -186,6 +186,8 @@ type Runtime struct {
 	auditMaterialObserver *auditMaterialObserverSlot
 	// v1VerifyObserver hands the V1 panel events to the V1 Verifier path.
 	v1VerifyObserver *auditMaterialObserverSlot
+	// taskSettledObserver hands EventTaskSettled to the dispatch plane.
+	taskSettledObserver *auditMaterialObserverSlot
 }
 
 // ObserveChainProgress records what the last Keeper poll saw. The poller calls
@@ -516,6 +518,7 @@ func BuildRuntimeWithOptions(ctx context.Context, cfg config.Config, opts Runtim
 	segmentVRFObserver := &segmentVRFObserverSlot{}
 	auditMaterialObserver := &auditMaterialObserverSlot{}
 	v1VerifyObserver := &auditMaterialObserverSlot{}
+	taskSettledObserver := &auditMaterialObserverSlot{}
 	if cfg.UsesRealDependencies() && deps.Keeper != nil {
 		taskReader, _ := deps.Keeper.(KeeperTaskReader)
 		modelReader, _ := deps.Keeper.(KeeperModelRegistryReader)
@@ -527,6 +530,7 @@ func BuildRuntimeWithOptions(ctx context.Context, cfg config.Config, opts Runtim
 			// V1 audit sampling and material events (C4); a no-op until the
 			// audit material plane registers (audit_material.enabled).
 			OnAuditMaterialEvent: auditMaterialObserver.observe,
+			OnTaskSettled:        taskSettledObserver.observe,
 			// V1 panel events (package C); a no-op until the V1 Verifier
 			// path registers (v1_verify.enabled on a Verifier node).
 			OnV1VerifyEvent: v1VerifyObserver.observe,
@@ -717,6 +721,7 @@ func BuildRuntimeWithOptions(ctx context.Context, cfg config.Config, opts Runtim
 		verifyRoundObserver:         verifyRoundObserver,
 		segmentVRFObserver:          segmentVRFObserver,
 		auditMaterialObserver:       auditMaterialObserver,
+		taskSettledObserver:         taskSettledObserver,
 		v1VerifyObserver:            v1VerifyObserver,
 		Store:                       db,
 		Dependencies:                deps,
