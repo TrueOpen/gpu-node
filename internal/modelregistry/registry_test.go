@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/txclient"
 )
@@ -237,6 +238,44 @@ func TestOperatorSupportRequiresIntentWhileDailySupportUsesServiceConfirmation(t
 	}
 	if len(confirmer.materials) != 1 || confirmer.materials[0].SupportMode != SupportModeDaily {
 		t.Fatalf("support confirmations = %#v, want only daily confirmation", confirmer.materials)
+	}
+}
+
+type confirmingFunc func()
+
+func (f confirmingFunc) ConfirmSupport(context.Context, SupportMaterial) (string, error) {
+	f()
+	return "confirmed", nil
+}
+
+// The event of the confirmation arrives while the confirmation is still awaited: it is applied
+// at once, and what it says about the model stays.
+func TestDailySupportDoesNotHoldUpEvents(t *testing.T) {
+	const model = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+	var svc *Registry
+	svc = NewRegistry(RegistryConfig{
+		NowHeight: func() (uint64, error) { return 100, nil }, SupporterAddress: "cortex1supporter", Signer: fixedSigner,
+		SupportConfirmer: confirmingFunc(func() {
+			applied := make(chan struct{})
+			go func() {
+				svc.PutStatus(ModelStatus{ModelID: model, ProfileVersion: "1", ChainState: "from the event", Supported: true})
+				_, _ = svc.List(context.Background(), ListRequest{})
+				close(applied)
+			}()
+			select {
+			case <-applied:
+			case <-time.After(10 * time.Second):
+				t.Error("the event waits for the confirmation")
+			}
+		}),
+	})
+	svc.PutStatus(ModelStatus{ModelID: model, ProfileVersion: "1"})
+	status, err := svc.DailySupport(context.Background(), DailySupportRequest{ModelID: model, Enabled: true})
+	if err != nil || !status.DailySupportEnabled || !status.Supported || status.ChainState != "from the event" {
+		t.Fatalf("status %+v, err %v", status, err)
+	}
+	if kept, _ := svc.Status(context.Background(), StatusRequest{ModelID: model}); kept != status {
+		t.Fatalf("kept %+v, returned %+v", kept, status)
 	}
 }
 
