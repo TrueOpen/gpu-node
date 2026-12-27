@@ -65,3 +65,55 @@ func TestDescriptorClientDialsOnlyTheOnChainDescriptor(t *testing.T) {
 		t.Fatalf("non-member = %v", err)
 	}
 }
+
+func TestDescriptorClientReportsAMovedBuilder(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	at := BuilderEndpoint{OperatorAddress: hrBuilderA, Endpoint: srv.URL, TLSPubkeyHash: builderclient.TLSPubkeyHash(srv.Certificate()),
+		Source: BuilderEndpointSourceDescriptor, DescriptorVersion: 2}
+	r := &movingResolver{ep: at}
+	c := &descriptorClient{builder: hrBuilderA, endpoints: r, http: builderclient.NewDispatchStreamHTTPClient()}
+	if err := c.Moved(t.Context()); err != nil {
+		t.Fatalf("before any dial: %v", err)
+	}
+	req, _ := http.NewRequest(http.MethodPost, dispatchStreamBase+"/x", nil)
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	for _, tc := range []struct {
+		name  string
+		ep    func(*BuilderEndpoint)
+		err   error
+		moved bool
+	}{
+		{name: "same endpoint", ep: func(*BuilderEndpoint) {}},
+		{name: "new version, same endpoint", ep: func(e *BuilderEndpoint) { e.DescriptorVersion = 3 }},
+		{name: "another address", ep: func(e *BuilderEndpoint) { e.Endpoint, e.DescriptorVersion = "https://192.0.2.1:8080", 3 }, moved: true},
+		{name: "another TLS key", ep: func(e *BuilderEndpoint) { e.TLSPubkeyHash, e.DescriptorVersion = strings.Repeat("ab", 32), 3 }, moved: true},
+		{name: "older than the one dialled", ep: func(e *BuilderEndpoint) { e.Endpoint, e.DescriptorVersion = "https://192.0.2.1:8080", 1 }},
+		{name: "not from the chain", ep: func(e *BuilderEndpoint) {
+			e.Endpoint, e.Source = "https://192.0.2.1:8080", BuilderEndpointSourceBootstrap
+		}},
+		{name: "not readable", ep: func(e *BuilderEndpoint) { e.Endpoint = "https://192.0.2.1:8080" }, err: io.ErrUnexpectedEOF},
+	} {
+		r.ep, r.err = at, tc.err
+		tc.ep(&r.ep)
+		if err := c.Moved(t.Context()); (err != nil) != tc.moved {
+			t.Errorf("%s: Moved = %v, want moved %v", tc.name, err, tc.moved)
+		}
+	}
+}
+
+type movingResolver struct {
+	ep  BuilderEndpoint
+	err error
+}
+
+func (r *movingResolver) ResolveBuilderEndpoint(context.Context, string) (BuilderEndpoint, error) {
+	return r.ep, r.err
+}
