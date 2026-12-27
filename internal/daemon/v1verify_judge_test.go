@@ -10,6 +10,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/diagnostics"
+	"github.com/TrueOpen/cortex/internal/modelmanifest"
 	"github.com/TrueOpen/cortex/internal/modelregistry"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
@@ -74,6 +75,12 @@ func TestV1JudgeReadinessAndSupportGate(t *testing.T) {
 	}
 	if err := noManifest.Model(ctx, text); err == nil || errors.Is(err, v1verify.ErrNotJudgeable) {
 		t.Fatalf("an unreachable manifest: %v", err)
+	}
+	noManifest.ChatTemplate = func(context.Context, chainclient.CurrentModelProfileSnapshot) (string, error) {
+		return "", modelmanifest.ErrChatTemplateMissing
+	}
+	if err := noManifest.Model(ctx, text); !errors.Is(err, v1verify.ErrNotJudgeable) {
+		t.Fatalf("a missing chat template file: %v", err)
 	}
 	// What no read can change is still decided while the chain is unreachable.
 	unreachable.Tokenizer = false
