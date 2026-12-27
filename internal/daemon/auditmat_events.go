@@ -236,6 +236,7 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	pollTicker, reconcileTicker := time.NewTicker(poll), time.NewTicker(reconcile)
 	defer pollTicker.Stop()
 	defer reconcileTicker.Stop()
+	defer p.svc.Wait()
 	p.reconcile(ctx)
 	for {
 		p.drive(ctx)

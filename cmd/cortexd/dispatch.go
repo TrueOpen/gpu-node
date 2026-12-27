@@ -118,7 +118,7 @@ func newDispatchPlane(cfg config.Config, rt *daemon.Runtime, runner *daemon.Task
 		Panel: panel, AuditOnly: cfg.AuditOnly(), Diffusion: diffusion,
 		CapabilityGate: rt.CapabilityGate, ProfileSpecs: rt.ProfileGates, AuditMaterial: cfg.AuditMaterial.Enabled,
 		MaterialRoom: rt.AuditMaterialRoom(), MaterialReservationGraceBlocks: cfg.AuditMaterial.WithDefaults().ReservationGraceBlocks,
-		Sign: rt.DispatchSigner(), Submitter: submitter,
+		Sign: rt.DispatchSigner(), Submitter: submitter, ConcurrentRescue: cfg.Tx.SharedSequences,
 		HandraiseChain: chain, DispatchChain: chain, VerifierChain: chain, OmissionChain: chain,
 		Rosters: rt.DispatchRosters(),
 	})

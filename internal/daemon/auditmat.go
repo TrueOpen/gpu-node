@@ -387,7 +387,7 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	svc, err := auditmat.New(auditmat.Config{
 		ChainID: cfg.ChainID, WorkerOperator: cfg.Operator, WorkerServiceAddress: nonEmpty(serviceAddress, cfg.Operator),
 		Sign: cfg.Runtime.DispatchSigner(), Keys: keys, HTTP: cfg.UploadHTTP,
-		RescueMarginBlocks: cfg.RescueMargin, LifecycleCapBlocks: cfg.LifecycleCap, Log: cfg.Logger,
+		RescueMarginBlocks: cfg.RescueMargin, ConcurrentRescue: cfg.Runtime.cfg.Tx.SharedSequences, LifecycleCapBlocks: cfg.LifecycleCap, Log: cfg.Logger,
 		KeyServiceEndpoint: cfg.KeyEndpoint, KeyServiceCertSHA256: identity.LeafSHA256,
 	}, auditMaterialChain{keeper: cfg.Keeper}, auditMaterialSource{evidence: cfg.Evidence, store: cfg.Store, diffusion: cfg.Diffusion},
 		auditMaterialBuilders{endpoints: cfg.Endpoints, transport: cfg.Transport, http: cfg.BuilderHTTP},

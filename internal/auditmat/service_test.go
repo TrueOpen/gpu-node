@@ -469,6 +469,64 @@ func TestSelfRescueTriggersAtTheMarginOnlyAndOnce(t *testing.T) {
 	}
 }
 
+// blockedRescuer answers each submission when the test lets it: the wait for the block.
+type blockedRescuer struct {
+	arrived chan [32]byte
+	block   chan error
+}
+
+func (r *blockedRescuer) SubmitSignedMaterialReceipt(ctx context.Context, id [32]byte, _ *taskv1.MsgSubmitSignedMaterialReceipt) error {
+	r.arrived <- id
+	select {
+	case err := <-r.block:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// With ConcurrentRescue a step does not wait for the block that takes the receipt, a receipt being
+// sent is not sent again, also after the task was forgotten, and a refused one is.
+func TestConcurrentSelfRescueDoesNotHoldUpTheNextTask(t *testing.T) {
+	f := newFixture(t)
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	r := &blockedRescuer{arrived: make(chan [32]byte, 8), block: make(chan error)}
+	f.svc.rescuer, f.svc.cfg.ConcurrentRescue = r, true
+	f.chain.head = 255
+	for range 3 {
+		if err := f.step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-r.arrived
+	f.svc.Forget(f.task.TaskID)
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.arrived:
+		t.Fatal("sent again while it is being sent")
+	case <-time.After(50 * time.Millisecond):
+	}
+	r.block <- errors.New("refused")
+	f.svc.Wait()
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	<-r.arrived
+	r.block <- nil
+	f.svc.Wait()
+	if err := f.step(); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Wait()
+	if len(r.arrived) != 0 {
+		t.Fatal("sent again after the chain took it")
+	}
+}
+
 func TestSelfRescueInTheLateWindowIsImmediate(t *testing.T) {
 	f := newFixture(t)
 	if err := f.step(); err != nil {

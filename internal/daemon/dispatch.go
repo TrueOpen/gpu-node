@@ -181,6 +181,9 @@ type DispatcherConfig struct {
 	// Required with Tx (CD §15.3). A value below the least margin is raised
 	// (rescueMargin).
 	ReceiptRescueMarginBlocks uint64
+	// ConcurrentRescue sends the receipts that are due at once instead of one
+	// after another (rescueReceipts). Set it only with tx.shared_sequences.
+	ConcurrentRescue bool
 
 	// Evidence retires the evidence scope of a never-recorded ticket at GC
 	// (S6). Nil: store rows only.
@@ -290,6 +293,10 @@ type Dispatcher struct {
 	// lock.
 	blocks             blockClock
 	rescueMarginLogged uint64
+	// rescuing are the tickets whose receipt is being sent on a goroutine of
+	// rescueWG (ConcurrentRescue), guarded by mu.
+	rescuing map[layout.StoredHash]bool
+	rescueWG sync.WaitGroup
 	// liab holds the task liability of accepted tickets the chain has not recorded yet (D9).
 	liab *acceptedLiabilities
 
@@ -403,7 +410,7 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 		cfg: cfg, chain: newDispatchFacts(cfg.Chain), work: make(chan struct{}, 1),
 		profiles: profiles, deadline: map[layout.StoredHash]time.Time{}, received: map[layout.StoredHash]time.Time{},
 		rebound: map[string]bool{}, wake: make(chan struct{}, 1),
-		conflictAlerted: map[layout.StoredHash]bool{}, offerChecks: map[layout.StoredHash]*offerInputCheck{}, reasking: map[layout.StoredHash]bool{},
+		conflictAlerted: map[layout.StoredHash]bool{}, offerChecks: map[layout.StoredHash]*offerInputCheck{}, reasking: map[layout.StoredHash]bool{}, rescuing: map[layout.StoredHash]bool{},
 		inlineInputs: map[layout.StoredHash][]byte{},
 		inputCommits: map[layout.StoredHash]struct{}{},
 		afterFunc:    func(after time.Duration, f func()) func() bool { return time.AfterFunc(after, f).Stop },

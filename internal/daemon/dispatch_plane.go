@@ -43,6 +43,8 @@ type DispatchPlaneConfig struct {
 	Local                       HandraiseLocal
 	Sign                        dispatchwire.DigestSigner
 	Submitter                   func() (txclient.Client, string)
+	// ConcurrentRescue: see DispatcherConfig.ConcurrentRescue.
+	ConcurrentRescue bool
 
 	HandraiseChain HandraiseChainView
 	DispatchChain  DispatchChainView
@@ -136,7 +138,7 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 		AnchorMaxSequenceTokens: d.AnchorMaxSequenceTokens, AnchorInputBytesPerToken: d.AnchorInputBytesPerToken, AnchorRequireSequenceLimit: true,
 		SweepEvery: cfg.SweepEvery, Chain: cfg.DispatchChain, Local: cfg.Local, Anchor: cfg.Anchor, AnchorAdmission: cfg.AnchorAdmission, ChainPause: cfg.ChainPause, AuditOnly: cfg.AuditOnly, Diffusion: cfg.Diffusion, AuditMaterial: cfg.AuditMaterial, MaterialRoom: cfg.MaterialRoom, MaterialReservationGraceBlocks: cfg.MaterialReservationGraceBlocks, Handraise: hr, Leases: leases,
 		Infer: cfg.Runner, Inputs: cfg.Evidence, Evidence: cfg.Evidence, Sign: cfg.Sign, Store: cfg.Store, Builders: dEnq,
-		Submitter: cfg.Submitter, ReceiptRescueMarginBlocks: d.ReceiptRescueMarginBlocks, Retiring: s.retiring,
+		Submitter: cfg.Submitter, ReceiptRescueMarginBlocks: d.ReceiptRescueMarginBlocks, ConcurrentRescue: cfg.ConcurrentRescue, Retiring: s.retiring,
 		Now: cfg.Now, Logger: cfg.Logger,
 	})
 	if err != nil {

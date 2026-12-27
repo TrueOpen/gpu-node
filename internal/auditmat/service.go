@@ -131,8 +131,12 @@ type Config struct {
 	Keys                 *KeyStore
 	HTTP                 *http.Client
 	RescueMarginBlocks   uint64
-	LifecycleCapBlocks   uint64
-	RetryInterval        time.Duration
+	// ConcurrentRescue sends each held receipt that is due on its own goroutine,
+	// so that the next task does not wait for the block that takes it. Set it
+	// only when the Rescuer gives its transactions different account sequences.
+	ConcurrentRescue   bool
+	LifecycleCapBlocks uint64
+	RetryInterval      time.Duration
 	// KeyServiceEndpoint is the https URL of this Worker's AuditKeyService and
 	// KeyServiceCertSHA256 the SHA-256 of its TLS leaf certificate (DER); both
 	// are signed into every ConfirmAuditMaterialUpload so the Task Builder can
@@ -155,7 +159,19 @@ type Service struct {
 
 	mu    sync.Mutex
 	tasks map[[32]byte]*taskState
+	// rescuing are the receipts being sent on a goroutine of rescueWG
+	// (ConcurrentRescue), guarded by mu. It is not part of taskState, which
+	// Forget drops.
+	rescuing map[rescueKey]bool
+	rescueWG sync.WaitGroup
 }
+
+// rescueKey names one held receipt: its task and its audit key.
+type rescueKey struct{ task, fingerprint [32]byte }
+
+// Wait returns once no receipt is being sent on a goroutine. The context given
+// to Advance ends them.
+func (s *Service) Wait() { s.rescueWG.Wait() }
 
 type taskState struct {
 	lastAttempt time.Time
@@ -201,7 +217,7 @@ func New(cfg Config, chain Chain, source MaterialSource, builders Builders, resc
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Service{cfg: cfg, chain: chain, source: source, builders: builders, rescuer: rescuer, tasks: map[[32]byte]*taskState{}}, nil
+	return &Service{cfg: cfg, chain: chain, source: source, builders: builders, rescuer: rescuer, tasks: map[[32]byte]*taskState{}, rescuing: map[rescueKey]bool{}}, nil
 }
 
 func (s *Service) state(id [32]byte) *taskState {
@@ -434,14 +450,43 @@ func (s *Service) maybeRescue(ctx context.Context, st *taskState, task TaskRef, 
 	if !late && (due == 0 || due > head+s.cfg.RescueMarginBlocks) {
 		return nil
 	}
-	if st.rescued[fp] {
+	key := rescueKey{task: task.TaskID, fingerprint: fp}
+	s.mu.Lock()
+	skip := st.rescued[fp] || s.rescuing[key]
+	if !skip && s.cfg.ConcurrentRescue {
+		s.rescuing[key] = true
+	}
+	s.mu.Unlock()
+	if skip {
 		return nil
 	}
+	if !s.cfg.ConcurrentRescue {
+		return s.rescue(ctx, st, task, due, head, r, fp)
+	}
+	s.rescueWG.Add(1)
+	go func() {
+		defer s.rescueWG.Done()
+		defer func() {
+			s.mu.Lock()
+			delete(s.rescuing, key)
+			s.mu.Unlock()
+		}()
+		if err := s.rescue(ctx, st, task, due, head, r, fp); err != nil && ctx.Err() == nil {
+			s.cfg.Log.Warn("audit material self-rescue failed; the next step tries again", "error", err)
+		}
+	}()
+	return nil
+}
+
+// rescue sends one held receipt and waits for the block that takes it.
+func (s *Service) rescue(ctx context.Context, st *taskState, task TaskRef, due, head uint64, r *taskv1.SignedMaterialReceiptV1, fp [32]byte) error {
 	msg := &taskv1.MsgSubmitSignedMaterialReceipt{Receipt: proto.Clone(r).(*taskv1.SignedMaterialReceiptV1), SubmitterAddress: s.cfg.WorkerServiceAddress}
 	if err := s.rescuer.SubmitSignedMaterialReceipt(ctx, task.TaskID, msg); err != nil {
 		return fmt.Errorf("auditmat: self-rescue of task %x: %w", task.TaskID, err)
 	}
+	s.mu.Lock()
 	st.rescued[fp] = true
+	s.mu.Unlock()
 	s.cfg.Log.Warn("audit material self-rescue submitted: the Task Builder did not lock a receipt it signed",
 		"task", fmt.Sprintf("%x", task.TaskID), "due_height", due, "head", head, "is_reupload", r.GetIsReupload())
 	return nil

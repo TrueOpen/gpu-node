@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +29,11 @@ const (
 	// blocks: a node that catches up reads heights much faster than the chain
 	// makes blocks.
 	maxRescueMarginTimeBlocks = 100
+	// maxConcurrentRescues bounds the receipts sent at once with
+	// ConcurrentRescue; the next ones follow at the next sweep. The broadcaster
+	// has as many transactions of one account in flight, and the chain takes as
+	// many free ones of one signer per block.
+	maxConcurrentRescues = 16
 )
 
 // rescueMargin is how many blocks before its deadline a receipt is
@@ -63,11 +71,19 @@ func (d *Dispatcher) receiptRescueMargin(ctx context.Context, height uint64) uin
 // out exactly as signed; only the outer Tx signer differs (CD §8.3). One
 // rescue per receipt; one the chain or the node refused is tried again by the
 // next sweep until the deadline. The caller holds the work lock.
+//
+// With ConcurrentRescue each receipt is sent on its own goroutine, without the
+// work lock, so neither the next receipt nor an offer waits for the block that
+// takes it. The transactions then need different account sequences
+// (tx.shared_sequences).
 func (d *Dispatcher) rescueReceipts(ctx context.Context, height uint64) error {
 	tx, addr := d.submitter()
 	if tx == nil || addr == "" {
 		return nil
 	}
+	// Read before the records: a rescue that ends in between is still in here,
+	// and its record may have been read before its hash was written.
+	sending := d.rescuesInFlight()
 	recs, err := layout.ReceiptRescueCandidates(ctx, d.cfg.Store)
 	if err != nil {
 		return fmt.Errorf("dispatcher: rescue candidates: %w", err)
@@ -76,48 +92,93 @@ func (d *Dispatcher) rescueReceipts(ctx context.Context, height uint64) error {
 		return nil
 	}
 	margin := d.receiptRescueMargin(ctx, height)
+	if d.cfg.ConcurrentRescue {
+		slices.SortStableFunc(recs, func(a, b layout.DispatchRecord) int {
+			return cmp.Compare(a.InferDeadlineHeight, b.InferDeadlineHeight)
+		})
+	}
 	var errs []error
 	for _, rec := range recs {
 		if rec.RescueTxHash != "" || height > rec.InferDeadlineHeight || height+margin < rec.InferDeadlineHeight {
 			continue
 		}
-		a, err := d.cfg.Chain.DispatchAssignment(ctx, rec.TaskID[:])
-		if err != nil {
-			errs = append(errs, fmt.Errorf("ticket %s: %w", rec.TicketHash, err))
-			continue
-		}
-		if a.ReceiptAccepted {
-			if _, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
-				r.ReceiptAccepted = true
-				return nil
-			}); err != nil {
+		if !d.cfg.ConcurrentRescue {
+			if err := d.rescueReceipt(ctx, rec, height, tx, addr); err != nil {
 				errs = append(errs, err)
 			}
 			continue
 		}
-		obs, err := d.submitRescue(ctx, rec, tx, addr)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("ticket %s rescue: %w", rec.TicketHash, err))
+		if sending[rec.TicketHash] {
 			continue
 		}
-		if obs.Rejected {
-			errs = append(errs, fmt.Errorf("ticket %s rescue refused: %s", rec.TicketHash, strings.TrimSpace(obs.RejectReason)))
-			continue
+		if len(sending) >= maxConcurrentRescues {
+			break
 		}
-		hash := obs.TxHash
-		if hash == "" {
-			hash = "submitted"
-		}
-		if _, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
-			r.RescueTxHash = hash
-			return nil
-		}); err != nil {
-			errs = append(errs, err)
-		}
-		d.cfg.Logger.Warn("infer receipt self-rescued", "alert", "infer_receipt_self_rescue", "ticket", rec.TicketHash.String(),
-			"height", height, "infer_deadline_height", rec.InferDeadlineHeight, "tx", hash)
+		sending[rec.TicketHash] = true
+		d.startRescue(ctx, rec, height, tx, addr)
 	}
 	return errors.Join(errs...)
+}
+
+// startRescue runs rescueReceipt on its own goroutine. A failure is logged; the
+// next sweep starts it again.
+func (d *Dispatcher) startRescue(ctx context.Context, rec layout.DispatchRecord, height uint64, tx txclient.Client, addr string) {
+	d.mu.Lock()
+	d.rescuing[rec.TicketHash] = true
+	d.mu.Unlock()
+	d.rescueWG.Add(1)
+	go func() {
+		defer d.rescueWG.Done()
+		defer func() {
+			d.mu.Lock()
+			delete(d.rescuing, rec.TicketHash)
+			d.mu.Unlock()
+		}()
+		if err := d.rescueReceipt(ctx, rec, height, tx, addr); err != nil && ctx.Err() == nil {
+			d.cfg.Logger.Warn("infer receipt self-rescue failed; the next sweep tries again", "err", err)
+		}
+	}()
+}
+
+// rescuesInFlight is a copy of the tickets whose receipt startRescue is sending.
+func (d *Dispatcher) rescuesInFlight() map[layout.StoredHash]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.rescuing)
+}
+
+// rescueReceipt sends one receipt unless the chain has it already, waits for the
+// block that takes it, and records the result.
+func (d *Dispatcher) rescueReceipt(ctx context.Context, rec layout.DispatchRecord, height uint64, tx txclient.Client, addr string) error {
+	a, err := d.cfg.Chain.DispatchAssignment(ctx, rec.TaskID[:])
+	if err != nil {
+		return fmt.Errorf("ticket %s: %w", rec.TicketHash, err)
+	}
+	if a.ReceiptAccepted {
+		_, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
+			r.ReceiptAccepted = true
+			return nil
+		})
+		return err
+	}
+	obs, err := d.submitRescue(ctx, rec, tx, addr)
+	if err != nil {
+		return fmt.Errorf("ticket %s rescue: %w", rec.TicketHash, err)
+	}
+	if obs.Rejected {
+		return fmt.Errorf("ticket %s rescue refused: %s", rec.TicketHash, strings.TrimSpace(obs.RejectReason))
+	}
+	hash := obs.TxHash
+	if hash == "" {
+		hash = "submitted"
+	}
+	_, err = layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
+		r.RescueTxHash = hash
+		return nil
+	})
+	d.cfg.Logger.Warn("infer receipt self-rescued", "alert", "infer_receipt_self_rescue", "ticket", rec.TicketHash.String(),
+		"height", height, "infer_deadline_height", rec.InferDeadlineHeight, "tx", hash)
+	return err
 }
 
 func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord, tx txclient.Client, addr string) (txclient.Observation, error) {
