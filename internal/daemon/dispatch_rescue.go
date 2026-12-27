@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/codec"
@@ -15,9 +16,50 @@ import (
 	"github.com/TrueOpen/cortex/internal/txclient"
 )
 
+const (
+	// minRescueMarginBlocks and minRescueMarginTime are the least a receipt is
+	// sent before its deadline, whatever is configured: it waits for the blocks
+	// filled before it, and the receipts of one node go out one after another.
+	minRescueMarginBlocks = 20
+	minRescueMarginTime   = 10 * time.Second
+	// maxRescueMarginTimeBlocks bounds what minRescueMarginTime becomes in
+	// blocks: a node that catches up reads heights much faster than the chain
+	// makes blocks.
+	maxRescueMarginTimeBlocks = 100
+)
+
+// rescueMargin is how many blocks before its deadline a receipt is
+// self-submitted: the largest of the configured margin, the chain's, 20 blocks,
+// and the blocks made in 10 seconds. An interval of 0 is not known.
+func rescueMargin(configured, chain uint64, interval time.Duration) uint64 {
+	margin := max(configured, chain, minRescueMarginBlocks)
+	if interval > 0 {
+		margin = max(margin, min(uint64((minRescueMarginTime+interval-1)/interval), maxRescueMarginTimeBlocks))
+	}
+	return margin
+}
+
+// receiptRescueMargin is rescueMargin with the chain's parameter and the block
+// interval as this node sees them. It logs a change. The caller holds the work
+// lock.
+func (d *Dispatcher) receiptRescueMargin(ctx context.Context, height uint64) uint64 {
+	var chain uint64
+	if params, err := d.chain.DispatchParamsAt(ctx, height); err == nil {
+		chain = params.SelfRescueMarginBlocks
+	}
+	interval, _ := d.blocks.interval()
+	margin := rescueMargin(d.cfg.ReceiptRescueMarginBlocks, chain, interval)
+	if margin != d.rescueMarginLogged {
+		d.rescueMarginLogged = margin
+		d.cfg.Logger.Info("receipt self-rescue margin", "blocks", margin, "configured", d.cfg.ReceiptRescueMarginBlocks,
+			"chain", chain, "block_interval", interval)
+	}
+	return margin
+}
+
 // rescueReceipts self-submits MsgSubmitInferReceipt for a recorded ticket
 // whose signed receipt the chain has not accepted once infer_deadline_height
-// is within ReceiptRescueMarginBlocks (CD §5.2 W13, §8.2). The receipt goes
+// is within receiptRescueMargin (CD §5.2 W13, §8.2). The receipt goes
 // out exactly as signed; only the outer Tx signer differs (CD §8.3). One
 // rescue per receipt; one the chain or the node refused is tried again by the
 // next sweep until the deadline. The caller holds the work lock.
@@ -30,9 +72,13 @@ func (d *Dispatcher) rescueReceipts(ctx context.Context, height uint64) error {
 	if err != nil {
 		return fmt.Errorf("dispatcher: rescue candidates: %w", err)
 	}
+	if len(recs) == 0 {
+		return nil
+	}
+	margin := d.receiptRescueMargin(ctx, height)
 	var errs []error
 	for _, rec := range recs {
-		if rec.RescueTxHash != "" || height > rec.InferDeadlineHeight || height+d.cfg.ReceiptRescueMarginBlocks < rec.InferDeadlineHeight {
+		if rec.RescueTxHash != "" || height > rec.InferDeadlineHeight || height+margin < rec.InferDeadlineHeight {
 			continue
 		}
 		a, err := d.cfg.Chain.DispatchAssignment(ctx, rec.TaskID[:])

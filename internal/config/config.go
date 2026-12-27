@@ -795,7 +795,9 @@ type DispatchConfig struct {
 	ChainPauseRefreshMS uint64               `yaml:"chain_pause_refresh_ms"`
 	Stream              DispatchStreamConfig `yaml:"stream"`
 	// ReceiptRescueMarginBlocks: blocks before infer_deadline_height an
-	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11).
+	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11). The node uses
+	// at least 20 blocks, the chain's self_rescue_margin_blocks and the blocks
+	// made in 10 seconds.
 	ReceiptRescueMarginBlocks uint64                 `yaml:"receipt_rescue_margin_blocks"`
 	Omission                  DispatchOmissionConfig `yaml:"omission"`
 	AnchorAdmission           AnchorAdmissionConfig  `yaml:"anchor_admission"`

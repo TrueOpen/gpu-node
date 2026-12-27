@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/codec"
@@ -74,11 +75,11 @@ func TestRecordedReceiptIsSelfRescuedNearTheInferDeadline(t *testing.T) {
 	if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(rec.TicketHash), receipt); err != nil {
 		t.Fatal(err)
 	}
-	x.chain.with(func(f *fakeDispatchChain) { f.height = 140 })
+	x.chain.with(func(f *fakeDispatchChain) { f.height = 129 })
 	if err := x.d.Sweep(ctx); err != nil || len(tx.requests()) != 0 {
-		t.Fatalf("140 + 5 < 150: not yet (%v, %d)", err, len(tx.requests()))
+		t.Fatalf("129 + 20 < 150: not yet (%v, %d)", err, len(tx.requests()))
 	}
-	x.chain.with(func(f *fakeDispatchChain) { f.height = 145 })
+	x.chain.with(func(f *fakeDispatchChain) { f.height = 130 })
 	if err := x.d.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -167,5 +168,27 @@ func TestRescueNeedsAMargin(t *testing.T) {
 	cfg.ReceiptRescueMarginBlocks, cfg.ServiceAddress = 5, ""
 	if _, err := NewDispatcher(context.Background(), cfg); err == nil {
 		t.Fatal("a Tx without the submitter's ServiceAddress is refused")
+	}
+}
+
+func TestRescueMarginIsNeverTooSmall(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		configured, chain uint64
+		interval          time.Duration
+		want              uint64
+	}{
+		{"an old config", 5, 10, time.Second, 20},
+		{"interval not known", 5, 10, 0, 20},
+		{"the config asks for more", 40, 10, time.Second, 40},
+		{"the chain asks for more", 5, 30, time.Second, 30},
+		{"ten seconds of fast blocks", 20, 10, 200 * time.Millisecond, 50},
+		{"rounded up", 20, 10, 300 * time.Millisecond, 34},
+		{"a node that catches up", 20, 10, time.Millisecond, 100},
+		{"a config above the bound of the time", 200, 10, time.Millisecond, 200},
+	} {
+		if got := rescueMargin(c.configured, c.chain, c.interval); got != c.want {
+			t.Errorf("%s: margin = %d, want %d", c.name, got, c.want)
+		}
 	}
 }
