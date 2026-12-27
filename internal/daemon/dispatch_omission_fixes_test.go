@@ -162,29 +162,6 @@ func TestStuckCasesDoNotStarveANewOne(t *testing.T) {
 	}
 }
 
-func TestEvidenceSlotFromTheDrawnPool(t *testing.T) {
-	leaf := omLeaf(2, 250, "m")
-	leaf.Handraise.Member.CandidatePoolSnapshotId = bytes.Repeat([]byte{0x55}, 32) // signed against another pool snapshot
-	x := newOmission(t, leaf)
-	x.chain.pool = map[string]chainclient.CandidateMemberRefSnapshot{strings.Repeat("66", 32): {Slot: 5, SlotVersion: 1, OperatorAddress: hrCortex}}
-	x.observe()
-	x.sweepAt(201)
-	reqs := x.tx.requests()
-	if len(reqs) != 1 {
-		t.Fatalf("requests = %+v", reqs)
-	}
-	if p := omChallenge(t, reqs[0]).GetNonInclusionProof(); p.GetPredecessor().GetSlot() != 1 || p.GetSuccessor().GetSlot() != 7 {
-		t.Fatalf("proof around the drawn pool's slot 5: %v", p)
-	}
-
-	y := newOmission(t, proto.Clone(leaf).(*taskv1.HandraiseRootLeafV1))
-	y.observe()
-	y.sweepAt(201)
-	if c := y.state(); c.State != layout.OmissionClear || len(y.tx.requests()) != 0 {
-		t.Fatalf("not in the pool the draw used: clear, %+v", c)
-	}
-}
-
 func TestMismatchingRostersFallBackToTheNextBuilder(t *testing.T) {
 	for name, spoil := range map[string]func(x *omFixture, r *nexusv1.DispatchRosterRoundV1){
 		"roster hash": func(_ *omFixture, r *nexusv1.DispatchRosterRoundV1) { r.Roster.Members = r.Roster.Members[:1] },

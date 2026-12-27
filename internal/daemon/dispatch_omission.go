@@ -32,7 +32,6 @@ type OmissionChainView interface {
 	CommittedHeight(context.Context) (uint64, error)
 	DispatchRecord(ctx context.Context, sessionID []byte, orderSequence uint64) (chainclient.DispatchRecordSnapshot, error)
 	TaskProfile(ctx context.Context, taskID []byte) (chainclient.TaskProfileSnapshot, error)
-	CandidatePoolMember(ctx context.Context, snapshotID []byte, operator string) (chainclient.CandidateMemberRefSnapshot, error)
 	DispatchChallenge(ctx context.Context, challengeID []byte) (chainclient.DispatchChallengeSnapshot, error)
 	DispatchParams(ctx context.Context) (chainclient.DispatchParamsSnapshot, error)
 }
@@ -268,8 +267,26 @@ func (w *OmissionWatcher) Sweep(ctx context.Context) error {
 type omissionCandidate struct {
 	round uint32
 	bound *HeldRoot  // (a) the round's bound root, held, leaf serving
-	newer []HeldRoot // (b) roots with root_height + 2 <= earliest_submit, leaf serving, newest first
+	newer []HeldRoot // (b) roots at least newerRootLeadBlocks below earliest_submit_height, leaf serving, newest first
 }
+
+// evidence lists what this node can show for the round, best first: the root
+// the round is bound to, then the held roots newer than it.
+func (c omissionCandidate) evidence(bound *taskv1.SignedHandraiseRootV1) []HeldRoot {
+	var out []HeldRoot
+	if c.bound != nil {
+		out = append(out, *c.bound)
+	}
+	for _, r := range c.newer {
+		if r.RootHeight > bound.GetRootHeight() || (r.RootHeight == bound.GetRootHeight() && r.RootVersion > bound.GetRootVersion()) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// maxRefusedOmissionProofs bounds the challenges of one case the chain refuses.
+const maxRefusedOmissionProofs = 4
 
 func windowClose(c layout.OmissionCase, p chainclient.DispatchParamsSnapshot) uint64 {
 	return hrAddSat(c.RecordedHeight, p.ChallengeWindowBlocks)
@@ -333,68 +350,63 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 		w.cfg.Logger.Warn("no roster for a candidate omission", "task", c.TaskID.String(), "err", miss)
 		return w.rosterMissing(ctx, c, cands[0].round, height, closeAt, p)
 	}
+	refused := ""
+	refusals := 0
 	for _, cand := range cands { // rounds in record order: the earliest omitted round wins (S8 Q2)
 		bound := rounds[cand.round].GetHandraiseRoot()
-		evidence := cand.bound
-		if evidence == nil {
-			for i, r := range cand.newer {
-				if r.RootHeight > bound.GetRootHeight() || (r.RootHeight == bound.GetRootHeight() && r.RootVersion > bound.GetRootVersion()) {
-					evidence = &cand.newer[i]
-					break
-				}
-			}
-		}
-		if evidence == nil {
-			continue
-		}
-		notice, err := heldNotice(*evidence)
-		if err != nil {
-			continue
-		}
 		roster := rounds[cand.round].GetRoster()
-		member := notice.GetProof().GetLeaf().GetHandraise().GetMember()
-		if member.GetOperatorAddress() != w.cfg.Operator {
-			continue // not this node's leaf
-		}
-		slot := member.GetSlot()
-		if !bytes.Equal(member.GetCandidatePoolSnapshotId(), roster.GetCandidatePoolSnapshotId()) { // S8 Q4
-			m, err := w.cfg.Chain.CandidatePoolMember(ctx, roster.GetCandidatePoolSnapshotId(), w.cfg.Operator)
-			if errors.Is(err, chainclient.ErrNotFound) {
-				continue // not in the pool the draw used
+		for _, evidence := range cand.evidence(bound) {
+			notice, err := heldNotice(evidence)
+			if err != nil {
+				continue
+			}
+			member := notice.GetProof().GetLeaf().GetHandraise().GetMember()
+			if member.GetOperatorAddress() != w.cfg.Operator {
+				continue // not this node's leaf
+			}
+			if !bytes.Equal(member.GetCandidatePoolSnapshotId(), roster.GetCandidatePoolSnapshotId()) {
+				continue // the chain takes a leaf of the draw's own snapshot only
+			}
+			slot := member.GetSlot()
+			proof, err := dispatchwire.NonInclusion(roster, slot)
+			if errors.Is(err, dispatchwire.ErrInRoster) {
+				if i := slices.IndexFunc(roster.GetMembers(), func(m *taskv1.DispatchRosterMemberV1) bool { return m.GetSlot() == slot }); i >= 0 &&
+					roster.GetMembers()[i].GetOperatorAddress() != w.cfg.Operator {
+					w.cfg.Logger.Warn("this node's slot is in the roster under another operator", "task", c.TaskID.String(), "round", cand.round,
+						"slot", slot, "operator", roster.GetMembers()[i].GetOperatorAddress())
+				}
+				break // the slot is the same in every leaf of the snapshot
 			}
 			if err != nil {
-				return builderclient.Retryable(err)
+				return err
 			}
-			slot = m.Slot
-		}
-		proof, err := dispatchwire.NonInclusion(roster, slot)
-		if errors.Is(err, dispatchwire.ErrInRoster) {
-			if i := slices.IndexFunc(roster.GetMembers(), func(m *taskv1.DispatchRosterMemberV1) bool { return m.GetSlot() == slot }); i >= 0 &&
-				roster.GetMembers()[i].GetOperatorAddress() != w.cfg.Operator {
-				w.cfg.Logger.Warn("this node's slot is in the roster under another operator", "task", c.TaskID.String(), "round", cand.round,
-					"slot", slot, "operator", roster.GetMembers()[i].GetOperatorAddress())
+			var first *taskv1.DispatchRosterV1
+			if cand.round != 0 { // S8 Q3
+				first = rounds[rec.Rounds[0].Round].GetRoster()
 			}
-			continue
+			msg := &taskv1.MsgChallengeDispatchOmission{TaskId: bytes.Clone(c.TaskID[:]), DispatchRound: cand.round,
+				ChallengerAddress: w.addrOr(), Roster: roster, FirstRoundRoster: first, HandraiseRoot: notice.GetRoot(),
+				InclusionProof: notice.GetProof(), NonInclusionProof: proof}
+			if cand.bound == nil || evidence.RootDigest != cand.bound.RootDigest {
+				// wire b30fba8: a newer root is compared with the round's bound
+				// root only through that root's signed preimage (checkRosters
+				// bound it to the record's digest).
+				msg.BoundHandraiseRoot = proto.Clone(bound).(*taskv1.SignedHandraiseRootV1)
+			}
+			reason, err := w.challenge(ctx, c, cand.round, msg, height, closeAt, p)
+			if err != nil || reason == "" {
+				return err
+			}
+			// The chain refused this proof. Another root may still prove it.
+			if refused, refusals = reason, refusals+1; refusals == maxRefusedOmissionProofs {
+				return w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+refused, 0, p)
+			}
 		}
-		if err != nil {
-			return err
-		}
-		var first *taskv1.DispatchRosterV1
-		if cand.round != 0 { // S8 Q3
-			first = rounds[rec.Rounds[0].Round].GetRoster()
-		}
-		msg := &taskv1.MsgChallengeDispatchOmission{TaskId: bytes.Clone(c.TaskID[:]), DispatchRound: cand.round,
-			ChallengerAddress: w.addrOr(), Roster: roster, FirstRoundRoster: first, HandraiseRoot: notice.GetRoot(),
-			InclusionProof: notice.GetProof(), NonInclusionProof: proof}
-		if evidence != cand.bound {
-			// wire b30fba8: a newer root is compared with the round's bound
-			// root only through that root's signed preimage (checkRosters
-			// bound it to the record's digest).
-			msg.BoundHandraiseRoot = proto.Clone(bound).(*taskv1.SignedHandraiseRootV1)
-		}
-		return w.challenge(ctx, c, cand.round, msg, height, closeAt, p)
 	}
-	return w.close(ctx, c, layout.OmissionClear, "present in every examined round's roster", 0, p)
+	if refused != "" {
+		return w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+refused, 0, p)
+	}
+	return w.close(ctx, c, layout.OmissionClear, "no held root shows this node missing from a round's roster", 0, p)
 }
 
 // newerRootLeadBlocks is how far below an order's earliest_submit_height a root
@@ -525,11 +537,15 @@ func (w *OmissionWatcher) rosterRequest(ctx context.Context, builder string, c l
 		Authentication: &nexusv1.GetDispatchRosterRequest_RosterRequest{RosterRequest: m}}, nil
 }
 
+// challengeProofInvalid is the chain's refusal of one proof. It says nothing
+// about a proof from another root.
+const challengeProofInvalid = "DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID"
+
 // challengeRefused: the chain refused the proof itself (S8 Q8); anything
 // else is retried.
 func challengeRefused(reason string) bool {
 	return slices.ContainsFunc([]string{"ERR_DISPATCH_CHALLENGE", "ERR_CHALLENGE_DUPLICATE",
-		"DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID", "DISPATCH_REJECT_CODE_V1_CHALLENGE_WINDOW_CLOSED", "DISPATCH_REJECT_CODE_V1_CHALLENGE_DUPLICATE",
+		challengeProofInvalid, "DISPATCH_REJECT_CODE_V1_CHALLENGE_WINDOW_CLOSED", "DISPATCH_REJECT_CODE_V1_CHALLENGE_DUPLICATE",
 	}, func(code string) bool { return strings.Contains(reason, code) })
 }
 
@@ -560,35 +576,40 @@ func (w *OmissionWatcher) ownChallenge(ctx context.Context, c layout.OmissionCas
 	return s.Challenger == w.addrOr() && bytes.Equal(s.TaskID, c.TaskID[:]), nil
 }
 
-func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, round uint32, msg *taskv1.MsgChallengeDispatchOmission, height, closeAt uint64, p chainclient.DispatchParamsSnapshot) error {
+// challenge submits one proof of an omission. proofRefused is the chain's reason
+// when it refused this proof; the case is then still open.
+func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, round uint32, msg *taskv1.MsgChallengeDispatchOmission, height, closeAt uint64, p chainclient.DispatchParamsSnapshot) (proofRefused string, err error) {
 	id, err := dispatchwire.OmissionChallengeID(w.cfg.ChainID, c.TaskID, round, w.cfg.Operator, w.addrOr())
 	if err != nil {
-		return err
+		return "", err
 	}
 	obs, err := w.submit(ctx, c, txclient.MsgChallengeDispatchOmission, msg, closeAt, id)
 	if err != nil {
-		return builderclient.Retryable(err)
+		return "", builderclient.Retryable(err)
 	}
 	if obs.Rejected {
 		if own, err := w.ownChallenge(ctx, c, id); err != nil {
-			return err
+			return "", err
 		} else if !own {
 			if challengeRefused(obs.RejectReason) {
 				w.cfg.Logger.Error("omission challenge refused", "alert", AlertDispatchOmissionRefused, "task", c.TaskID.String(), "reason", obs.RejectReason)
-				return w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+obs.RejectReason, 0, p)
+				if strings.Contains(obs.RejectReason, challengeProofInvalid) {
+					return obs.RejectReason, nil
+				}
+				return "", w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+obs.RejectReason, 0, p)
 			}
 			w.cfg.Logger.Warn("omission challenge not accepted; retrying", "task", c.TaskID.String(), "reason", obs.RejectReason)
 			_, err := layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) { x.NextCheckHeight = height + w.cfg.RecheckBlocks })
-			return err
+			return "", err
 		}
 	}
 	c, err = layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) {
 		x.State, x.Round, x.ChallengeID, x.ChallengeTx, x.NextCheckHeight = layout.OmissionChallenged, round, layout.StoredHash(id), obs.TxHash, height+w.cfg.RecheckBlocks
 	})
 	if err != nil {
-		return builderclient.Retryable(err)
+		return "", builderclient.Retryable(err)
 	}
-	return w.syncChallenge(ctx, c, c.ChallengeID, height, p)
+	return "", w.syncChallenge(ctx, c, c.ChallengeID, height, p)
 }
 
 // rosterMissing waits RosterGraceBlocks after the first miss, then reports
