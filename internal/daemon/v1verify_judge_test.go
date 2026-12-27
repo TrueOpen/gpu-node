@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/diagnostics"
 	"github.com/TrueOpen/cortex/internal/modelregistry"
+	"github.com/TrueOpen/cortex/internal/v1verify"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
 
@@ -55,6 +57,28 @@ func TestV1JudgeReadinessAndSupportGate(t *testing.T) {
 	missing.Keeper = judgeKeeper{v1Keeper: keeper.v1Keeper, billingErr: chainclient.ErrBillingQueryMissing}
 	if err := missing.Readiness(ctx); err == nil {
 		t.Fatal("a chain without the billing query fails readiness")
+	}
+	if err := missing.Readiness(ctx); !errors.Is(err, v1verify.ErrNotJudgeable) {
+		t.Fatalf("a chain without the billing query: %v", err)
+	}
+	// A failed read decides nothing: the profile is neither judgeable nor
+	// unjudgeable, so its support is not renewed and not withdrawn either.
+	unreachable := j
+	unreachable.Keeper = judgeKeeper{v1Keeper: keeper.v1Keeper, billingErr: errors.New("connection refused")}
+	if err := unreachable.Model(ctx, text); err == nil || errors.Is(err, v1verify.ErrNotJudgeable) {
+		t.Fatalf("an unreachable chain: %v", err)
+	}
+	noManifest := j
+	noManifest.ChatTemplate = func(context.Context, chainclient.CurrentModelProfileSnapshot) (string, error) {
+		return "", errors.New("connection refused")
+	}
+	if err := noManifest.Model(ctx, text); err == nil || errors.Is(err, v1verify.ErrNotJudgeable) {
+		t.Fatalf("an unreachable manifest: %v", err)
+	}
+	// What no read can change is still decided while the chain is unreachable.
+	unreachable.Tokenizer = false
+	if err := unreachable.Model(ctx, text); !errors.Is(err, v1verify.ErrNotJudgeable) {
+		t.Fatalf("no tokenizer: %v", err)
 	}
 	// Round 5: a chat template that reads the clock, or one this node cannot
 	// read, makes the text profile unjudgeable.
