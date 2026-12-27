@@ -356,9 +356,8 @@ type drawMissing struct {
 // round 0 and of the round itself. broken tells that a suspect with both is
 // wrong by the chain's state.
 //
-// A report the Builder does not answer costs it a penalty, although an honest
-// one may only be offline. So a node reports only a record the chain's own
-// state shows to be wrong, or one that passed this node over.
+// A node reports only a record the chain's own state shows to be wrong, or one
+// that passed this node over.
 func missingRosters(suspects []dispatchwire.DrawSuspect, rosters map[uint32]*taskv1.DispatchRosterV1, operator string) (missing []drawMissing, broken bool) {
 	for _, s := range suspects {
 		complete := true

@@ -552,8 +552,7 @@ func TestOneReportForEachMissingRound(t *testing.T) {
 	other.wantQuiet("another node reported the round")
 }
 
-// A gap alone is reported only by a node it passed over: the Builder may be
-// honest and offline.
+// A gap alone is reported only by a node it passed over.
 func TestAGapIsReportedByThePassedOver(t *testing.T) {
 	for _, passed := range []bool{true, false} {
 		x := newDraw(t, []uint32{2})
