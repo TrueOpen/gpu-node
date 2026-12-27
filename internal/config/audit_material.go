@@ -19,6 +19,18 @@ type AuditMaterialConfig struct {
 	KeyDir string `yaml:"key_dir"`
 	// AllowNonRAMFSForTests skips the ramfs mount check. Tests only.
 	AllowNonRAMFSForTests bool `yaml:"allow_non_ramfs_for_tests"`
+	// MemoryOnly keeps no copy of the material on disk: a reboot then loses it,
+	// and with it the pay of a sampled task whose bundle no Task Builder holds.
+	MemoryOnly bool `yaml:"memory_only"`
+	// DiskCopyDir holds the copy, whose keys are sealed; default
+	// <artifacts.root>/audit-material.
+	DiskCopyDir string `yaml:"disk_copy_dir"`
+	// DiskKeyFile holds the secret (16 bytes or more) that opens the copy. It
+	// must be there without anybody's help when the machine starts, and should
+	// not be on the disk that holds the copy. Unset: the systemd credential
+	// trueopen-audit-material, then signer.password_file, then
+	// signer.password_env. With none of them the material is in memory only.
+	DiskKeyFile string `yaml:"disk_key_file"`
 	// PollIntervalMS spaces the passes over the sampled tasks this node is
 	// driving (an upload to retry, a held receipt to rescue at the margin).
 	// Tasks are added by the chain's sampling events, not by scanning the
@@ -46,7 +58,7 @@ type AuditMaterialConfig struct {
 	KeyServiceEndpoint string `yaml:"key_service_endpoint"`
 	// KeyServiceTLSCertFile and KeyServiceTLSKeyFile name the service's
 	// certificate and key (PEM). Both empty: a self-signed certificate is
-	// generated and kept (0600) in key_dir.
+	// generated and kept (0600) in <artifacts.root>/audit-tls.
 	KeyServiceTLSCertFile string `yaml:"key_service_tls_cert_file"`
 	KeyServiceTLSKeyFile  string `yaml:"key_service_tls_key_file"`
 	// MaxKeyDirBytes and MaxKeyDirTasks bound the RAM the key directory may
@@ -75,7 +87,7 @@ const (
 	defaultAuditMaterialPollMS   = 2_000
 	defaultAuditRescueMargin     = 60
 	defaultAuditLifecycleCap     = 195_000
-	minAuditLifecycleCapBlocks   = 192_825
+	minAuditLifecycleCapBlocks   = 194_475
 	auditMaterialUploadWindowMax = 225
 	defaultAuditReservationGrace = 1_000
 )
@@ -128,7 +140,7 @@ func (a AuditMaterialConfig) Validate(txEnabled bool) error {
 		return fmt.Errorf("audit_material.rescue_margin_blocks must stay below the 225-block upload window")
 	}
 	if d.LifecycleCapBlocks < minAuditLifecycleCapBlocks {
-		return fmt.Errorf("audit_material.lifecycle_cap_blocks must cover the 192,825-block worst path")
+		return fmt.Errorf("audit_material.lifecycle_cap_blocks must be at least 194,475, the longest audit the chain allows")
 	}
 	if strings.TrimSpace(d.KeyServiceListen) == "" || strings.TrimSpace(d.KeyServiceEndpoint) == "" {
 		return fmt.Errorf("audit_material needs key_service_listen and key_service_endpoint: a Task Builder that lost a key fetches it back from this Worker")

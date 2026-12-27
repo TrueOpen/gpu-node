@@ -1,0 +1,127 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/TrueOpen/cortex/internal/nodewire"
+	"github.com/TrueOpen/cortex/internal/txclient"
+	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
+)
+
+// sequencedChain takes the transactions of one account as a node does: an
+// account query answers the committed sequence, the mempool takes the next one
+// only, and a transaction counts once its block is made.
+type sequencedChain struct {
+	mu                 sync.Mutex
+	address            string
+	committed, mempool uint64
+	waiting            [][]byte
+	included           map[string]uint64
+	height, refused    uint64
+}
+
+func (c *sequencedChain) run(ctx context.Context, block time.Duration) {
+	t := time.NewTicker(block)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		c.mu.Lock()
+		c.height++
+		for _, tx := range c.waiting {
+			c.included[string(tx)] = c.height
+		}
+		c.waiting, c.committed = nil, c.mempool
+		c.mu.Unlock()
+	}
+}
+
+func (c *sequencedChain) Account(context.Context, string) (txclient.Account, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return txclient.Account{Address: c.address, AccountNumber: 1, Sequence: c.committed}, nil
+}
+
+func (c *sequencedChain) BroadcastTx(_ context.Context, tx []byte) (txclient.BroadcastResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if got := binary.BigEndian.Uint64(tx); got != c.mempool {
+		c.refused++
+		return txclient.BroadcastResult{Code: txclient.CodeWrongSequence, TxHash: string(tx), Log: "account sequence mismatch"}, nil
+	}
+	c.mempool++
+	c.waiting = append(c.waiting, bytes.Clone(tx))
+	return txclient.BroadcastResult{Code: txclient.CodeOK, TxHash: string(tx)}, nil
+}
+
+func (c *sequencedChain) Tx(_ context.Context, hash string) (txclient.InclusionResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h, ok := c.included[hash]
+	if !ok {
+		return txclient.InclusionResult{}, txclient.ErrTxNotFound
+	}
+	return txclient.InclusionResult{Code: txclient.CodeOK, Height: h, TxHash: hash}, nil
+}
+
+type sequencedSigner string
+
+func (s sequencedSigner) Address(context.Context, txclient.Kind) (string, error) {
+	return string(s), nil
+}
+
+func (s sequencedSigner) Sign(_ context.Context, r txclient.SignRequest) ([]byte, error) {
+	return append(binary.BigEndian.AppendUint64(nil, r.AccountSequence), r.PayloadDigest[:]...), nil
+}
+
+// Tasks sampled together register together: every transaction of the service
+// account lands, whichever path sends it.
+func TestMaterialTransactionsOfOneAccountAllLand(t *testing.T) {
+	addr, err := nodewire.CanonicalOperatorAddressString("trueopen", bytes.Repeat([]byte{8}, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := &sequencedChain{address: addr, committed: 7, mempool: 7, included: map[string]uint64{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	go chain.run(ctx, 40*time.Millisecond)
+	b := txclient.NewBroadcaster(txclient.BroadcasterConfig{ChainID: "c", GasPayer: addr, MaxFeeAmount: 1000, FeeDenom: "uusdc", GasLimit: 200000,
+		PollInterval: 10 * time.Millisecond, PollAttempts: 100, Signer: sequencedSigner(addr), RPC: chain,
+		Confirmer: txclient.ConfirmFunc(func(context.Context, txclient.Request, txclient.InclusionResult) (bool, error) { return true, nil })})
+	rescue := auditMaterialRescuer{submitter: func() (txclient.Client, string) { return b, addr }, feeCap: txclient.Coin{Amount: 1000, Denom: "uusdc"}}
+
+	const tasks = 8
+	errs := make(chan error, 2*tasks)
+	for i := range tasks {
+		id := [32]byte{byte(i + 1)}
+		go func() {
+			errs <- rescue.RegisterAuditMaterial(ctx, id, &taskv1.MsgRegisterAuditMaterial{TaskId: id[:],
+				MaterialBundleHash: bytes.Repeat([]byte{1}, 32), MaterialSizeBytes: 10, AuditKeyFingerprint: bytes.Repeat([]byte{2}, 32)})
+		}()
+		go func() {
+			errs <- rescue.SubmitSignedMaterialReceipt(ctx, id, &taskv1.MsgSubmitSignedMaterialReceipt{
+				Receipt: &taskv1.SignedMaterialReceiptV1{TaskId: id[:], MaterialBundleHash: make([]byte, 32), AuditKeyFingerprint: make([]byte, 32),
+					BuilderServiceSignature: make([]byte, 64), BuilderOperatorAddress: addr}})
+		}()
+	}
+	failed := 0
+	for range 2 * tasks {
+		if err := <-errs; err != nil {
+			failed++
+			t.Log(err)
+		}
+	}
+	chain.mu.Lock()
+	defer chain.mu.Unlock()
+	if failed != 0 || len(chain.included) != 2*tasks || chain.refused != 0 {
+		t.Fatalf("%d of %d failed, %d landed, %d refused for their sequence", failed, 2*tasks, len(chain.included), chain.refused)
+	}
+}

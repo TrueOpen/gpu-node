@@ -27,6 +27,7 @@ const (
 	EventV1DataUnavailableReported    = "task.v1.EventV1DataUnavailableReported"
 	EventTaskAuditConcluded           = "task.v1.EventTaskAuditConcluded"
 	EventV1VerifierPenaltyExecuted    = "task.v1.EventV1VerifierPenaltyExecuted"
+	EventV1MaterialSourcesOpened      = "task.v1.EventV1MaterialSourcesOpened"
 	eventV1MaterialWindowExpiredInner = "task.v1.EventV1MaterialWindowExpired"
 )
 
@@ -35,7 +36,8 @@ func IsEvent(rawType string) bool {
 	switch rawType {
 	case EventV1PanelAssigned, EventV1PanelBackupActivated, EventV1PanelRevealOpened, EventV1ReferenceArbRequested,
 		EventV1PanelConcluded, EventV1MaterialLocked, EventV1MaterialDisputeResolved, EventV1VerifierFault,
-		EventV1DataUnavailableReported, EventTaskAuditConcluded, EventV1VerifierPenaltyExecuted, eventV1MaterialWindowExpiredInner:
+		EventV1DataUnavailableReported, EventTaskAuditConcluded, EventV1VerifierPenaltyExecuted, EventV1MaterialSourcesOpened,
+		eventV1MaterialWindowExpiredInner:
 		return true
 	}
 	return false

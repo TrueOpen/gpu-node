@@ -33,6 +33,14 @@ const (
 	EndpointKindObjectGatewayHTTPS ServiceEndpointKind = "OBJECT_GATEWAY_HTTPS"
 	// EndpointKindHealthHTTPS is SERVICE_ENDPOINT_KIND_HEALTH_HTTPS = 3.
 	EndpointKindHealthHTTPS ServiceEndpointKind = "HEALTH_HTTPS"
+	// EndpointKindAnchorDA and EndpointKindAnchorRelay are
+	// SERVICE_ENDPOINT_KIND_ANCHOR_DA = 4 and _ANCHOR_RELAY = 5: where a Worker
+	// and a panel Verifier serve anchor audit material.
+	EndpointKindAnchorDA    ServiceEndpointKind = "ANCHOR_DA"
+	EndpointKindAnchorRelay ServiceEndpointKind = "ANCHOR_RELAY"
+	// EndpointKindWorkerMaterial is SERVICE_ENDPOINT_KIND_WORKER_MATERIAL = 6:
+	// where a Worker serves cortex.v1.WorkerMaterialService.
+	EndpointKindWorkerMaterial ServiceEndpointKind = "WORKER_MATERIAL"
 )
 
 // serviceEndpointURISchemes is the scheme allowlist the keeper's own validator
@@ -396,6 +404,12 @@ func decodeServiceEndpointKind(wire hubv1.ServiceEndpointKind) (ServiceEndpointK
 		return EndpointKindObjectGatewayHTTPS, nil
 	case hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_HEALTH_HTTPS:
 		return EndpointKindHealthHTTPS, nil
+	case hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_ANCHOR_DA:
+		return EndpointKindAnchorDA, nil
+	case hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_ANCHOR_RELAY:
+		return EndpointKindAnchorRelay, nil
+	case hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL:
+		return EndpointKindWorkerMaterial, nil
 	default:
 		return "", fmt.Errorf("endpoint_kind %s is not a kind this build understands", wire)
 	}
@@ -407,6 +421,9 @@ var serviceEndpointKindOrder = map[ServiceEndpointKind]int32{
 	EndpointKindNexusGRPC:          int32(hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_NEXUS_GRPC),
 	EndpointKindObjectGatewayHTTPS: int32(hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS),
 	EndpointKindHealthHTTPS:        int32(hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_HEALTH_HTTPS),
+	EndpointKindAnchorDA:           int32(hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_ANCHOR_DA),
+	EndpointKindAnchorRelay:        int32(hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_ANCHOR_RELAY),
+	EndpointKindWorkerMaterial:     int32(hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL),
 }
 
 // requireAscendingEndpointKinds enforces one kind per descriptor, in ascending

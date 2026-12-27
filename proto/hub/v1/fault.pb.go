@@ -182,8 +182,12 @@ type RoleFaultState struct {
 	SlashSummaryId       []byte                         `protobuf:"bytes,9,opt,name=slash_summary_id,json=slashSummaryId,proto3,oneof" json:"slash_summary_id,omitempty"`
 	RecordedHeight       uint64                         `protobuf:"varint,10,opt,name=recorded_height,json=recordedHeight,proto3" json:"recorded_height,omitempty"`
 	Status               RoleFaultStatus                `protobuf:"varint,11,opt,name=status,proto3,enum=hub.v1.RoleFaultStatus" json:"status,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// UNIX seconds, the start of EconomicsParamsV1.role_fault_retention_seconds.
+	// Zero on a receipt written before that parameter was set; such a receipt is
+	// pruned by height alone.
+	RecordedTime  uint64 `protobuf:"varint,12,opt,name=recorded_time,json=recordedTime,proto3" json:"recorded_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RoleFaultState) Reset() {
@@ -293,8 +297,16 @@ func (x *RoleFaultState) GetStatus() RoleFaultStatus {
 	return RoleFaultStatus_ROLE_FAULT_STATUS_UNSPECIFIED
 }
 
+func (x *RoleFaultState) GetRecordedTime() uint64 {
+	if x != nil {
+		return x.RecordedTime
+	}
+	return 0
+}
+
 // SlashSummaryState is the authoritative audit receipt for one execution of
-// the four-layer service slash waterfall. slash_summary_id is a Hash32 replay
+// the service slash waterfall: pending task earnings, active bond, unbonding
+// entries, claimable earnings and, last, bootstrap funds. slash_summary_id is a Hash32 replay
 // handle; source_kind/source_id/effect_index are the collection key.
 // SlashSummaryState defines the SlashSummaryState wire type.
 type SlashSummaryState struct {
@@ -319,8 +331,11 @@ type SlashSummaryState struct {
 	UnbondingRowsVisited     uint32           `protobuf:"varint,16,opt,name=unbonding_rows_visited,json=unbondingRowsVisited,proto3" json:"unbonding_rows_visited,omitempty"`
 	AppliedHeight            uint64           `protobuf:"varint,17,opt,name=applied_height,json=appliedHeight,proto3" json:"applied_height,omitempty"`
 	BondVersion              uint64           `protobuf:"varint,18,opt,name=bond_version,json=bondVersion,proto3" json:"bond_version,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Bootstrap funds taken as the last step. They are part of applied_amount but
+	// do not go to destination: they stay in the bootstrap pool account, frozen.
+	BootstrapDebit *v1.Amount `protobuf:"bytes,19,opt,name=bootstrap_debit,json=bootstrapDebit,proto3" json:"bootstrap_debit,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SlashSummaryState) Reset() {
@@ -479,11 +494,18 @@ func (x *SlashSummaryState) GetBondVersion() uint64 {
 	return 0
 }
 
+func (x *SlashSummaryState) GetBootstrapDebit() *v1.Amount {
+	if x != nil {
+		return x.BootstrapDebit
+	}
+	return nil
+}
+
 var File_hub_v1_fault_proto protoreflect.FileDescriptor
 
 const file_hub_v1_fault_proto_rawDesc = "" +
 	"\n" +
-	"\x12hub/v1/fault.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x13hub/v1/common.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xc0\x04\n" +
+	"\x12hub/v1/fault.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x13hub/v1/common.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xe5\x04\n" +
 	"\x0eRoleFaultState\x12\x1f\n" +
 	"\bfault_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\afaultId\x12\x1d\n" +
 	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12C\n" +
@@ -498,8 +520,9 @@ const file_hub_v1_fault_proto_rawDesc = "" +
 	"\x10slash_summary_id\x18\t \x01(\fB\x04\xc8\xf3\x18\x02H\x00R\x0eslashSummaryId\x88\x01\x01\x12'\n" +
 	"\x0frecorded_height\x18\n" +
 	" \x01(\x04R\x0erecordedHeight\x12/\n" +
-	"\x06status\x18\v \x01(\x0e2\x17.hub.v1.RoleFaultStatusR\x06statusB\x13\n" +
-	"\x11_slash_summary_id\"\x91\b\n" +
+	"\x06status\x18\v \x01(\x0e2\x17.hub.v1.RoleFaultStatusR\x06status\x12#\n" +
+	"\rrecorded_time\x18\f \x01(\x04R\frecordedTimeB\x13\n" +
+	"\x11_slash_summary_id\"\xd3\b\n" +
 	"\x11SlashSummaryState\x12.\n" +
 	"\x10slash_summary_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x0eslashSummaryId\x128\n" +
 	"\vsource_kind\x18\x02 \x01(\x0e2\x17.hub.v1.SlashSourceKindR\n" +
@@ -520,7 +543,8 @@ const file_hub_v1_fault_proto_rawDesc = "" +
 	"\vdestination\x18\x0f \x01(\x0e2\x18.hub.v1.SlashDestinationR\vdestination\x124\n" +
 	"\x16unbonding_rows_visited\x18\x10 \x01(\rR\x14unbondingRowsVisited\x12%\n" +
 	"\x0eapplied_height\x18\x11 \x01(\x04R\rappliedHeight\x12!\n" +
-	"\fbond_version\x18\x12 \x01(\x04R\vbondVersionB\n" +
+	"\fbond_version\x18\x12 \x01(\x04R\vbondVersion\x12@\n" +
+	"\x0fbootstrap_debit\x18\x13 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x0ebootstrapDebitB\n" +
 	"\n" +
 	"\b_task_id*\xa0\x01\n" +
 	"\x0fSlashSourceKind\x12!\n" +
@@ -575,11 +599,12 @@ var file_hub_v1_fault_proto_depIdxs = []int32{
 	8,  // 11: hub.v1.SlashSummaryState.applied_amount:type_name -> shared.v1.Amount
 	8,  // 12: hub.v1.SlashSummaryState.unfilled_amount:type_name -> shared.v1.Amount
 	1,  // 13: hub.v1.SlashSummaryState.destination:type_name -> hub.v1.SlashDestination
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	8,  // 14: hub.v1.SlashSummaryState.bootstrap_debit:type_name -> shared.v1.Amount
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_fault_proto_init() }

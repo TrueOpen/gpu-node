@@ -10,6 +10,7 @@ package txclient
 // warning is logged). Every other kind pays as before.
 var protocolFeeExemptKinds = map[Kind]bool{
 	MsgSubmitSignedMaterialReceipt: true,
+	MsgRegisterAuditMaterial:       true,
 	MsgSubmitInferReceipt:          true,
 	MsgSubmitVerifyCommit:          true,
 	MsgSubmitVerifyResult:          true,

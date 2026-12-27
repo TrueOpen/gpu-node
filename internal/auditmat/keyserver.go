@@ -31,6 +31,21 @@ type KeyServer struct {
 	Chain          Chain
 	Now            func() time.Time
 	Window         time.Duration
+
+	auth peerGate
+}
+
+// One address runs keyAuthPerPeer key requests at most, all of them
+// keyAuthParallel: each reads the chain before its caller is known.
+const (
+	keyAuthParallel = 32
+	keyAuthPerPeer  = 16
+)
+
+// NewKeyServer returns the server with its bounds.
+func NewKeyServer(chainID, worker string, keys *KeyStore, chain Chain) *KeyServer {
+	return &KeyServer{ChainID: chainID, WorkerOperator: worker, Keys: keys, Chain: chain,
+		auth: peerGate{total: keyAuthParallel, perPeer: keyAuthPerPeer}}
 }
 
 var _ cortexv1connect.AuditKeyServiceHandler = (*KeyServer)(nil)
@@ -44,6 +59,7 @@ func (k *KeyServer) now() time.Time {
 
 // FetchAuditKey implements cortexv1connect.AuditKeyServiceHandler.
 func (k *KeyServer) FetchAuditKey(ctx context.Context, req *connect.Request[cortexv1.FetchAuditKeyRequestV1]) (*connect.Response[cortexv1.FetchAuditKeyResponseV1], error) {
+	requestArrived(ctx)
 	m := req.Msg
 	if m.GetSchemaVersion() != 1 || m.GetChainId() != k.ChainID || len(m.GetTaskId()) != 32 || len(m.GetServiceSignature()) != dispatch.SignatureSize {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("malformed FetchAuditKey request"))
@@ -58,6 +74,14 @@ func (k *KeyServer) FetchAuditKey(ctx context.Context, req *connect.Request[cort
 	}
 	var taskID [32]byte
 	copy(taskID[:], m.GetTaskId())
+	if !k.Keys.Has(taskID) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("no material of this task is retained"))
+	}
+	leave, ok := k.auth.enter(peerHost(req.Peer().Addr))
+	if !ok {
+		return nil, errMaterialBusy
+	}
+	defer leave()
 	builder := m.GetBuilderOperatorAddress()
 	// The caller must be a selected Task Builder of this task, signing with its
 	// current ACTIVE service key.
