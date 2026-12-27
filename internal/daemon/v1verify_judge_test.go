@@ -77,9 +77,15 @@ func TestV1JudgeReadinessAndSupportGate(t *testing.T) {
 		t.Fatalf("an unreachable manifest: %v", err)
 	}
 	noManifest.ChatTemplate = func(context.Context, chainclient.CurrentModelProfileSnapshot) (string, error) {
-		return "", modelmanifest.ErrChatTemplateMissing
+		return "", modelmanifest.ErrChatTemplateMismatch
 	}
 	if err := noManifest.Model(ctx, text); !errors.Is(err, v1verify.ErrNotJudgeable) {
+		t.Fatalf("a chat template file that is not the pinned one: %v", err)
+	}
+	noManifest.ChatTemplate = func(context.Context, chainclient.CurrentModelProfileSnapshot) (string, error) {
+		return "", modelmanifest.ErrChatTemplateAbsent
+	}
+	if err := noManifest.Model(ctx, text); !errors.Is(err, modelmanifest.ErrChatTemplateAbsent) || errors.Is(err, v1verify.ErrNotJudgeable) {
 		t.Fatalf("a missing chat template file: %v", err)
 	}
 	// What no read can change is still decided while the chain is unreachable.
