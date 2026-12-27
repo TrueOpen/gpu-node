@@ -36,7 +36,9 @@ type CleanupConfig struct {
 	// SweepGracePeriod is how long a trashed task directory must remain on disk
 	// before Sweep will delete it.
 	SweepGracePeriod time.Duration
-	removeTask       func(string) error
+	// maxRemove, when positive, ends a sweep after that many deletions.
+	maxRemove  int
+	removeTask func(string) error
 }
 
 // TaskCleanupStatus is the authoritative task lifecycle information cleanup
@@ -290,6 +292,9 @@ func sweepLocked(ctx context.Context, cfg CleanupConfig) (SweepResult, error) {
 				return result, err
 			}
 			result.Removed++
+			if cfg.maxRemove > 0 && result.Removed >= cfg.maxRemove {
+				return result, nil
+			}
 		}
 	}
 	return result, nil
