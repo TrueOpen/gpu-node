@@ -19,6 +19,18 @@ type AuditMaterialConfig struct {
 	KeyDir string `yaml:"key_dir"`
 	// AllowNonRAMFSForTests skips the ramfs mount check. Tests only.
 	AllowNonRAMFSForTests bool `yaml:"allow_non_ramfs_for_tests"`
+	// MemoryOnly keeps no copy of the material on disk: a reboot then loses it,
+	// and with it the pay of a sampled task whose bundle no Task Builder holds.
+	MemoryOnly bool `yaml:"memory_only"`
+	// DiskCopyDir holds the copy, whose keys are sealed; default
+	// <artifacts.root>/audit-material.
+	DiskCopyDir string `yaml:"disk_copy_dir"`
+	// DiskKeyFile holds the secret (16 bytes or more) that opens the copy. It
+	// must be there without anybody's help when the machine starts, and should
+	// not be on the disk that holds the copy. Unset: the systemd credential
+	// trueopen-audit-material, then signer.password_file, then
+	// signer.password_env. With none of them the material is in memory only.
+	DiskKeyFile string `yaml:"disk_key_file"`
 	// PollIntervalMS spaces the passes over the sampled tasks this node is
 	// driving (an upload to retry, a held receipt to rescue at the margin).
 	// Tasks are added by the chain's sampling events, not by scanning the

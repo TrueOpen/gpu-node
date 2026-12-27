@@ -410,7 +410,13 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	if s.unsupported(st) {
 		return StatusIdle, nil
 	}
-	if byWorker(view) && s.actAlone(st, m, head) {
+	alone := byWorker(view) && s.actAlone(st, m, head)
+	if byWorker(view) && !alone && s.cfg.Keys.Unopened(task.TaskID, phaseKey) {
+		// A Task Builder may still lock the bundle committed to before the
+		// reboot: another one is built only when none did.
+		return StatusPending, nil
+	}
+	if alone {
 		// The uploads go on as well: a Task Builder may still take the bundle.
 		if err := s.register(ctx, st, task, phaseKey); err != nil {
 			s.cfg.Log.Error("audit material not registered", "task", fmt.Sprintf("%x", task.TaskID), "due_height", m.GetDueHeight(), "error", err)

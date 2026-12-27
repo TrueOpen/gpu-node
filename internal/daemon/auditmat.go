@@ -345,6 +345,10 @@ type AuditMaterialPlaneConfig struct {
 	// AllowPrivateHosts accepts a published endpoint with a loopback or
 	// private address (a dev stack, whose Verifiers dial those as well).
 	AllowPrivateHosts bool
+	// DiskDir holds the copy of the key directory that survives a reboot; empty
+	// keeps none. DiskSecret opens it.
+	DiskDir    string
+	DiskSecret *auditmat.DiskSecret
 	// Limits bound the key directory (ramfs).
 	Limits      auditmat.Limits
 	Keeper      AuditMaterialKeeper
@@ -389,7 +393,15 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	keys, err := auditmat.OpenKeyStoreWithLimits(cfg.KeyDir, cfg.AllowNoRAMFS, cfg.Limits)
+	var disk *auditmat.DiskCopy
+	if cfg.DiskDir != "" {
+		var err error
+		if disk, err = auditmat.OpenDiskCopy(auditmat.DiskConfig{Dir: cfg.DiskDir, ChainID: cfg.ChainID, Secret: cfg.DiskSecret, Log: cfg.Logger}); err != nil {
+			cfg.Logger.Error("ALARM: no disk copy of the audit material: it is kept in memory only, which a reboot loses", "dir", cfg.DiskDir, "error", err)
+			disk = nil
+		}
+	}
+	keys, err := auditmat.OpenKeyStoreWithDisk(cfg.KeyDir, cfg.AllowNoRAMFS, cfg.Limits, disk)
 	if err != nil {
 		return nil, err
 	}

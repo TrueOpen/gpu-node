@@ -942,15 +942,56 @@ directory up: with a new key the published hash no longer matches, and Verifiers
 refuse the connection until the descriptor is updated. A changed host name keeps
 the key.
 
-Keep the node online until its sampled tasks have concluded. The bundles and
-their keys are held in memory only: restarting the program keeps them, but
-rebooting the machine loses them. A bundle that the chain has locked cannot be
-replaced, so after a reboot a task whose bundle no Builder holds is refunded to
-the user and not paid. Before a planned reboot, stop taking orders and wait for
-the sampled tasks to conclude. A sampled task
-whose material could not be verified is refunded to the user and not paid. A node
-that is offline for a long time can lose all its unpaid income from that period.
-Its stake is not touched for this.
+Keep the node online until its sampled tasks have concluded. A sampled task
+whose material could not be verified is refunded to the user and not paid. A
+node that is offline for a long time can lose all its unpaid income from that
+period. Its stake is not touched for this.
+
+#### Material that survives a reboot
+
+The chain never takes a second bundle for a task, so a Worker that alone holds a
+locked bundle must still have it after a reboot. The working copy is in RAM
+(`audit_material.key_dir`). A second copy is on disk, in
+`<artifacts.root>/audit-material` (`audit_material.disk_copy_dir`), until the
+audit concludes, 48 hours at most. The bundles are encrypted. Their keys are
+encrypted under a random master key, and that one under a secret you provide.
+
+The secret has to be there when the machine starts, without anybody typing it:
+the Verifiers wait about 20 minutes. The node uses the first of these:
+
+1. `audit_material.disk_key_file`: a file with at least 16 bytes, for example
+   one that a cloud key service writes to a tmpfs at boot.
+2. The systemd credential `trueopen-audit-material`, which can be bound to the
+   machine's TPM:
+
+   ```sh
+   head -c 32 /dev/urandom | base64 |
+     systemd-creds encrypt --with-key=host+tpm2 --name=trueopen-audit-material - /etc/trueopen/audit-material.cred
+   # in the cortexd unit:
+   # LoadCredentialEncrypted=trueopen-audit-material:/etc/trueopen/audit-material.cred
+   ```
+3. `signer.password_file`, then `signer.password_env`. `signer.password_stdin`
+   is not used for this.
+
+Without a secret, or with `audit_material.memory_only: true`, the material is in
+RAM only and a reboot loses it. The node says so at startup. If the disk is full
+or fails, the node logs an alarm and goes on from RAM.
+
+What this protects:
+
+- Someone who has only the disk, or a backup of it, cannot read the bundles if
+  the secret is not on that disk. The node warns when it is.
+- Someone who takes the whole machine, with a secret it can read on its own, can
+  read the inputs and outputs of the tasks whose audit is open. Only a secret
+  that you can revoke remotely, such as a cloud key service's, prevents that.
+  Replace the service key at once in that case.
+- The input and output of text orders are also in the evidence directory, which
+  is not encrypted.
+
+If the secret is lost, the bundles on disk cannot be opened. That costs the pay
+of the open tasks whose bundle no Task Builder holds, and nothing else. To
+change the secret, stop taking orders, wait until the sampled tasks have
+concluded, and restart with the new one. Leave the directory out of backups.
 
 ### Keeper state reads over gRPC (optional)
 
