@@ -20,6 +20,7 @@ import (
 	"github.com/TrueOpen/wire/auditmaterial"
 	"github.com/TrueOpen/wire/dispatch"
 
+	"github.com/TrueOpen/cortex/internal/auditmat"
 	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/imgvid"
@@ -896,13 +897,26 @@ func (d *DiffusionWorker) PinMM7Stage(ctx context.Context, taskID string) error 
 	return nil
 }
 
-func (d *DiffusionWorker) emitMissingSampledMaterialAlarm(taskID, model string, err error) {
+func (d *DiffusionWorker) emitMissingSampledMaterialAlarm(ctx context.Context, taskID, model string, err error) {
+	if ctx.Value(unsampledKey{}) != nil {
+		return // keepUnsampled says what it means for that order
+	}
 	d.log.Error("ALARM: sampled MM7 audit material is missing or unrecoverable from local worker stage",
 		"alarm", AlarmMM7SampledMaterialMissing,
 		"task_id", taskID,
 		"model", model,
 		"error", err,
 	)
+}
+
+// stageError marks a staged order the local worker no longer has, or has with other
+// content, as lost; anything else can pass.
+func stageError(err error) error {
+	var answer *imgvid.ServiceError
+	if errors.As(err, &answer) && answer.Status == http.StatusNotFound || errors.Is(err, imgvid.ErrMM7StageMismatch) {
+		return fmt.Errorf("%w: %w", auditmat.ErrSourceLost, err)
+	}
+	return err
 }
 
 func (d *DiffusionWorker) mm7AuditMaterialFiles(
@@ -946,8 +960,8 @@ func (d *DiffusionWorker) mm7AuditMaterialFiles(
 		if rErr != nil {
 			auditmaterial.ZeroBytes(inputCopy)
 			auditmaterial.ZeroBytes(fileCopy)
-			d.emitMissingSampledMaterialAlarm(taskID, record.Model, rErr)
-			return nil, nil, nil, true, fmt.Errorf("read mm7 staged commitment: %w", rErr)
+			d.emitMissingSampledMaterialAlarm(ctx, taskID, record.Model, rErr)
+			return nil, nil, nil, true, fmt.Errorf("read mm7 staged commitment: %w", stageError(rErr))
 		}
 		opening = fetched
 	} else {
@@ -956,18 +970,18 @@ func (d *DiffusionWorker) mm7AuditMaterialFiles(
 		// stage via GET /internal/ivc/stage/{order_id}/bundle!
 		recIn, recOut, recOpen, bErr := client.ReadStageBundle(ctx, taskID, entry, inputHash, outputHash, openingHash)
 		if bErr != nil {
-			d.emitMissingSampledMaterialAlarm(taskID, record.Model, bErr)
-			return nil, nil, nil, true, fmt.Errorf("recover mm7 staged bundle after restart/eviction: %w", bErr)
+			d.emitMissingSampledMaterialAlarm(ctx, taskID, record.Model, bErr)
+			return nil, nil, nil, true, fmt.Errorf("recover mm7 staged bundle after restart/eviction: %w", stageError(bErr))
 		}
 		inputCopy, fileCopy, opening = recIn, recOut, recOpen
 	}
 
 	if record.OpeningBytes != 0 && record.OpeningBytes != imgvid.MM7DeferredOpeningSizeEstimate && uint64(len(opening)) != record.OpeningBytes {
-		sizeErr := fmt.Errorf("mm7 staged commitment is %d bytes, recorded %d", len(opening), record.OpeningBytes)
+		sizeErr := fmt.Errorf("%w: mm7 staged commitment is %d bytes, recorded %d", auditmat.ErrSourceLost, len(opening), record.OpeningBytes)
 		auditmaterial.ZeroBytes(inputCopy)
 		auditmaterial.ZeroBytes(fileCopy)
 		auditmaterial.ZeroBytes(opening)
-		d.emitMissingSampledMaterialAlarm(taskID, record.Model, sizeErr)
+		d.emitMissingSampledMaterialAlarm(ctx, taskID, record.Model, sizeErr)
 		return nil, nil, nil, true, sizeErr
 	}
 
@@ -1170,6 +1184,14 @@ func (d *DiffusionWorker) OnV1AuditMaterialDone(ctx context.Context, taskID stri
 	if d.holdsV1Material(norm) {
 		return
 	}
+	if d.isMM7Loopback() || d.wasMM7Task(norm) {
+		// An order that was not sampled keeps its stage until its material is kept;
+		// the poll of its record comes back to it.
+		if err := d.keepUnsampledTask(ctx, norm); err != nil {
+			d.log.Warn("audit material of an unsampled order is not kept yet", "task_id", norm, "error", err)
+			return
+		}
+	}
 	record, err := d.tasks.get(norm)
 	if errors.Is(err, os.ErrNotExist) {
 		if d.wasMM7Task(norm) {
@@ -1217,6 +1239,9 @@ func (d *DiffusionWorker) stepV1AuditTask(ctx context.Context, record diffusionT
 		return true, d.forgetWithContext(ctx, record, "the V1 audit names another Worker")
 	}
 	if view.GetDrawHeight() != 0 && !view.GetSampled() {
+		if err := d.keepUnsampled(ctx, taskIDBytes, view); err != nil {
+			return true, err
+		}
 		return true, d.forgetWithContext(ctx, record, "the task was not sampled for a V1 audit")
 	}
 	if view.GetConclusion() != taskv1.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {

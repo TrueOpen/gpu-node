@@ -77,6 +77,8 @@ type Usage struct {
 type KeyStore struct {
 	dir    string
 	limits Limits
+	// parkMu guards the parked bundles (parked.go), which are on disk only.
+	parkMu sync.Mutex
 	mu     sync.Mutex
 	used   int64
 	sizes  map[[32]byte]int64

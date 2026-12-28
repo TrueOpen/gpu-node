@@ -159,6 +159,10 @@ const (
 	// Probe order or operator forced audit; also the kind of a forced draw at a
 	// height that produced no verified beacon.
 	AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_OPS_FORCE AuditTriggerKindV1 = 4
+	// The Worker's forced audits (WorkerMustAuditState).
+	AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_MUST_AUDIT AuditTriggerKindV1 = 5
+	// An order that was not drawn, audited by a recheck (RecheckOrderState).
+	AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RECHECK AuditTriggerKindV1 = 6
 )
 
 // Enum value maps for AuditTriggerKindV1.
@@ -169,6 +173,8 @@ var (
 		2: "AUDIT_TRIGGER_KIND_V1_BILLING_PENDING",
 		3: "AUDIT_TRIGGER_KIND_V1_ESCALATION",
 		4: "AUDIT_TRIGGER_KIND_V1_OPS_FORCE",
+		5: "AUDIT_TRIGGER_KIND_V1_MUST_AUDIT",
+		6: "AUDIT_TRIGGER_KIND_V1_RECHECK",
 	}
 	AuditTriggerKindV1_value = map[string]int32{
 		"AUDIT_TRIGGER_KIND_V1_UNSPECIFIED":     0,
@@ -176,6 +182,8 @@ var (
 		"AUDIT_TRIGGER_KIND_V1_BILLING_PENDING": 2,
 		"AUDIT_TRIGGER_KIND_V1_ESCALATION":      3,
 		"AUDIT_TRIGGER_KIND_V1_OPS_FORCE":       4,
+		"AUDIT_TRIGGER_KIND_V1_MUST_AUDIT":      5,
+		"AUDIT_TRIGGER_KIND_V1_RECHECK":         6,
 	}
 )
 
@@ -1233,8 +1241,11 @@ type TaskAuditMetaState struct {
 	// The receipt came with the recording Task Builder's valid confirmation that
 	// it stored the output.
 	OutputConfirmedByGateway bool `protobuf:"varint,45,opt,name=output_confirmed_by_gateway,json=outputConfirmedByGateway,proto3" json:"output_confirmed_by_gateway,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The order was settled as not drawn and a recheck audits it now. conclusion is
+	// unset meanwhile; the settlement does not run again.
+	RecheckOpen   bool `protobuf:"varint,46,opt,name=recheck_open,json=recheckOpen,proto3" json:"recheck_open,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TaskAuditMetaState) Reset() {
@@ -1578,6 +1589,13 @@ func (x *TaskAuditMetaState) GetReceiptConfirmation() ReceiptConfirmationV1 {
 func (x *TaskAuditMetaState) GetOutputConfirmedByGateway() bool {
 	if x != nil {
 		return x.OutputConfirmedByGateway
+	}
+	return false
+}
+
+func (x *TaskAuditMetaState) GetRecheckOpen() bool {
+	if x != nil {
+		return x.RecheckOpen
 	}
 	return false
 }
@@ -2547,7 +2565,7 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\bfailures\x18\t \x01(\rR\bfailures\x12)\n" +
 	"\x10quarantine_count\x18\n" +
 	" \x01(\rR\x0fquarantineCount\x126\n" +
-	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\x8a\x12\n" +
+	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\xad\x12\n" +
 	"\x12TaskAuditMetaState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12'\n" +
 	"\x0fdispatch_period\x18\x02 \x01(\x04R\x0edispatchPeriod\x12!\n" +
@@ -2597,7 +2615,8 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x12gateway_share_rule\x18* \x01(\rR\x10gatewayShareRule\x12=\n" +
 	"\x1bdispatch_recorded_by_worker\x18+ \x01(\bR\x18dispatchRecordedByWorker\x12Q\n" +
 	"\x14receipt_confirmation\x18, \x01(\x0e2\x1e.task.v1.ReceiptConfirmationV1R\x13receiptConfirmation\x12=\n" +
-	"\x1boutput_confirmed_by_gateway\x18- \x01(\bR\x18outputConfirmedByGateway\"\x95\x02\n" +
+	"\x1boutput_confirmed_by_gateway\x18- \x01(\bR\x18outputConfirmedByGateway\x12!\n" +
+	"\frecheck_open\x18. \x01(\bR\vrecheckOpen\"\x95\x02\n" +
 	"\x18GatewayReceiptCountState\x12A\n" +
 	"\x0fbuilder_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0ebuilderAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1a\n" +
@@ -2678,13 +2697,15 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x15BillingAnomalyClassV1\x12(\n" +
 	"$BILLING_ANOMALY_CLASS_V1_UNSPECIFIED\x10\x00\x12/\n" +
 	"+BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH\x10\x01\x12+\n" +
-	"'BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED\x10\x02*\xd8\x01\n" +
+	"'BILLING_ANOMALY_CLASS_V1_RULE_UNCOVERED\x10\x02*\xa1\x02\n" +
 	"\x12AuditTriggerKindV1\x12%\n" +
 	"!AUDIT_TRIGGER_KIND_V1_UNSPECIFIED\x10\x00\x12%\n" +
 	"!AUDIT_TRIGGER_KIND_V1_RANDOM_TIER\x10\x01\x12)\n" +
 	"%AUDIT_TRIGGER_KIND_V1_BILLING_PENDING\x10\x02\x12$\n" +
 	" AUDIT_TRIGGER_KIND_V1_ESCALATION\x10\x03\x12#\n" +
-	"\x1fAUDIT_TRIGGER_KIND_V1_OPS_FORCE\x10\x04*\xfa\x02\n" +
+	"\x1fAUDIT_TRIGGER_KIND_V1_OPS_FORCE\x10\x04\x12$\n" +
+	" AUDIT_TRIGGER_KIND_V1_MUST_AUDIT\x10\x05\x12!\n" +
+	"\x1dAUDIT_TRIGGER_KIND_V1_RECHECK\x10\x06*\xfa\x02\n" +
 	"\x11AuditConclusionV1\x12#\n" +
 	"\x1fAUDIT_CONCLUSION_V1_UNSPECIFIED\x10\x00\x12'\n" +
 	"#AUDIT_CONCLUSION_V1_UNSELECTED_PASS\x10\x01\x12\x1c\n" +

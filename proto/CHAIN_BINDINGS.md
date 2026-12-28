@@ -3,9 +3,9 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`4511459d8ce158e2ea6f19e3403a04c61ba81095baf77883c2133a67651521e0`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire `feat/receipt-pending` at `ccfe1ccbc5c7`, which has the
-receipts that wait for the recording Builder. go.mod pins the same commit; it is not a
+`ca2b15578ecd8de3e2a6665526a5cb8162a08a6d3d3b94bc86fbf4da2404781c`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire `feat/unpaid-order-recheck` at `105f8bb6f8b1`, which has the
+receipts that wait for the recording Builder and the audits of unpaid orders. go.mod pins the same commit; it is not a
 release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)

@@ -49,7 +49,8 @@ const (
 
 var errMasterKey = errors.New("the stored master key does not open with this secret")
 
-// DiskSecret opens the master key.
+// DiskSecret opens the master key. One without a Value is configured and could not
+// be read.
 type DiskSecret struct {
 	Value []byte
 	// Source names it in log lines; Path is its file, when it has one.
@@ -62,7 +63,10 @@ type DiskConfig struct {
 	Dir     string
 	ChainID string
 	Secret  *DiskSecret
-	Log     *slog.Logger
+	// MinFreeBytes: no bundle is parked (parked.go) when that would leave less
+	// free on the disk, which the copies of sampled tasks need too. 0: no limit.
+	MinFreeBytes uint64
+	Log          *slog.Logger
 }
 
 // DiskCopy is the disk side of a KeyStore.
@@ -152,6 +156,9 @@ func sameDevice(a, b string) bool {
 // master opens the stored master key, or makes one when no task on disk was
 // written under an earlier one.
 func (d *DiskCopy) master() ([]byte, error) {
+	if len(d.cfg.Secret.Value) == 0 {
+		return nil, errors.New("the secret cannot be read")
+	}
 	path := filepath.Join(d.cfg.Dir, masterName)
 	raw, err := os.ReadFile(path)
 	if err == nil {
@@ -159,10 +166,10 @@ func (d *DiskCopy) master() ([]byte, error) {
 		if master, err = d.openMaster(raw); err == nil {
 			return master, nil
 		}
-		if len(d.tasks()) != 0 {
+		if d.holdsTasks() {
 			return nil, err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) || len(d.tasks()) != 0 {
+	} else if !errors.Is(err, os.ErrNotExist) || d.holdsTasks() {
 		return nil, fmt.Errorf("master key: %w", err)
 	}
 	master := make([]byte, chacha20poly1305.KeySize)
@@ -186,6 +193,8 @@ func (d *DiskCopy) master() ([]byte, error) {
 	copy(d.keyID[:], m.KeyID)
 	return master, nil
 }
+
+func (d *DiskCopy) holdsTasks() bool { return len(d.tasks()) != 0 || len(d.parkedTasks()) != 0 }
 
 func (d *DiskCopy) openMaster(raw []byte) ([]byte, error) {
 	var m masterFile
