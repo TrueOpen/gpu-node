@@ -28,7 +28,7 @@ func TestChatTemplateHashOfANativeEncoder(t *testing.T) {
 			}
 		}
 		out, err := exec.Command(py, "-c",
-			"import sys, pathlib; import build_model_profile as b; print(*b.hash_chat_template(pathlib.Path(sys.argv[1])))", dir).CombinedOutput()
+			"import sys, pathlib; import build_model_profile as b; print(*b.hash_chat_template(pathlib.Path(sys.argv[1]), None))", dir).CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
 	base := map[string]string{"tokenizer-compat/chat_template.jinja": "a", "encoding_qwen4.py": "e", "tokenization_qwen4.py": "t"}
