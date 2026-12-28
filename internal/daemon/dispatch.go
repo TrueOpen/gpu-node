@@ -111,6 +111,9 @@ var _ DispatchInputSink = (*evidence.Store)(nil)
 // *evidence.Store satisfies it.
 type DispatchEvidenceDropper interface {
 	DropNamespace(context.Context, codec.Hash) error
+	HasNamespace(codec.Hash) (bool, error)
+	DropInput(context.Context, codec.Hash) (bool, error)
+	SweepTrash(ctx context.Context, grace time.Duration) (int, error)
 }
 
 var _ DispatchEvidenceDropper = (*evidence.Store)(nil)
@@ -185,6 +188,9 @@ type DispatcherConfig struct {
 	// Evidence retires the evidence scope of a never-recorded ticket at GC
 	// (S6). Nil: store rows only.
 	Evidence DispatchEvidenceDropper
+	// TrashGrace is how long a retired evidence directory stays on disk before
+	// GC deletes it (artifacts.sweep_grace_period).
+	TrashGrace time.Duration
 	// ClaimRetryBlocks spaces compensation claim re-submissions (default 5),
 	// ClaimRecheckBlocks re-reads of a pending claim past its rebuttal
 	// deadline (default 10), GCEveryBlocks GC passes (default 10). Local
@@ -295,13 +301,16 @@ type Dispatcher struct {
 	// pass; recoveryDue holds the Builders whose once-per-process gap
 	// recovery is still owed (nil: not planned yet); conflictAlerted the tickets whose winner conflict was
 	// alerted; claimTxWarned the one warning for claims without a Tx client;
-	// gcAt and gcCursor pace and resume the GC.
+	// gcAt and gcCursor pace and resume the GC; gcReads and gcReadTime are the
+	// chain reads of the running pass (work lock).
 	settledAt       uint64
 	recoveryDue     map[string]bool
 	conflictAlerted map[layout.StoredHash]bool
 	claimTxWarned   bool
 	gcAt            uint64
 	gcCursor        layout.StoredHash
+	gcReads         int
+	gcReadTime      time.Duration
 	// liab holds the task liability of accepted tickets the chain has not recorded yet (D9).
 	liab *acceptedLiabilities
 	// unrecorded bounds the output delivered ahead of the record; nil when off.
@@ -331,6 +340,9 @@ type Dispatcher struct {
 	// and a redelivered offer leave them alone. inputCommitWG counts them.
 	inputCommits  map[layout.StoredHash]struct{}
 	inputCommitWG sync.WaitGroup
+	// trashSweeping is set while a trash sweep of GC runs; trashWG counts it.
+	trashSweeping atomic.Bool
+	trashWG       sync.WaitGroup
 	// beforeInputCommitLock, when set (tests), runs in commitInlineInputAsync
 	// after the input is published and before the work lock is taken.
 	beforeInputCommitLock func()

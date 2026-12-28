@@ -51,9 +51,12 @@ const (
 )
 
 const (
-	tasksRoot     = "tasks"
-	trashRoot     = "trash"
-	stagingName   = ".staging"
+	tasksRoot   = "tasks"
+	trashRoot   = "trash"
+	stagingName = ".staging"
+	// retiredName marks a trashed task directory whose time is that of its
+	// retirement (markRetired).
+	retiredName   = ".retired"
 	evidenceName  = "evidence"
 	artifactsName = "artifacts"
 	// legacyCASName is the shard root of the retired global content-addressed
