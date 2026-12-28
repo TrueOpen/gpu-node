@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"sync"
 	"testing"
@@ -503,6 +504,88 @@ func TestARefusedTransactionIsSignedAgainAtItsSequence(t *testing.T) {
 	}
 	if r := <-outs[1]; r.err != nil || !r.obs.Accepted {
 		t.Errorf("the second Submit = %+v, %v; want it accepted", r.obs, r.err)
+	}
+}
+
+// feeNode is a mempoolNode that charges for gas. Once unpaidFor is set it refuses that task's
+// transactions for their fee: a free one with code 13, and a paid one with code 5.
+type feeNode struct {
+	*mempoolNode
+	unpaidFor string
+	fails     bool // the simulation runs the message and fails: it is not due
+}
+
+func (n *feeNode) refuses(tx []byte) (task string, refused, fails bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var seq, timeout uint64
+	_, _ = fmt.Sscanf(string(tx), "%d %d %s", &seq, &timeout, &task)
+	return task, task == n.unpaidFor, n.fails
+}
+
+func (n *feeNode) ChainGasPrice(context.Context, string) (*big.Rat, bool) {
+	return big.NewRat(1, 1_000_000), true
+}
+
+func (n *feeNode) Simulate(_ context.Context, tx []byte) (uint64, error) {
+	if _, refused, fails := n.refuses(tx); refused && fails {
+		return 0, errors.New("failed to execute message; message index: 0: not in the reveal window")
+	}
+	return 100_000, nil
+}
+
+func (n *feeNode) BroadcastTx(ctx context.Context, tx []byte) (BroadcastResult, error) {
+	if _, refused, fails := n.refuses(tx); refused {
+		if fails {
+			return BroadcastResult{Code: CodeInsufficientFee, TxHash: cosmosTxHash(tx), Log: "insufficient fee"}, nil
+		}
+		return BroadcastResult{Code: CodeInsufficientFunds, TxHash: cosmosTxHash(tx), Log: "spendable balance is smaller: insufficient funds"}, nil
+	}
+	return n.mempoolNode.BroadcastTx(ctx, tx)
+}
+
+// A transaction the node lost and then refuses for its fee gives its sequence to the one behind
+// it, whether its Submit ends there or waits for the fee or the message's window.
+func TestATransactionRefusedForItsFeeFreesItsSequence(t *testing.T) {
+	for _, c := range []struct {
+		name                 string
+		fails, callerRetries bool
+	}{
+		{"not due, the caller retries", true, true},
+		{"not due, waits", true, false},
+		{"no funds, the caller retries", false, true},
+		{"no funds, waits", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			node, shared := &feeNode{mempoolNode: newMempoolNode(5), fails: c.fails}, NewAccountSequences()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var outs []chan sent
+			for i, task := range []string{"first", "next"} {
+				req := pendingCommitRequest(t)
+				req.TaskID, req.DeadlineHeight, req.CallerRetries = task, 100_000, c.callerRetries
+				out := make(chan sent, 1)
+				go func() {
+					obs, err := NewBroadcaster(BroadcasterConfig{ChainID: "chain-1", GasPayer: "cortex1operator", MaxFeeAmount: 10, FeeDenom: "utrueopen",
+						GasLimit: 200000, MaxAttempts: 3, PollAttempts: manyPolls, PollInterval: time.Millisecond, FundsWait: time.Millisecond,
+						Signer: node, RPC: node, Heights: node, Confirmer: confirmAlways(), Sequences: shared}).Submit(ctx, req)
+					out <- sent{obs, err}
+				}()
+				outs = append(outs, out)
+				node.until(t, task+" in the mempool", func() bool { return len(node.pool) == i+1 })
+			}
+			node.with(func() { node.pool, node.unpaidFor = nil, "first" })
+			defer node.run()()
+			included(t, outs[1], 5)
+			if c.callerRetries {
+				if r := <-outs[0]; r.err != nil || !r.obs.Rejected {
+					t.Errorf("the first Submit = %+v, %v; want the refusal", r.obs, r.err)
+				}
+				return
+			}
+			node.with(func() { node.unpaidFor = "" })
+			included(t, outs[0], 6)
+		})
 	}
 }
 
