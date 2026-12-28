@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -43,7 +44,16 @@ func TestOperatorTxSimulatesFirst(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"account":{"address":"` + key.Address + `","account_number":"7","sequence":"0"}}`))
+		case "/cosmos/base/node/v1beta1/config":
+			_, _ = w.Write([]byte(`{"minimum_gas_price":"0.004uusdc"}`))
 		case "/cosmos/tx/v1beta1/simulate":
+			var req struct {
+				Tx []byte `json:"tx_bytes"`
+			}
+			// 200000 gas at 0.004, as Coin.amount (field 2) in the transaction.
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !runs && !bytes.Contains(req.Tx, []byte("\x12\x03800")) {
+				t.Errorf("simulated without the fee: %v", err)
+			}
 			if runs {
 				_, _ = w.Write([]byte(`{"gas_info":{"gas_used":"90000"}}`))
 				return

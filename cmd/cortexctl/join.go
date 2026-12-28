@@ -288,7 +288,7 @@ func (j *joinRun) send(ctx context.Context, name string, kind txclient.Kind, pay
 	if errors.As(err, &unanswered) {
 		obs.TxHash = unanswered.TxHash
 	}
-	held := obs.Rejected && obs.Code == txclient.CodeTxInMempoolCache // sent by an earlier run
+	held := obs.Rejected && obs.IncludedHeight == 0 && obs.Code == txclient.CodeTxInMempoolCache // sent by an earlier run
 	if held {
 		obs.Rejected, err = false, errors.New(obs.RejectReason)
 	}
