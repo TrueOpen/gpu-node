@@ -234,7 +234,8 @@ func (a *AdmissionChecks) Awaited(ctx context.Context, snapshotID, model []byte,
 		return awaited, nil
 	}
 	awaited, err := a.cfg.Chain.AwaitedAdmission(ctx, snapshotID, a.cfg.Operator, model, version)
-	if errors.Is(err, chainclient.ErrNotFound) {
+	// The members of an old snapshot are gone before the snapshot is.
+	if errors.Is(err, chainclient.ErrNotFound) || errors.Is(err, chainclient.ErrFailedPrecondition) {
 		return false, nil
 	}
 	if err != nil {

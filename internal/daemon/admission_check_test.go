@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -229,12 +230,32 @@ func TestACheckOrderWithoutARecordIsNotClaimed(t *testing.T) {
 
 	y, ytx := claimHarness(t)
 	ytweak := y.tweak
-	y.reconfigure(func(c *DispatcherConfig) { ytweak(c); c.Admission = admissionChecks(t, &fakeAdmissionChain{rule: 1}, nil) })
+	y.reconfigure(func(c *DispatcherConfig) {
+		ytweak(c)
+		c.Admission = admissionChecks(t, &fakeAdmissionChain{rule: 1}, nil)
+	})
 	yrec := y.offerAdmitted(t)
 	y.landClaims(ytx)
 	y.atHeight(t, yrec.ClaimFromHeight)
 	if len(ytx.requests()) != 1 {
 		t.Fatal("an ordinary ticket is claimed as before")
+	}
+}
+
+// The members of an old snapshot are pruned before the snapshot is. A node that comes back
+// after that must not hold its tickets until the snapshot goes too.
+func TestATicketOfAPrunedSnapshotIsOrdinary(t *testing.T) {
+	for _, gone := range []error{chainclient.ErrFailedPrecondition, chainclient.ErrNotFound} {
+		x, tx := claimHarness(t)
+		chain := &fakeAdmissionChain{awaited: true, err: fmt.Errorf("%w: the snapshot is pruned", gone)}
+		tweak := x.tweak
+		x.reconfigure(func(c *DispatcherConfig) { tweak(c); c.Admission = admissionChecks(t, chain, nil) })
+		x.landClaims(tx)
+		rec := x.committed(t)
+		x.atHeight(t, rec.ClaimFromHeight)
+		if len(tx.requests()) != 1 || chain.poolReads == 0 {
+			t.Fatalf("%v: record = %+v, %d requests", gone, x.record(t), len(tx.requests()))
+		}
 	}
 }
 
