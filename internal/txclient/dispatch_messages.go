@@ -117,6 +117,9 @@ func validateDispatchMessage(kind Kind, msg proto.Message) error {
 	if ok, err := validateV1Message(msg); ok {
 		return err
 	}
+	if ok, err := validateJoinMessage(msg); ok {
+		return err
+	}
 	return fmt.Errorf("unsupported dispatch Msg %s", kind)
 }
 

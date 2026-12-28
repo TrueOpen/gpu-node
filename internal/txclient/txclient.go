@@ -127,7 +127,8 @@ func (k Kind) Valid() bool {
 		MsgReportDataUnavailable,
 		MsgSettleTask,
 		MsgSweepDeadline,
-		MsgSubmitAnchorOpening:
+		MsgSubmitAnchorOpening,
+		MsgBankSend:
 		return true
 	default:
 		return isDispatchKind(k)

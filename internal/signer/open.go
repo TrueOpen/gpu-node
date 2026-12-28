@@ -45,6 +45,9 @@ type OpenOptions struct {
 	// KeyRefs are the keys to load. Each ref is a keystore v3 file name under
 	// the signer directory, or an absolute path.
 	KeyRefs []KeyRef
+	// AllowBankSend lets a local signer sign bank transfers (BankSendTypeURL).
+	// Only the operator's payout sets it; the daemon never does.
+	AllowBankSend bool
 }
 
 // Open resolves a signer URI. http and https delegate to an external signing
@@ -80,7 +83,12 @@ func Open(uri string, opts OpenOptions) (Signer, error) {
 			return nil, err
 		}
 		defer zero(password)
-		return NewLocalSigner(dir, password, opts.HRP, opts.KeyRefs)
+		local, err := NewLocalSigner(dir, password, opts.HRP, opts.KeyRefs)
+		if err != nil {
+			return nil, err
+		}
+		local.allowBankSend = opts.AllowBankSend
+		return local, nil
 	default:
 		return nil, fmt.Errorf("unsupported signer uri scheme %q: use http, https, or file", parsed.Scheme)
 	}

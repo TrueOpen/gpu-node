@@ -44,7 +44,7 @@ func (c keeperConfirmer) Confirm(ctx context.Context, req Request, included Incl
 	if err := ValidateMessagePayload(req.Kind, req.Payload); err != nil {
 		return false, err
 	}
-	if isDispatchKind(req.Kind) {
+	if isDispatchKind(req.Kind) || req.Kind == MsgBankSend {
 		// The Dispatcher, the OmissionWatcher and the DrawWatcher read the authoritative claim or
 		// challenge state themselves; code-0 inclusion is the transport's proof.
 		return true, nil

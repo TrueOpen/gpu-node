@@ -137,6 +137,9 @@ func cosmosAuthInfo(req CosmosTxRequest, compressedPubkey []byte, signerAddress 
 // are refused rather than dropped, so nothing the caller meant to sign is
 // silently lost.
 func encodeChainMsg(message CosmosMessage) ([]byte, error) {
+	if message.TypeURL == BankSendTypeURL {
+		return encodeBankSend(message.Value)
+	}
 	fullName := protoreflect.FullName(message.TypeURL[1:])
 	if _, ok := chainMsgTypes()[fullName]; !ok || "/"+string(fullName) != message.TypeURL {
 		return nil, fmt.Errorf("%w: %q is not a chain Msg type", ErrRejected, message.TypeURL)

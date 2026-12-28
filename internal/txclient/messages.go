@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TrueOpen/cortex/internal/chainclient"
+	"github.com/TrueOpen/cortex/internal/signer"
 )
 
 type ProtoUint64 uint64
@@ -641,6 +642,10 @@ func MarshalMessage(kind Kind, value any) ([]byte, error) {
 func ValidateMessagePayload(kind Kind, payload []byte) error {
 	if isDispatchKind(kind) {
 		return validateDispatchPayload(kind, payload)
+	}
+	if kind == MsgBankSend {
+		_, err := signer.ParseBankSend(payload)
+		return err
 	}
 	var target any
 	switch kind {

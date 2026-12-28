@@ -1,0 +1,186 @@
+package daemon
+
+// What `cortexctl join` needs of the node's configuration: the chain reads, the
+// operator's transactions and the material endpoint this node serves.
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/TrueOpen/cortex/internal/auditmat"
+	"github.com/TrueOpen/cortex/internal/chainclient"
+	"github.com/TrueOpen/cortex/internal/config"
+	"github.com/TrueOpen/cortex/internal/txclient"
+	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
+)
+
+// ErrNoAccount: the signer's address has no account on chain.
+var ErrNoAccount = errors.New("the address has no account on chain")
+
+// RefusedError is the chain's refusal of a message, told by a simulation before
+// anything was sent.
+type RefusedError struct{ Reason string }
+
+func (e *RefusedError) Error() string { return "the chain refuses the message: " + e.Reason }
+
+const messageFailedLog = "failed to execute message"
+
+// SubmitPayload sends one message and waits for its inclusion. The message is
+// simulated first: one that would fail is a RefusedError and costs no fee.
+func (o OperatorTx) SubmitPayload(ctx context.Context, kind txclient.Kind, payload []byte) (txclient.Observation, error) {
+	if err := o.check(ctx, kind, payload); err != nil {
+		return txclient.Observation{}, err
+	}
+	return o.submitPayload(ctx, kind, payload)
+}
+
+func (o OperatorTx) check(ctx context.Context, kind txclient.Kind, payload []byte) error {
+	account, err := o.rpc.Account(ctx, o.Address)
+	var status *txclient.HTTPStatusError
+	if errors.As(err, &status) && status.Status == 404 {
+		return ErrNoAccount
+	}
+	if err != nil {
+		return err
+	}
+	signed, err := o.signer.Sign(ctx, txclient.SignRequest{ChainID: o.chainID, Kind: kind, Payload: payload, GasPayer: o.Address,
+		Fee: txclient.Coin{Denom: o.FeeCap.Denom}, AccountSequence: account.Sequence, AccountNumber: account.AccountNumber, GasLimit: o.gasLimit})
+	if err != nil {
+		return err
+	}
+	_, err = o.rpc.Simulate(ctx, signed)
+	if errors.As(err, &status) && strings.Contains(status.Message, messageFailedLog) {
+		return &RefusedError{Reason: status.Message}
+	}
+	return nil // anything else is for the broadcast to decide
+}
+
+// JoinChain is the Keeper client and the unsigned transactions' fee.
+type JoinChain struct {
+	*chainclient.KeeperABCIClient
+	rpc *txclient.CosmosHTTPClient
+	tx  config.TxConfig
+}
+
+func NewJoinChain(cfg config.Config) (*JoinChain, error) {
+	transport, err := nodeHTTPTransport(cfg)
+	if err != nil {
+		return nil, err
+	}
+	keeper, err := newNodeKeeperClient(cfg, transport)
+	if err != nil {
+		return nil, err
+	}
+	return &JoinChain{KeeperABCIClient: keeper, tx: cfg.Tx,
+		rpc: txclient.NewCosmosHTTPClient(txclient.CosmosHTTPConfig{Endpoint: cfg.Node.RESTEndpoint, Transport: transport})}, nil
+}
+
+// UnsignedFee is the gas and fee of a transaction signed elsewhere, which
+// cannot be simulated here.
+func (c *JoinChain) UnsignedFee(ctx context.Context) (gas uint64, fee txclient.Coin, err error) {
+	gas, fee = c.tx.GasLimit, txclient.Coin{Denom: c.tx.FeeDenom}
+	price, known := c.rpc.ChainGasPrice(ctx, fee.Denom)
+	if own := c.tx.GasPriceRat(); own != nil && (!known || price == nil || own.Cmp(price) > 0) {
+		price = own
+	} else if !known {
+		return 0, fee, fmt.Errorf("%w: the gas price cannot be read", txclient.ErrRetryableCosmos)
+	}
+	if price == nil || price.Sign() == 0 {
+		return gas, fee, nil
+	}
+	amount := new(big.Rat).Mul(new(big.Rat).SetUint64(gas), price)
+	q, r := new(big.Int).QuoRem(amount.Num(), amount.Denom(), new(big.Int))
+	if r.Sign() != 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	if !q.IsUint64() || q.Uint64() > c.tx.MaxFeeAmount {
+		return 0, fee, fmt.Errorf("the fee %s%s is above tx.max_fee_amount %d", q, fee.Denom, c.tx.MaxFeeAmount)
+	}
+	fee.Amount = q.Uint64()
+	return gas, fee, nil
+}
+
+var (
+	// ErrMaterialOff: the configuration serves no material.
+	ErrMaterialOff = errors.New("audit_material is not enabled")
+	// ErrMaterialVersion: the protocol version cannot be told from the file.
+	ErrMaterialVersion = errors.New("set audit_material.disk_key_file or signer.password_file")
+	// ErrNotPublic: the network cannot reach the endpoint's address.
+	ErrNotPublic = errors.New("the material endpoint is not a public address")
+)
+
+// OwnMaterialEndpoint is what this node must publish in its service descriptor.
+// It changes nothing. Before the node's first start it is os.ErrNotExist: the
+// node makes the certificate.
+func OwnMaterialEndpoint(ctx context.Context, cfg config.Config) (*hubv1.ServiceEndpointV1, error) {
+	a := cfg.AuditMaterial
+	if !a.Enabled {
+		return nil, ErrMaterialOff
+	}
+	version := materialProtocolV2
+	if cfg.Diffusion.MM7Loopback {
+		// Such a node keeps every order's material only with a disk copy
+		// (AuditMaterialPlane.keepsUnsampled).
+		if a.MemoryOnly {
+			version = materialProtocolV1
+		} else if strings.TrimSpace(a.DiskKeyFile) == "" && strings.TrimSpace(cfg.Signer.PasswordFile) == "" {
+			return nil, ErrMaterialVersion
+		}
+	}
+	identity, err := auditmat.ReadKeyServiceTLS(filepath.Join(cfg.Artifacts.Root, "audit-tls"), a.KeyServiceTLSCertFile, a.KeyServiceTLSKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	host, err := auditmat.ParseKeyServiceEndpoint(a.KeyServiceEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.V1Verify.AllowPrivateDownloadHosts {
+		if err := publiclyDialable(ctx, host); errors.Is(err, errEndpointUnread) {
+			return nil, err
+		} else if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrNotPublic, err)
+		}
+	}
+	return &hubv1.ServiceEndpointV1{EndpointKind: hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL,
+		Uri: a.KeyServiceEndpoint, ProtocolVersion: version, TlsPubkeyHash: append([]byte(nil), identity.SPKISHA256[:]...)}, nil
+}
+
+// ErrOtherServer: something else than this node answers at its endpoint.
+var ErrOtherServer = errors.New("another server answers at the material endpoint")
+
+// DialMaterialEndpoint connects to the endpoint from this machine. Some
+// networks cannot reach their own public address, so only ErrOtherServer is
+// proof of a fault.
+func DialMaterialEndpoint(ctx context.Context, e *hubv1.ServiceEndpointV1) error {
+	u, err := url.Parse(e.GetUri())
+	if err != nil {
+		return err
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), port))
+	if err != nil {
+		return err
+	}
+	defer raw.Close()
+	conn := tls.Client(raw, pinnedTLS([32]byte(e.GetTlsPubkeyHash())))
+	if err := conn.HandshakeContext(ctx); errors.Is(err, errWrongPin) {
+		return ErrOtherServer
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
