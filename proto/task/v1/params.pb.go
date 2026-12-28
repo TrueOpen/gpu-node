@@ -1114,8 +1114,13 @@ type VerificationParamsV1 struct {
 	// from the start, provided the Worker delivered at least as many orders as the
 	// last count added.
 	MustAuditDecayBlocks uint64 `protobuf:"varint,243,opt,name=must_audit_decay_blocks,json=mustAuditDecayBlocks,proto3" json:"must_audit_decay_blocks,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// An order whose panel has no seat (every Verifier is busy, say) is reported by
+	// reference Verifiers only: this many different ones that report its material
+	// unavailable start a recheck. Such a recheck never counts towards
+	// must_audit_orders. 0: none does; otherwise at least 3.
+	RecheckUnseatedReferenceReports uint32 `protobuf:"varint,244,opt,name=recheck_unseated_reference_reports,json=recheckUnseatedReferenceReports,proto3" json:"recheck_unseated_reference_reports,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *VerificationParamsV1) Reset() {
@@ -2067,6 +2072,13 @@ func (x *VerificationParamsV1) GetRecheckCountReferenceReports() uint32 {
 func (x *VerificationParamsV1) GetMustAuditDecayBlocks() uint64 {
 	if x != nil {
 		return x.MustAuditDecayBlocks
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetRecheckUnseatedReferenceReports() uint32 {
+	if x != nil {
+		return x.RecheckUnseatedReferenceReports
 	}
 	return 0
 }
@@ -3469,7 +3481,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\ak_stake\x18\t \x01(\rR\x06kStake\x127\n" +
 	"\x18candidate_weight_ppm_max\x18\n" +
 	" \x01(\rR\x15candidateWeightPpmMax\x12U\n" +
-	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xf0B\n" +
+	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xbeC\n" +
 	"\x14VerificationParamsV1\x12B\n" +
 	"\x1eworker_infer_timeout_slash_bps\x18\x01 \x01(\rR\x1aworkerInferTimeoutSlashBps\x12D\n" +
 	"\x1fresult_reveal_missing_slash_bps\x18\x04 \x01(\rR\x1bresultRevealMissingSlashBps\x125\n" +
@@ -3602,7 +3614,8 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x1crecheck_max_order_age_blocks\x18\xf0\x01 \x01(\x04R\x18recheckMaxOrderAgeBlocks\x126\n" +
 	"\x17recheck_hold_max_blocks\x18\xf1\x01 \x01(\x04R\x14recheckHoldMaxBlocks\x12F\n" +
 	"\x1frecheck_count_reference_reports\x18\xf2\x01 \x01(\rR\x1crecheckCountReferenceReports\x126\n" +
-	"\x17must_audit_decay_blocks\x18\xf3\x01 \x01(\x04R\x14mustAuditDecayBlocks:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
+	"\x17must_audit_decay_blocks\x18\xf3\x01 \x01(\x04R\x14mustAuditDecayBlocks\x12L\n" +
+	"\"recheck_unseated_reference_reports\x18\xf4\x01 \x01(\rR\x1frecheckUnseatedReferenceReports:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
 	"\x15EvidenceLimitParamsV1\x12A\n" +
 	"\x1dmax_evidence_retention_blocks\x18\x02 \x01(\x04R\x1amaxEvidenceRetentionBlocks\x12Y\n" +
 	"*max_infer_evidence_commitments_per_receipt\x18\x03 \x01(\rR%maxInferEvidenceCommitmentsPerReceipt\x12J\n" +

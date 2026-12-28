@@ -31,7 +31,7 @@ func TestChainBindingsMatchReleasedDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "2b048aa269875363f6a7251c0f24ed4a338bca4daf6e87f60eb585f24538e394" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72" {
 		t.Fatalf("pinned wire descriptor changed: %s", got)
 	}
 	var set descriptorpb.FileDescriptorSet

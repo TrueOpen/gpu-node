@@ -34,6 +34,10 @@ const (
 	RecheckReasonV1_RECHECK_REASON_V1_NOT_REGISTERED RecheckReasonV1 = 1
 	// Two distinct Verifiers of the panel reported BUILDER_UNAVAILABLE.
 	RecheckReasonV1_RECHECK_REASON_V1_UNREACHABLE RecheckReasonV1 = 2
+	// The panel has no seat, and recheck_unseated_reference_reports different
+	// reference Verifiers reported BUILDER_UNAVAILABLE. No new order is audited
+	// because of it, and it does not count towards must_audit_orders.
+	RecheckReasonV1_RECHECK_REASON_V1_REFERENCE_REPORTS RecheckReasonV1 = 3
 )
 
 // Enum value maps for RecheckReasonV1.
@@ -42,11 +46,13 @@ var (
 		0: "RECHECK_REASON_V1_UNSPECIFIED",
 		1: "RECHECK_REASON_V1_NOT_REGISTERED",
 		2: "RECHECK_REASON_V1_UNREACHABLE",
+		3: "RECHECK_REASON_V1_REFERENCE_REPORTS",
 	}
 	RecheckReasonV1_value = map[string]int32{
-		"RECHECK_REASON_V1_UNSPECIFIED":    0,
-		"RECHECK_REASON_V1_NOT_REGISTERED": 1,
-		"RECHECK_REASON_V1_UNREACHABLE":    2,
+		"RECHECK_REASON_V1_UNSPECIFIED":       0,
+		"RECHECK_REASON_V1_NOT_REGISTERED":    1,
+		"RECHECK_REASON_V1_UNREACHABLE":       2,
+		"RECHECK_REASON_V1_REFERENCE_REPORTS": 3,
 	}
 )
 
@@ -976,6 +982,86 @@ func (x *EventRecheckTriggered) GetCandidates() uint64 {
 	return 0
 }
 
+// EventRecheckNotStarted is emitted when the audit of an order without panel seats
+// ends without its material and too few reference Verifiers reported it, so that
+// no recheck started. in_service counts the reference Verifiers of the order's
+// model and environment class at that height.
+type EventRecheckNotStarted struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	TaskId           []byte                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Worker           string                 `protobuf:"bytes,2,opt,name=worker,proto3" json:"worker,omitempty"`
+	ReferenceReports uint32                 `protobuf:"varint,3,opt,name=reference_reports,json=referenceReports,proto3" json:"reference_reports,omitempty"`
+	Required         uint32                 `protobuf:"varint,4,opt,name=required,proto3" json:"required,omitempty"`
+	InService        uint32                 `protobuf:"varint,5,opt,name=in_service,json=inService,proto3" json:"in_service,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *EventRecheckNotStarted) Reset() {
+	*x = EventRecheckNotStarted{}
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventRecheckNotStarted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventRecheckNotStarted) ProtoMessage() {}
+
+func (x *EventRecheckNotStarted) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventRecheckNotStarted.ProtoReflect.Descriptor instead.
+func (*EventRecheckNotStarted) Descriptor() ([]byte, []int) {
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *EventRecheckNotStarted) GetTaskId() []byte {
+	if x != nil {
+		return x.TaskId
+	}
+	return nil
+}
+
+func (x *EventRecheckNotStarted) GetWorker() string {
+	if x != nil {
+		return x.Worker
+	}
+	return ""
+}
+
+func (x *EventRecheckNotStarted) GetReferenceReports() uint32 {
+	if x != nil {
+		return x.ReferenceReports
+	}
+	return 0
+}
+
+func (x *EventRecheckNotStarted) GetRequired() uint32 {
+	if x != nil {
+		return x.Required
+	}
+	return 0
+}
+
+func (x *EventRecheckNotStarted) GetInService() uint32 {
+	if x != nil {
+		return x.InService
+	}
+	return 0
+}
+
 // EventRecheckSeedWaiting is emitted from time to time while a recheck waits
 // longer than usual for its beacons; the batches with candidates are not
 // paid meanwhile. The wait ends recheck_hold_max_blocks after trigger_height.
@@ -993,7 +1079,7 @@ type EventRecheckSeedWaiting struct {
 
 func (x *EventRecheckSeedWaiting) Reset() {
 	*x = EventRecheckSeedWaiting{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[7]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1005,7 +1091,7 @@ func (x *EventRecheckSeedWaiting) String() string {
 func (*EventRecheckSeedWaiting) ProtoMessage() {}
 
 func (x *EventRecheckSeedWaiting) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[7]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1018,7 +1104,7 @@ func (x *EventRecheckSeedWaiting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventRecheckSeedWaiting.ProtoReflect.Descriptor instead.
 func (*EventRecheckSeedWaiting) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{7}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *EventRecheckSeedWaiting) GetTaskId() []byte {
@@ -1062,7 +1148,7 @@ type EventRecheckOrderHeld struct {
 
 func (x *EventRecheckOrderHeld) Reset() {
 	*x = EventRecheckOrderHeld{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[8]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1074,7 +1160,7 @@ func (x *EventRecheckOrderHeld) String() string {
 func (*EventRecheckOrderHeld) ProtoMessage() {}
 
 func (x *EventRecheckOrderHeld) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[8]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1087,7 +1173,7 @@ func (x *EventRecheckOrderHeld) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventRecheckOrderHeld.ProtoReflect.Descriptor instead.
 func (*EventRecheckOrderHeld) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{8}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *EventRecheckOrderHeld) GetTaskId() []byte {
@@ -1134,7 +1220,7 @@ type EventRecheckOrderEnded struct {
 
 func (x *EventRecheckOrderEnded) Reset() {
 	*x = EventRecheckOrderEnded{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[9]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1146,7 +1232,7 @@ func (x *EventRecheckOrderEnded) String() string {
 func (*EventRecheckOrderEnded) ProtoMessage() {}
 
 func (x *EventRecheckOrderEnded) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[9]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1159,7 +1245,7 @@ func (x *EventRecheckOrderEnded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventRecheckOrderEnded.ProtoReflect.Descriptor instead.
 func (*EventRecheckOrderEnded) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{9}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *EventRecheckOrderEnded) GetTaskId() []byte {
@@ -1222,7 +1308,7 @@ type EventRecheckOriginClosed struct {
 
 func (x *EventRecheckOriginClosed) Reset() {
 	*x = EventRecheckOriginClosed{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[10]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1234,7 +1320,7 @@ func (x *EventRecheckOriginClosed) String() string {
 func (*EventRecheckOriginClosed) ProtoMessage() {}
 
 func (x *EventRecheckOriginClosed) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[10]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1247,7 +1333,7 @@ func (x *EventRecheckOriginClosed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventRecheckOriginClosed.ProtoReflect.Descriptor instead.
 func (*EventRecheckOriginClosed) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{10}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *EventRecheckOriginClosed) GetTaskId() []byte {
@@ -1308,7 +1394,7 @@ type EventMustAuditChanged struct {
 
 func (x *EventMustAuditChanged) Reset() {
 	*x = EventMustAuditChanged{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[11]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1320,7 +1406,7 @@ func (x *EventMustAuditChanged) String() string {
 func (*EventMustAuditChanged) ProtoMessage() {}
 
 func (x *EventMustAuditChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[11]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1333,7 +1419,7 @@ func (x *EventMustAuditChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventMustAuditChanged.ProtoReflect.Descriptor instead.
 func (*EventMustAuditChanged) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{11}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *EventMustAuditChanged) GetWorker() string {
@@ -1381,7 +1467,7 @@ type QueryRecheckOrderRequest struct {
 
 func (x *QueryRecheckOrderRequest) Reset() {
 	*x = QueryRecheckOrderRequest{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[12]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1479,7 @@ func (x *QueryRecheckOrderRequest) String() string {
 func (*QueryRecheckOrderRequest) ProtoMessage() {}
 
 func (x *QueryRecheckOrderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[12]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1492,7 @@ func (x *QueryRecheckOrderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryRecheckOrderRequest.ProtoReflect.Descriptor instead.
 func (*QueryRecheckOrderRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{12}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *QueryRecheckOrderRequest) GetTaskId() []byte {
@@ -1426,7 +1512,7 @@ type QueryRecheckOrderResponse struct {
 
 func (x *QueryRecheckOrderResponse) Reset() {
 	*x = QueryRecheckOrderResponse{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[13]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1438,7 +1524,7 @@ func (x *QueryRecheckOrderResponse) String() string {
 func (*QueryRecheckOrderResponse) ProtoMessage() {}
 
 func (x *QueryRecheckOrderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[13]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1451,7 +1537,7 @@ func (x *QueryRecheckOrderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryRecheckOrderResponse.ProtoReflect.Descriptor instead.
 func (*QueryRecheckOrderResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{13}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *QueryRecheckOrderResponse) GetOrder() *RecheckOrderState {
@@ -1474,7 +1560,7 @@ type QueryWorkerRecheckRequest struct {
 
 func (x *QueryWorkerRecheckRequest) Reset() {
 	*x = QueryWorkerRecheckRequest{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[14]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1486,7 +1572,7 @@ func (x *QueryWorkerRecheckRequest) String() string {
 func (*QueryWorkerRecheckRequest) ProtoMessage() {}
 
 func (x *QueryWorkerRecheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[14]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1499,7 +1585,7 @@ func (x *QueryWorkerRecheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryWorkerRecheckRequest.ProtoReflect.Descriptor instead.
 func (*QueryWorkerRecheckRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{14}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *QueryWorkerRecheckRequest) GetWorker() string {
@@ -1538,7 +1624,7 @@ type QueryWorkerRecheckResponse struct {
 
 func (x *QueryWorkerRecheckResponse) Reset() {
 	*x = QueryWorkerRecheckResponse{}
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[15]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1550,7 +1636,7 @@ func (x *QueryWorkerRecheckResponse) String() string {
 func (*QueryWorkerRecheckResponse) ProtoMessage() {}
 
 func (x *QueryWorkerRecheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_recheck_proto_msgTypes[15]
+	mi := &file_task_v1_v1_recheck_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1563,7 +1649,7 @@ func (x *QueryWorkerRecheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryWorkerRecheckResponse.ProtoReflect.Descriptor instead.
 func (*QueryWorkerRecheckResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{15}
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *QueryWorkerRecheckResponse) GetMustAudit() *WorkerMustAuditState {
@@ -1660,7 +1746,14 @@ const file_task_v1_v1_recheck_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\x0e2\x18.task.v1.RecheckReasonV1R\x06reason\x12\x1e\n" +
 	"\n" +
 	"candidates\x18\x04 \x01(\x04R\n" +
-	"candidates\"\xac\x01\n" +
+	"candidates\"\xd1\x01\n" +
+	"\x16EventRecheckNotStarted\x12\x1d\n" +
+	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x120\n" +
+	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12+\n" +
+	"\x11reference_reports\x18\x03 \x01(\rR\x10referenceReports\x12\x1a\n" +
+	"\brequired\x18\x04 \x01(\rR\brequired\x12\x1d\n" +
+	"\n" +
+	"in_service\x18\x05 \x01(\rR\tinService\"\xac\x01\n" +
 	"\x17EventRecheckSeedWaiting\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x120\n" +
 	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12%\n" +
@@ -1705,11 +1798,12 @@ const file_task_v1_v1_recheck_proto_rawDesc = "" +
 	"\n" +
 	"must_audit\x18\x01 \x01(\v2\x1d.task.v1.WorkerMustAuditStateR\tmustAudit\x12>\n" +
 	"\brechecks\x18\x02 \x03(\v2\x1c.task.v1.RecheckTriggerStateB\x04\xc8\xde\x1f\x00R\brechecks\x12\x18\n" +
-	"\x04next\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\x04next*}\n" +
+	"\x04next\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\x04next*\xa6\x01\n" +
 	"\x0fRecheckReasonV1\x12!\n" +
 	"\x1dRECHECK_REASON_V1_UNSPECIFIED\x10\x00\x12$\n" +
 	" RECHECK_REASON_V1_NOT_REGISTERED\x10\x01\x12!\n" +
-	"\x1dRECHECK_REASON_V1_UNREACHABLE\x10\x02*\xe1\x01\n" +
+	"\x1dRECHECK_REASON_V1_UNREACHABLE\x10\x02\x12'\n" +
+	"#RECHECK_REASON_V1_REFERENCE_REPORTS\x10\x03*\xe1\x01\n" +
 	"\x16RecheckTriggerStatusV1\x12)\n" +
 	"%RECHECK_TRIGGER_STATUS_V1_UNSPECIFIED\x10\x00\x12'\n" +
 	"#RECHECK_TRIGGER_STATUS_V1_SEED_WAIT\x10\x01\x12'\n" +
@@ -1744,7 +1838,7 @@ func file_task_v1_v1_recheck_proto_rawDescGZIP() []byte {
 }
 
 var file_task_v1_v1_recheck_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_task_v1_v1_recheck_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_task_v1_v1_recheck_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_task_v1_v1_recheck_proto_goTypes = []any{
 	(RecheckReasonV1)(0),               // 0: task.v1.RecheckReasonV1
 	(RecheckTriggerStatusV1)(0),        // 1: task.v1.RecheckTriggerStatusV1
@@ -1757,32 +1851,33 @@ var file_task_v1_v1_recheck_proto_goTypes = []any{
 	(*WorkerMustAuditState)(nil),       // 8: task.v1.WorkerMustAuditState
 	(*RecheckGenesisState)(nil),        // 9: task.v1.RecheckGenesisState
 	(*EventRecheckTriggered)(nil),      // 10: task.v1.EventRecheckTriggered
-	(*EventRecheckSeedWaiting)(nil),    // 11: task.v1.EventRecheckSeedWaiting
-	(*EventRecheckOrderHeld)(nil),      // 12: task.v1.EventRecheckOrderHeld
-	(*EventRecheckOrderEnded)(nil),     // 13: task.v1.EventRecheckOrderEnded
-	(*EventRecheckOriginClosed)(nil),   // 14: task.v1.EventRecheckOriginClosed
-	(*EventMustAuditChanged)(nil),      // 15: task.v1.EventMustAuditChanged
-	(*QueryRecheckOrderRequest)(nil),   // 16: task.v1.QueryRecheckOrderRequest
-	(*QueryRecheckOrderResponse)(nil),  // 17: task.v1.QueryRecheckOrderResponse
-	(*QueryWorkerRecheckRequest)(nil),  // 18: task.v1.QueryWorkerRecheckRequest
-	(*QueryWorkerRecheckResponse)(nil), // 19: task.v1.QueryWorkerRecheckResponse
-	(*v1.Amount)(nil),                  // 20: shared.v1.Amount
+	(*EventRecheckNotStarted)(nil),     // 11: task.v1.EventRecheckNotStarted
+	(*EventRecheckSeedWaiting)(nil),    // 12: task.v1.EventRecheckSeedWaiting
+	(*EventRecheckOrderHeld)(nil),      // 13: task.v1.EventRecheckOrderHeld
+	(*EventRecheckOrderEnded)(nil),     // 14: task.v1.EventRecheckOrderEnded
+	(*EventRecheckOriginClosed)(nil),   // 15: task.v1.EventRecheckOriginClosed
+	(*EventMustAuditChanged)(nil),      // 16: task.v1.EventMustAuditChanged
+	(*QueryRecheckOrderRequest)(nil),   // 17: task.v1.QueryRecheckOrderRequest
+	(*QueryRecheckOrderResponse)(nil),  // 18: task.v1.QueryRecheckOrderResponse
+	(*QueryWorkerRecheckRequest)(nil),  // 19: task.v1.QueryWorkerRecheckRequest
+	(*QueryWorkerRecheckResponse)(nil), // 20: task.v1.QueryWorkerRecheckResponse
+	(*v1.Amount)(nil),                  // 21: shared.v1.Amount
 }
 var file_task_v1_v1_recheck_proto_depIdxs = []int32{
 	0,  // 0: task.v1.RecheckTriggerState.reason:type_name -> task.v1.RecheckReasonV1
 	1,  // 1: task.v1.RecheckTriggerState.status:type_name -> task.v1.RecheckTriggerStatusV1
 	4,  // 2: task.v1.RecheckTriggerState.periods:type_name -> task.v1.RecheckPeriodV1
 	3,  // 3: task.v1.RecheckTriggerState.count_reason:type_name -> task.v1.RecheckCountReasonV1
-	20, // 4: task.v1.RecheckOrderState.held_amount:type_name -> shared.v1.Amount
+	21, // 4: task.v1.RecheckOrderState.held_amount:type_name -> shared.v1.Amount
 	2,  // 5: task.v1.RecheckOrderState.status:type_name -> task.v1.RecheckOrderStatusV1
 	5,  // 6: task.v1.RecheckGenesisState.triggers:type_name -> task.v1.RecheckTriggerState
 	6,  // 7: task.v1.RecheckGenesisState.holds:type_name -> task.v1.RecheckHoldState
 	7,  // 8: task.v1.RecheckGenesisState.orders:type_name -> task.v1.RecheckOrderState
 	8,  // 9: task.v1.RecheckGenesisState.must_audits:type_name -> task.v1.WorkerMustAuditState
 	0,  // 10: task.v1.EventRecheckTriggered.reason:type_name -> task.v1.RecheckReasonV1
-	20, // 11: task.v1.EventRecheckOrderHeld.amount:type_name -> shared.v1.Amount
+	21, // 11: task.v1.EventRecheckOrderHeld.amount:type_name -> shared.v1.Amount
 	2,  // 12: task.v1.EventRecheckOrderEnded.status:type_name -> task.v1.RecheckOrderStatusV1
-	20, // 13: task.v1.EventRecheckOrderEnded.amount:type_name -> shared.v1.Amount
+	21, // 13: task.v1.EventRecheckOrderEnded.amount:type_name -> shared.v1.Amount
 	3,  // 14: task.v1.EventRecheckOriginClosed.count_reason:type_name -> task.v1.RecheckCountReasonV1
 	3,  // 15: task.v1.EventMustAuditChanged.count_reason:type_name -> task.v1.RecheckCountReasonV1
 	7,  // 16: task.v1.QueryRecheckOrderResponse.order:type_name -> task.v1.RecheckOrderState
@@ -1806,7 +1901,7 @@ func file_task_v1_v1_recheck_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_v1_recheck_proto_rawDesc), len(file_task_v1_v1_recheck_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   16,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

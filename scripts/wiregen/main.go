@@ -28,7 +28,7 @@ import (
 // a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c, and the
 // v0.6.3 release 603bb7e86042 to
 // 5b46a8a041992811e6cf2be799d41bddf12856c03f268382bc72b14dddab18be.
-const descriptorSHA256 = "2b048aa269875363f6a7251c0f24ed4a338bca4daf6e87f60eb585f24538e394"
+const descriptorSHA256 = "1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72"
 
 // nexusFiles are the nexus/v1 contracts Cortex is a client of: the ingress
 // (connect-go) and the audit material plane (C4, connect-go). Their imports

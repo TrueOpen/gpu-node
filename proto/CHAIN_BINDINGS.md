@@ -3,7 +3,7 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`2b048aa269875363f6a7251c0f24ed4a338bca4daf6e87f60eb585f24538e394`) is the
+`1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72`) is the
 `buf build` (buf v1.71.0) of TrueOpen/wire `pin/recheck` at
 `a6ccffc09026`, which has the input attestation fields (wire #109), the
 receipts that wait for the recording Builder (wire #113) and the audits of
