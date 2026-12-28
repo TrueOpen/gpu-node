@@ -95,6 +95,8 @@ func unsimulatedGasReserve(kind Kind, payload []byte) uint64 {
 		return v1ReferenceVerdictGasReserve
 	case kind == MsgSubmitVerifyCommit:
 		return 100_000
+	case kind == MsgSubmitInferReceipt:
+		return inferReceiptGasReserve
 	case strings.Contains(k, "Reveal"), strings.Contains(k, "Verdict"):
 		return 200_000
 	default:
@@ -129,6 +131,13 @@ const (
 	v1PanelResultGasReserve      = 6_500
 	v1ReferenceVerdictGasReserve = 6_500
 )
+
+// inferReceiptGasReserve is the reserve of a receipt the Worker submits itself. A text receipt over
+// the period's quota of unchecked ones waits for the gateway and costs about 283,000 gas; one within
+// it goes on to the draw and costs up to 398,718. A check that frees a place of the quota in the same
+// block moves the receipt from the first to the second after its simulation. With the reserve it is
+// signed at about 439,000 gas instead of 387,334.
+const inferReceiptGasReserve = 40_000
 
 // isV1PanelResult reports whether a MsgSubmitVerifyResult payload carries a V1 panel receipt
 // (schema_version 4); a schema 3 receipt (an anchor panel or a legacy round) keeps the D9 reserve.
