@@ -76,7 +76,7 @@ func (c *joinFakeChain) OperatorEnvClass(context.Context, string, []byte) (*task
 	if c.envClass == "" {
 		return &taskv1.QueryOperatorEnvClassResponse{}, nil
 	}
-	return &taskv1.QueryOperatorEnvClassResponse{Declared: true, AllowedForModel: !c.notAllowed, State: &taskv1.OperatorEnvClassStateV1{EnvClassId: c.envClass}}, nil
+	return &taskv1.QueryOperatorEnvClassResponse{Declared: true, AllowedForModel: !c.notAllowed, State: &taskv1.OperatorEnvClassState{EnvClassId: c.envClass}}, nil
 }
 
 func (c *joinFakeChain) InferenceSupportLive(context.Context, string, string) (bool, error) {
@@ -314,7 +314,7 @@ func TestJoinRegisterRefusals(t *testing.T) {
 	j, chain := newJoinTest(t)
 	for reason, code := range map[string]string{
 		"failed to execute message; message index: 0: valid positive amount is required": "BOND_REQUIRED",
-		"spendable balance 0uusdc is smaller than 5uusdc: insufficient funds":             "INSUFFICIENT_FUNDS",
+		"spendable balance 0uusdc is smaller than 5uusdc: insufficient funds":            "INSUFFICIENT_FUNDS",
 		"something else": "CHAIN_REJECTED",
 	} {
 		chain.submitErr[txclient.MsgStakeService] = &daemon.RefusedError{Reason: reason}
