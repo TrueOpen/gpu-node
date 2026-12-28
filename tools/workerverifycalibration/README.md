@@ -133,3 +133,23 @@ experiment data, which suits an initial profile value and backtesting. The
 protocol's final thresholds still have to land in
 `ProfileState.verification_thresholds` and be confirmed through review and
 governance.
+
+## Calibration on served engines
+
+The scripts above build an engine in the process and feed it raw prompts. A node sends chat requests
+to a running server and recomputes over the token ids it got back, so thresholds for a registration
+come from `served_pair.py`, run against servers started with the registered engine version and
+arguments:
+
+```bash
+./served_pair.py run --worker-url http://127.0.0.1:8000 --verifier-url http://127.0.0.1:8001 \
+  --model NAME --prompts prompts.jsonl --output rows.jsonl --concurrency 8 --top-k 20
+./served_pair.py report rows.jsonl
+```
+
+`run` sends the node's own requests (`/v1/chat/completions`, `/tokenize`, `/v1/completions` with
+`prompt_logprobs`) and writes one row per order: whether the Verifier renders the same prompt, how
+many positions it could not value, and the comparison of every position. `report` summarizes the rows
+as the panel does under the anomaly-budget judgment, by output length, and the spread between two
+recomputes of one order. `--keep-ids` (default) stores token ids; use `--no-keep-ids` for prompts
+that are not public.

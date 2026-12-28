@@ -124,11 +124,22 @@ DEFAULT_TIMEOUT_BOOTSTRAP_PROFILE = {
 # max_manifest_uri_bytes is a governance param; use a conservative draft cap.
 MAX_MANIFEST_URI_BYTES = 2048
 
+# A judgment function and the aggregation it is registered with; the chain refuses
+# any other pair.
+JUDGMENTS = {
+    "v1": ("PREFILL_GENERATED_TOKEN_METRICS_V1", "PREFILL_METRIC_AGGREGATE_PROOF_V1"),
+    "anomaly-budget": (
+        "PREFILL_GENERATED_TOKEN_METRICS_ANOMALY_BUDGET_V1",
+        "PREFILL_METRIC_AGGREGATE_PROOF_ANOMALY_BUDGET_V1",
+    ),
+}
+
 MODEL_FILE_NAMES = {
     "config.json",
     "generation_config.json",
     "tokenizer.json",
     "tokenizer.model",
+    "tiktoken.model",
     "tokenizer_config.json",
     "special_tokens_map.json",
     "added_tokens.json",
@@ -642,6 +653,7 @@ def role_for_path(path: str) -> str:
     if name in {
         "tokenizer.json",
         "tokenizer.model",
+        "tiktoken.model",
         "vocab.json",
         "merges.txt",
     }:
@@ -798,7 +810,11 @@ def find_file(model_dir: Path, name: str) -> Path | None:
     candidate = model_dir / name
     if candidate.exists():
         return candidate
-    matches = sorted(model_dir.rglob(name), key=lambda p: p.as_posix())
+    # The repository's own file first, then copies kept in directories.
+    matches = sorted(
+        model_dir.rglob(name),
+        key=lambda p: (len(p.relative_to(model_dir).parts), p.as_posix()),
+    )
     return matches[0] if matches else None
 
 
@@ -808,7 +824,20 @@ def hash_file_or_empty(domain: str, path: Path | None) -> str:
     return h_v1(domain, path.read_bytes())
 
 
+# Chat encoders that a repository ships as program code. The engine renders with
+# them and not with a template the repository keeps for other programs. The node
+# reads the same list (internal/modelmanifest, NativeChatEncoderFiles).
+NATIVE_CHAT_ENCODERS = (("encoding_qwen4.py", "tokenization_qwen4.py"),)
+
+
 def hash_chat_template(model_dir: Path, tokenizer_config: dict[str, Any] | None) -> tuple[str, str]:
+    for names in NATIVE_CHAT_ENCODERS:
+        paths = [model_dir / name for name in names]
+        if all(path.is_file() for path in paths):
+            payload = b"\n".join(path.read_bytes() for path in paths)
+            return h_v1("TRUEOPEN_MODEL_CHAT_TEMPLATE_V1", payload), "+".join(names)
+        if any(path.is_file() for path in paths):
+            raise ValueError("a native chat encoder needs " + " and ".join(names))
     template_file = find_file(model_dir, "chat_template.jinja")
     if template_file is not None:
         return (
@@ -1171,13 +1200,14 @@ def build_manifest(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, 
 
     verification_profile = {
         "verification_profile_id": args.verification_profile_id,
-        "judgment_function_version": "PREFILL_GENERATED_TOKEN_METRICS_V1",
+        "judgment_function_version": JUDGMENTS[args.judgment][0],
         "canonical_encoding_version": args.canonical_encoding_version,
         "evidence_schema_hash": "",  # derived below from the typed evidence_schema
         "evidence_schema": read_optional_json_arg(
             args.evidence_schema_json, DEFAULT_EVIDENCE_SCHEMA
         ),
-        "metric_aggregate_proof_version": args.metric_aggregate_proof_version,
+        "metric_aggregate_proof_version": args.metric_aggregate_proof_version
+        or JUDGMENTS[args.judgment][1],
         "verification_mode": args.verification_mode,
         "token_scope": "ALL_GENERATED_OUTPUT_TOKENS",
         "include_generated_special_tokens": True,
@@ -1706,8 +1736,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--verification-mode", default="SINGLE_SAMPLE")
     parser.add_argument("--canonical-encoding-version", default="CANONICAL_OUTPUT_TEXT_V1")
     parser.add_argument(
+        "--judgment",
+        choices=sorted(JUDGMENTS),
+        default="v1",
+        help="how an order is judged; a new text profile needs anomaly-budget",
+    )
+    parser.add_argument(
         "--metric-aggregate-proof-version",
-        default="PREFILL_METRIC_AGGREGATE_PROOF_V1",
+        default="",
+        help="default: the one that belongs to --judgment",
     )
     parser.add_argument(
         "--thresholds",
