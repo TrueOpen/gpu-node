@@ -96,8 +96,13 @@ type V1AuditMaterialViewV1 struct {
 	// Active reference Verifiers registered for the panel's model and
 	// environment class (at most 64), when a panel exists.
 	ReferenceVerifiers []string `protobuf:"bytes,11,rep,name=reference_verifiers,json=referenceVerifiers,proto3" json:"reference_verifiers,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The order is not sampled and a recheck can still audit it, or already holds
+	// it: the Worker keeps what the bundle is built from. False for good once the
+	// order's earnings are paid or lost, and always while recheck_unpaid_orders is
+	// zero in the parameters of the order.
+	RecheckPossible bool `protobuf:"varint,12,opt,name=recheck_possible,json=recheckPossible,proto3" json:"recheck_possible,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *V1AuditMaterialViewV1) Reset() {
@@ -205,6 +210,13 @@ func (x *V1AuditMaterialViewV1) GetReferenceVerifiers() []string {
 		return x.ReferenceVerifiers
 	}
 	return nil
+}
+
+func (x *V1AuditMaterialViewV1) GetRecheckPossible() bool {
+	if x != nil {
+		return x.RecheckPossible
+	}
+	return false
 }
 
 // QueryV1AuditMaterialResponse answers QueryV1AuditMaterialRequest. An unknown
@@ -1510,7 +1522,7 @@ const file_task_v1_query_v1_material_proto_rawDesc = "" +
 	"\n" +
 	"\x1ftask/v1/query_v1_material.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x1dshared/v1/model_profile.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x16task/v1/v1_audit.proto\x1a\x1ctask/v1/v1_consequence.proto\x1a\x16task/v1/v1_panel.proto\x1a\x17task/v1/v1_wiring.proto\"<\n" +
 	"\x1bQueryV1AuditMaterialRequest\x12\x1d\n" +
-	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\x86\x04\n" +
+	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\xb1\x04\n" +
 	"\x15V1AuditMaterialViewV1\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12\x1f\n" +
 	"\vaudit_known\x18\x02 \x01(\bR\n" +
@@ -1527,7 +1539,8 @@ const file_task_v1_query_v1_material_proto_rawDesc = "" +
 	"\bmaterial\x18\t \x01(\v2\x1a.task.v1.MaterialLockStateR\bmaterial\x125\n" +
 	"\x05panel\x18\n" +
 	" \x01(\v2\x1f.task.v1.V1PanelAssignmentStateR\x05panel\x12I\n" +
-	"\x13reference_verifiers\x18\v \x03(\tB\x18Ҵ-\x14cosmos.AddressStringR\x12referenceVerifiers\"R\n" +
+	"\x13reference_verifiers\x18\v \x03(\tB\x18Ҵ-\x14cosmos.AddressStringR\x12referenceVerifiers\x12)\n" +
+	"\x10recheck_possible\x18\f \x01(\bR\x0frecheckPossible\"R\n" +
 	"\x1cQueryV1AuditMaterialResponse\x122\n" +
 	"\x04view\x18\x01 \x01(\v2\x1e.task.v1.V1AuditMaterialViewV1R\x04view\"C\n" +
 	"\x1cQueryV1DrawHeightSeedRequest\x12#\n" +
