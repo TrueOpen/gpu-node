@@ -236,6 +236,15 @@ func TestTextComputerRefusesMediaInput(t *testing.T) {
 		`{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{}}]}]}`:                                                   true,
 		`{"messages":[{"role":"user","content":[{"image_url":{"url":"x"}}]}]}`:                                                             true,
 		`{"messages":[{"role":"user","content":"a"},{"role":"tool","content":[{"type":"text","text":"a"},{"type":"image","image":"x"}]}]}`: true,
+		// vLLM reads these as images: the key decides, not the type.
+		`{"messages":[{"role":"user","content":[{"type":"text","image_url":"x"}]}]}`:                                 true,
+		`{"messages":[{"role":"user","content":[{"text":"a","image_url":"x"}]}]}`:                                    true,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"a","input_audio":{}}]}]}`:                     true,
+		`{"messages":[{"role":"assistant","content":"a","reasoning":{"type":"prompt_embeds","data":"x"}}]}`:          true,
+		`{"messages":[{"role":"assistant","content":"a","reasoning_content":"I think","reasoning":null}]}`:           false,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"a","cache_control":{"type":"ephemeral"}}]}]}`: false,
+		// The engine gets the messages that were decoded last, in any case.
+		`{"messages":[{"role":"user","content":"a"}],"Messages":[{"role":"user","content":[{"type":"image_url","image_url":"x"}]}]}`: true,
 	} {
 		if HasMediaInput([]byte(input)) != want {
 			t.Errorf("HasMediaInput(%s) = %v", input, !want)
