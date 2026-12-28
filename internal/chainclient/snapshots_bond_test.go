@@ -31,3 +31,30 @@ func TestServiceBondEffectiveBondFollowsTheChain(t *testing.T) {
 		t.Fatalf("over-reserved: %d", got)
 	}
 }
+
+// A chain that reports the bond it counts is followed as it is, whatever the
+// row and the epoch say.
+func TestServiceBondFollowsTheReportedAdmission(t *testing.T) {
+	bond := ServiceBondSnapshot{ActiveBond: 1_000, EffectiveActiveBond: 600, EffectiveBondEpoch: 10, ReservedLiability: 550,
+		Admission: &BondAdmissionSnapshot{EffectiveBond: 900, AvailableBond: 350}}
+	for _, c := range []struct{ height, epochLength uint64 }{{999, 100}, {1_000, 100}, {5_000, 0}} {
+		if e, a := bond.EffectiveBond(c.height, c.epochLength), bond.AvailableBond(c.height, c.epochLength); e != 900 || a != 350 {
+			t.Fatalf("height %d: effective %d available %d, want 900 and 350", c.height, e, a)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		bond ServiceBondSnapshot
+		has  bool
+	}{
+		{"nothing", ServiceBondSnapshot{}, false},
+		{"own", ServiceBondSnapshot{ActiveBond: 1}, true},
+		{"reported nothing", ServiceBondSnapshot{Admission: &BondAdmissionSnapshot{}}, false},
+		{"reported only", ServiceBondSnapshot{Admission: &BondAdmissionSnapshot{EffectiveBond: 1}}, true},
+		{"own, not in force yet", ServiceBondSnapshot{ActiveBond: 1, Admission: &BondAdmissionSnapshot{}}, true},
+	} {
+		if got := c.bond.HasBond(); got != c.has {
+			t.Fatalf("%s: HasBond %v", c.name, got)
+		}
+	}
+}

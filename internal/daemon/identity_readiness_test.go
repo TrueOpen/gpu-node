@@ -303,3 +303,26 @@ func readyKeeperIdentityReader() staticKeeperIdentityReader {
 		},
 	}
 }
+
+// A node is ready when a bond counts for it, be it its own or, as the chain
+// reports it, funds behind it alone.
+func TestCoreServiceKeyNeedsABondThatCounts(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		active    chainclient.Uint64String
+		admission *chainclient.BondAdmissionSnapshot
+		ready     bool
+	}{
+		{"own bond", 1, nil, true},
+		{"no bond", 0, nil, false},
+		{"funds only", 0, &chainclient.BondAdmissionSnapshot{EffectiveBond: 5, AvailableBond: 5}, true},
+		{"nothing reported", 0, &chainclient.BondAdmissionSnapshot{}, false},
+	} {
+		reader := readyKeeperIdentityReader()
+		reader.bond.ActiveBond, reader.bond.Admission = c.active, c.admission
+		_, err := checkKeeperCoreServiceKey(context.Background(), config.LocalIdentityConfig{OperatorAddress: "trueopen1operator"}, reader, staticKeeperIdentityServedHeight)
+		if (err == nil) != c.ready {
+			t.Fatalf("%s: err = %v, want ready %v", c.name, err, c.ready)
+		}
+	}
+}
