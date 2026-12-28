@@ -20,7 +20,11 @@ sudo ./node.sh start | status | pause | resume | stop | rollback
 - `cortexd` 和 `cortexctl`：在网络文件里写地址和 SHA-256，或用 `--bin-dir` 指向自己编译的（`make build`）。
 - 推理引擎包：格式见 [engines/README.md](engines/README.md)。**目前还没有公开发布的引擎包，所以安装会停在这里。**
 
+面向运营者的完整步骤见 [接入指南](GUIDE.zh-CN.md)（初稿）。
+
 ## 支持表
+
+型号清单见 [SUPPORTED_GPUS.zh-CN.md](SUPPORTED_GPUS.zh-CN.md)。安装时会核对登记文件写的显卡就是本机的显卡，对不上就停下。
 
 `support-table.json` 只列做过标定并登记上链的卡和模型，其他一律未支持。标为 `ask_first` 的要先和 TrueOpen 确认，再加 `--accept-ask-first`。
 

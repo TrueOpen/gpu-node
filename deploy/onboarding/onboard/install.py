@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from typing import Any, Dict, List
 
-from . import fetch, hostinfo, services, table as tables
+from . import binding, fetch, hostinfo, services, table as tables
 from .chain import Chain, ChainError
 from .doctor import Target, examine, show
 from .journal import Journal
@@ -268,8 +268,8 @@ def next_steps(cfg: Dict[str, Any]) -> None:
         f"7. Make sure {cfg['public_host']}:{cfg['public_port']} reaches this machine's port {cfg['ports']['keys']} from outside.")
     say(f"8. 启动：./node.sh start --root {root}。它会先体检并核对链上注册，不合格就不启动。",
         f"8. Start: ./node.sh start --root {root}. It checks the machine and the registration first and does not start if either fails.")
-    say("注意：抽查的订单没按时交核验材料，第一次就罚保证金的 50%。不要在有订单时断电或强制关机；停机前先运行 ./node.sh pause，等订单做完再 stop。",
-        "Note: a sampled order whose audit material is late costs 50% of the bond the first time. Do not cut the power while orders are open; run ./node.sh pause first, let them finish, then stop.", "!")
+    say("注意：被抽查的订单要按时交核验材料，逾期按链上当时的参数处理。不要在有订单时断电或强制关机；停机前先运行 ./node.sh pause，等订单做完再 stop。",
+        "Note: audit material of a sampled order is due in time; a late one is handled by the chain's parameters at that time. Do not cut the power while orders are open; run ./node.sh pause first, let them finish, then stop.", "!")
 
 
 def reachable_by_service_user(root: str) -> bool:
@@ -353,7 +353,10 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "") ->
     step("4/8 登记文件和模型文件（可能要很久，断了可以重跑）", "4/8 Registration file and model files (may take long; run again if interrupted)")
     registry = os.path.join(root, "registry", "registry.json")
     fetch.download(rows[0]["registry_url"], registry, rows[0]["registry_sha256"], "registry.json")
-    entries = json.loads(pathlib.Path(registry).read_text())["models"]
+    registered = json.loads(pathlib.Path(registry).read_text())
+    binding.require(rows, next(c for c in target.table["cards"] if c["id"] == rows[0]["card"]), registered)
+    say(f"登记项已按显卡选好：{rows[0]['card']}，环境类 {rows[0]['env_class_id']}", f"Registration chosen from the card: {rows[0]['card']}, environment class {rows[0]['env_class_id']}", "✓")
+    entries = registered["models"]
     journal.add("weights", path=os.path.join(root, "weights"))
     items = list(dict.fromkeys(i for r, s in zip(rows, specs) for i in fetch.weight_items(s, entries[r["registry_entry"]])))
     fetch.fetch_weights(items, os.path.join(root, "weights"))

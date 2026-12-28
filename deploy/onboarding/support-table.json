@@ -1,6 +1,6 @@
 {
  "format": 1,
- "updated": "2026-12-26",
+ "updated": "2026-12-28",
  "notes": [
   "Only pairs listed under support are supported. Every other card or model is unsupported (未支持), including a card whose name differs only by edition (Workstation, Max-Q).",
   "calibrated: honest and altered outputs were measured on this card and the check thresholds set from them. registered: the chain has a model whose registration names this card.",
@@ -11,6 +11,7 @@
   {
    "id": "rtx-4090",
    "gpu_name": "NVIDIA GeForce RTX 4090",
+   "memory_gb": 24,
    "vram_mib": [
     24000,
     25000
@@ -19,6 +20,7 @@
   {
    "id": "rtx-pro-6000-server",
    "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+   "memory_gb": 96,
    "vram_mib": [
     96000,
     99500
