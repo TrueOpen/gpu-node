@@ -379,7 +379,16 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 	pinned, pinnedAt, release := false, uint64(0), func() {}
 	unpin := func() { release(); pinned, release = false, func() {} }
 	defer func() { unpin() }()
+	// freePinned ends a pin after a CheckTx refusal: neither signature is taken, and the sequence
+	// is for the transactions after it.
+	freePinned := func() {
+		if pinned {
+			account.settle(pinnedAt, 0)
+			unpin()
+		}
+	}
 	refuse := func(obs Observation, reason string) (Observation, error) {
+		freePinned()
 		obs.Rejected, obs.Status = true, LifecycleRejected
 		return obs, b.record(ctx, req, obs, LifecycleRejected, 0, reason)
 	}
@@ -635,6 +644,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			attempt = -1
 			lastRejected = obs
 			sequence = 0
+			freePinned()
 			turn.give()
 			if err := waitPoll(ctx, pause); err != nil {
 				return obs, err
@@ -669,6 +679,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			zeroFee = true
 			lastRejected = obs
 			sequence = 0
+			freePinned()
 			turn.give()
 			if err := waitPoll(ctx, b.cfg.FundsWait); err != nil {
 				return obs, err
@@ -695,10 +706,6 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			}
 			return obs, passed
 		default:
-			if pinned {
-				// Neither signature is taken: the sequence is for the transactions after it.
-				account.settle(sequence, 0)
-			}
 			return refuse(obs, result.Log)
 		}
 	}
