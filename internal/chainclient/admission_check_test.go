@@ -31,6 +31,7 @@ func TestAdmissionCheck(t *testing.T) {
 	}{
 		"off":                              {},
 		"a chain without it":               {unserved: true},
+		"a chain that refuses the query":   {unserved: true, code: 12},
 		"asked for but not served":         {unserved: true, params: 1, fails: true},
 		"the query fails":                  {code: 1, fails: true},
 		"the two rules differ":             {params: 1, fails: true},
@@ -46,6 +47,9 @@ func TestAdmissionCheck(t *testing.T) {
 				if path == hubQuery+"Params" {
 					return &hubv1.QueryHubParamsResponse{Params: &hubv1.HubParamsV2{Epoch: &hubv1.EpochParamsV1{EpochLengthBlocks: 100},
 						NoBond: &hubv1.NoBondParamsV1{AdmissionCheckRule: tc.params}}}, 0, ""
+				}
+				if tc.unserved && tc.code != 0 {
+					return nil, tc.code, "rpc error: code = Unimplemented desc = the admission check is not enabled in this version"
 				}
 				if tc.unserved {
 					return nil, 6, "unknown query path"

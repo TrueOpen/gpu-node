@@ -27,7 +27,7 @@ func (c *KeeperABCIClient) AdmissionCheck(ctx context.Context, operator string, 
 	var view AdmissionCheckView
 	var response hubv1.QueryAdmissionCheckResponse
 	err := c.query(ctx, hubQuery+"AdmissionCheck", 0, &hubv1.QueryAdmissionCheckRequest{OperatorAddress: operator, ModelId: bytes.Clone(modelID)}, &response)
-	if err != nil && !IsUnknownQueryPath(err) {
+	if err != nil && !unsupportedQuery(err) {
 		return view, err
 	}
 	var params hubv1.QueryHubParamsResponse

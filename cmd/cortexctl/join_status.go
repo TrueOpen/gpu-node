@@ -149,6 +149,9 @@ func (j *joinRun) status(ctx context.Context, models []string) error {
 		}
 		if m.Admission == admissionFailed {
 			end = checkFailed(m)
+			if view.Retry {
+				j.res.NextStep = "request-check"
+			}
 		}
 	}
 	if missing != "" {
@@ -197,8 +200,12 @@ func (j *joinRun) endpointPublished(ctx context.Context, node chainclient.Cortex
 	own, ownErr := j.endpoint(ctx, j.cfg)
 	for _, e := range current.Wire() {
 		if e.GetEndpointKind() == hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL {
-			// Without this node's own endpoint to compare with, any stands.
-			return ownErr != nil || sameEndpoint(e, own), nil
+			if ownErr != nil {
+				// Nothing to compare with: what is published may be out of date.
+				j.res.Warnings = append(j.res.Warnings, "ENDPOINT_NOT_COMPARED")
+				return true, nil
+			}
+			return sameEndpoint(e, own), nil
 		}
 	}
 	return false, nil
@@ -221,9 +228,9 @@ func checkFailed(m joinModel) error {
 		fmt.Sprintf("The admission check failed (%s); it can be asked for again from height %d on", m.Reason, m.RetryHeight))
 }
 
-// requestCheck asks for the admission check of one model. submitter is the
-// operator or its service address, whichever key signs.
-func (j *joinRun) requestCheck(ctx context.Context, modelID, submitter string) error {
+// requestCheck asks for the admission check of one model. The operator signs, or
+// the service key when the operator key is kept elsewhere.
+func (j *joinRun) requestCheck(ctx context.Context, modelID string) error {
 	id, model, err := joinModelID(modelID)
 	if err != nil {
 		return err
@@ -259,11 +266,24 @@ func (j *joinRun) requestCheck(ctx context.Context, modelID, submitter string) e
 	if !m.Declared {
 		return refused("NOT_DECLARED", "模型或环境类还没有声明，先运行 cortexctl join declare", "The model or the environment class is not declared; run cortexctl join declare first")
 	}
-	if err := j.sendMsg(ctx, "6-check-"+id[:8], txclient.MsgRequestAdmissionCheck,
-		&hubv1.MsgRequestAdmissionCheck{SubmitterAddress: submitter, OperatorAddress: j.account.OperatorAddress, ModelId: model}); errors.Is(err, daemon.ErrNoAccount) && submitter != j.account.OperatorAddress {
-		return refused("ACCOUNT_NOT_FOUND", "服务地址在链上还没有账户，请用操作者密钥申请", "The service address has no account on chain; ask with the operator key")
-	} else if err != nil {
+	err = j.sendMsg(ctx, "6-check-"+id[:8], txclient.MsgRequestAdmissionCheck,
+		&hubv1.MsgRequestAdmissionCheck{SubmitterAddress: j.submitter, OperatorAddress: j.account.OperatorAddress, ModelId: model})
+	var rejected *daemon.RefusedError
+	switch {
+	case errors.Is(err, daemon.ErrNoAccount) && j.submitter != j.account.OperatorAddress:
+		return refused("ACCOUNT_NOT_FOUND", "服务地址在链上还没有账户，请加 --unsigned-out，用操作者密钥签名申请", "The service address has no account on chain; pass --unsigned-out and sign with the operator key")
+	case errors.As(err, &rejected):
+		// The node may have asked in the meantime.
+		if view, readErr := j.chain.AdmissionCheck(ctx, j.account.OperatorAddress, model); readErr == nil && view.State != nil {
+			if m.admission(view); m.Admission != admissionFailed {
+				break
+			}
+		}
 		return err
+	case err != nil:
+		return err
+	case j.tx == nil:
+		return nil // written, not sent
 	}
 	return errCheckRunning()
 }

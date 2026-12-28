@@ -565,12 +565,13 @@ func TestJoinPayout(t *testing.T) {
 func TestJoinStatusAndRequestCheck(t *testing.T) {
 	j, chain := newJoinTest(t)
 	ctx := context.Background()
+	j.submitter = j.account.ServiceAddress // the operator key is elsewhere
 	own := &hubv1.ServiceEndpointV1{EndpointKind: hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL,
 		Uri: "https://203.0.113.5:18464", ProtocolVersion: "v2", TlsPubkeyHash: bytes.Repeat([]byte{7}, 32)}
 	j.endpoint = func(context.Context, config.Config) (*hubv1.ServiceEndpointV1, error) { return own, nil }
 	status := func() *joinResult { return j.again(j.status(ctx, []string{joinTestModel})) }
 	request := func() *joinResult {
-		return j.again(j.requestCheck(ctx, joinTestModel, j.account.ServiceAddress))
+		return j.again(j.requestCheck(ctx, joinTestModel))
 	}
 	wantStep := func(step string) {
 		t.Helper()
@@ -649,8 +650,32 @@ func TestJoinStatusAndRequestCheck(t *testing.T) {
 	chain.checkErr = nil
 	set(hubv1.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_FAILED)
 	chain.check.Retry = true
+	if res = status(); res.Code != "CHECK_FAILED" || res.NextStep != "request-check" {
+		t.Fatalf("%+v", res)
+	}
 	wantResult(t, request(), stateWaiting, "CHECK_RUNNING")
 	if len(chain.sent) != 1 {
 		t.Fatalf("sent %v", chain.sent)
+	}
+
+	// Written for another machine, nothing is sent.
+	j.tx, j.out = nil, t.TempDir()
+	if res = request(); res.State != stateNeedsSignature || len(res.UnsignedFiles) != 1 || len(chain.sent) != 1 {
+		t.Fatalf("%+v sent %v", res, chain.sent)
+	}
+	j.tx = chain
+	chain.submitErr[txclient.MsgRequestAdmissionCheck] = daemon.ErrNoAccount
+	if res = request(); res.Code != "ACCOUNT_NOT_FOUND" || !strings.Contains(res.MessageEN, "--unsigned-out") {
+		t.Fatalf("%+v", res)
+	}
+	chain.submitErr[txclient.MsgRequestAdmissionCheck] = &daemon.RefusedError{Reason: "refused"}
+	wantResult(t, request(), stateRefused, "CHAIN_REJECTED")
+
+	j.endpoint = func(context.Context, config.Config) (*hubv1.ServiceEndpointV1, error) {
+		return nil, errors.New("unread")
+	}
+	chain.check = chainclient.AdmissionCheckView{}
+	if res = status(); res.State != stateDone || !slices.Equal(res.Warnings, []string{"ENDPOINT_NOT_COMPARED"}) {
+		t.Fatalf("%+v", res)
 	}
 }

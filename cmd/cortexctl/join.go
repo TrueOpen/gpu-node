@@ -143,7 +143,7 @@ func (r *joinResult) chainRefused(reason string) {
 	r.State, r.Retryable, reason = stateRefused, false, hideURLs(reason)
 	switch {
 	case strings.Contains(reason, "insufficient fund"):
-		r.Code, r.MessageZH, r.MessageEN = "INSUFFICIENT_FUNDS", "操作者地址余额不足", "The operator address does not have enough funds"
+		r.Code, r.MessageZH, r.MessageEN = "INSUFFICIENT_FUNDS", "签名地址余额不足", "The signing address does not have enough funds"
 	case strings.Contains(reason, "valid positive amount is required"):
 		r.Code, r.MessageZH, r.MessageEN = "BOND_REQUIRED", "这条链登记时需要保证金", "This chain needs a bond to register"
 	case strings.Contains(reason, "does not allow the environment class"):
@@ -254,7 +254,7 @@ func openJoinRun(f joinFlags, res *joinResult, key joinKey) (*joinRun, error) {
 		return nil, refused("KEY_MISMATCH", "密钥目录和节点配置的链、操作者地址或服务密钥不一致",
 			"The key directory and the node configuration differ in the chain, the operator address or the service key")
 	}
-	run := &joinRun{cfg: cfg, account: account, out: f.unsignedOut, res: res,
+	run := &joinRun{cfg: cfg, account: account, submitter: account.OperatorAddress, out: f.unsignedOut, res: res,
 		gpuNames: nvidiaGPUNames, endpoint: daemon.OwnMaterialEndpoint, dial: daemon.DialMaterialEndpoint}
 	for _, ref := range []string{account.OperatorKeyRef, account.ServiceKeyRef} {
 		if ref == "" {
@@ -400,10 +400,10 @@ func newJoinCommand(stdout io.Writer) *cobra.Command {
 		func(ctx context.Context, j *joinRun) error { return j.publishEndpoint(ctx) })
 
 	var checkModel string
-	step("request-check", "Ask for the admission check of one model; the node does so by itself too", false, keyEither, func(c *cobra.Command) {
+	step("request-check", "Ask for the admission check of one model; the node does so by itself too", true, keyEither, func(c *cobra.Command) {
 		c.Flags().StringVar(&checkModel, "model", "", "model id on chain, 32 bytes of hex (required)")
 		_ = c.MarkFlagRequired("model")
-	}, func(ctx context.Context, j *joinRun) error { return j.requestCheck(ctx, checkModel, j.submitter) })
+	}, func(ctx context.Context, j *joinRun) error { return j.requestCheck(ctx, checkModel) })
 
 	var models []string
 	step("status", "Show how far the registration is; changes nothing", false, keyNone, func(c *cobra.Command) {
