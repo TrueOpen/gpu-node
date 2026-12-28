@@ -40,6 +40,7 @@ func (r *diskRig) open() *KeyStore {
 		r.t.Fatal(err)
 	}
 	d.flush()
+	r.t.Cleanup(d.flush) // the queued writes end before the directory is removed
 	return ks
 }
 
