@@ -30,6 +30,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/evidence"
 	"github.com/TrueOpen/cortex/internal/evidencebundle"
+	"github.com/TrueOpen/cortex/internal/outboundrelay"
 	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	"github.com/TrueOpen/cortex/internal/txclient"
@@ -351,11 +352,14 @@ type AuditMaterialPlaneConfig struct {
 	// externally reachable https URL. TLSCertFile/TLSKeyFile name the
 	// operator's certificate; both empty keep a self-signed one in TLSDir, a
 	// directory that survives a reboot (KeyDir when empty).
-	KeyListen   string
-	KeyEndpoint string
-	TLSCertFile string
-	TLSKeyFile  string
-	TLSDir      string
+	// KeyListen binds a direct TCP listener when non-empty; mutually exclusive
+	// with OutboundRelay.
+	KeyListen     string
+	KeyEndpoint   string
+	TLSCertFile   string
+	TLSKeyFile    string
+	TLSDir        string
+	OutboundRelay *outboundrelay.ClientConfig
 	// AllowPrivateHosts accepts a published endpoint with a loopback or
 	// private address (a dev stack, whose Verifiers dial those as well).
 	AllowPrivateHosts bool
@@ -382,11 +386,12 @@ type AuditMaterialPlaneConfig struct {
 
 // AuditMaterialPlane runs the Worker side of C4.
 type AuditMaterialPlane struct {
-	cfg  AuditMaterialPlaneConfig
-	svc  *auditmat.Service
-	keys *auditmat.KeyStore
-	tls  auditmat.KeyServiceTLS
-	log  *slog.Logger
+	cfg   AuditMaterialPlaneConfig
+	svc   *auditmat.Service
+	keys  *auditmat.KeyStore
+	tls   auditmat.KeyServiceTLS
+	relay *outboundrelay.Client
+	log   *slog.Logger
 
 	watch *auditWatch
 	wake  chan struct{}
@@ -476,11 +481,50 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(cfg.KeyListen) != "" && cfg.OutboundRelay != nil {
+		return nil, fmt.Errorf("audit material plane cannot set both KeyListen and OutboundRelay")
+	}
+	var relayClient *outboundrelay.Client
+	if cfg.OutboundRelay != nil {
+		rc := *cfg.OutboundRelay
+		if rc.ChainID == "" {
+			rc.ChainID = cfg.ChainID
+		}
+		if rc.Operator == "" {
+			rc.Operator = cfg.Operator
+		}
+		if rc.Logger == nil {
+			rc.Logger = cfg.Logger
+		}
+		if rc.AuthMode == outboundrelay.AuthModeServiceKey {
+			if rc.Sign == nil {
+				rc.Sign = cfg.Runtime.DispatchSigner()
+			}
+			if rc.AuthNonce == nil {
+				keeper := cfg.Keeper
+				op := cfg.Operator
+				rc.AuthNonce = func(ctx context.Context) (uint64, error) {
+					snap, _, err := keeper.CommittedCurrentServiceKey(ctx, chainclient.ParticipantTypeCortexNode, op)
+					if err != nil {
+						return 0, err
+					}
+					if snap.Status != "ACTIVE" {
+						return 0, fmt.Errorf("service key for %s is not ACTIVE", op)
+					}
+					return snap.AuthorizationNonce.Uint64(), nil
+				}
+			}
+		}
+		var err error
+		if relayClient, err = outboundrelay.NewClient(rc); err != nil {
+			return nil, fmt.Errorf("outbound relay client: %w", err)
+		}
+	}
 	limit := cfg.WatchLimit
 	if limit <= 0 {
 		limit = defaultAuditMaterialWatch
 	}
-	p := &AuditMaterialPlane{cfg: cfg, svc: svc, keys: keys, tls: identity, log: cfg.Logger,
+	p := &AuditMaterialPlane{cfg: cfg, svc: svc, keys: keys, tls: identity, relay: relayClient, log: cfg.Logger,
 		watch: &auditWatch{limit: limit, tasks: map[[32]byte]*watchedTask{}}, wake: make(chan struct{}, 1)}
 	// Accepted orders hold room for their material in this key directory
 	// from now on (N5); the diffusion worker narrows it at delivery.
@@ -505,7 +549,9 @@ func (p *AuditMaterialPlane) AdmissionBrake() interface{ AdmissionBrakeActive() 
 type planeBrake struct{ p *AuditMaterialPlane }
 
 func (b planeBrake) AdmissionBrakeActive() bool {
-	return b.p.unreachable.Load() || b.p.materialNotKept(b.p.notKeptAt.Load()) || b.p.keys.AdmissionBrakeActive() || b.p.diskLowActive()
+	return b.p.unreachable.Load() || b.p.materialNotKept(b.p.notKeptAt.Load()) ||
+		b.p.keys.AdmissionBrakeActive() || b.p.diskLowActive() ||
+		(b.p.relay != nil && b.p.relay.AdmissionBrakeActive())
 }
 
 func (p *AuditMaterialPlane) diskLowActive() bool {
@@ -520,6 +566,12 @@ func (p *AuditMaterialPlane) diskLowActive() bool {
 		}
 	}
 	return low
+}
+
+// hasKeyTransport reports whether ServeKeys has either a direct TCP listener
+// or an outbound reverse relay configured.
+func (p *AuditMaterialPlane) hasKeyTransport() bool {
+	return strings.TrimSpace(p.cfg.KeyListen) != "" || p.relay != nil
 }
 
 func nonEmpty(a, b string) string {
@@ -537,11 +589,12 @@ func (p *AuditMaterialPlane) advance(ctx context.Context, task auditmat.TaskRef)
 	return status
 }
 
-// ServeKeys serves cortex.v1.AuditKeyService and WorkerMaterialService over TLS on cfg.KeyListen until
-// ctx ends. The leaf certificate's SHA-256 is what every upload confirmation
-// signs, so a Task Builder pins exactly this certificate.
+// ServeKeys serves cortex.v1.AuditKeyService and WorkerMaterialService over TLS
+// on cfg.KeyListen or via cfg.OutboundRelay until ctx ends. The leaf
+// certificate's SHA-256 is what every upload confirmation signs, so a Task
+// Builder pins exactly this certificate.
 func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
-	if strings.TrimSpace(p.cfg.KeyListen) == "" {
+	if !p.hasKeyTransport() {
 		<-ctx.Done()
 		return nil
 	}
@@ -551,9 +604,17 @@ func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
 	mux.Handle(path, handler)
 	path, handler = cortexv1connect.NewWorkerMaterialServiceHandler(auditmat.NewMaterialServer(p.cfg.ChainID, p.cfg.Operator, p.keys, chain), connect.WithReadMaxBytes(64<<10))
 	mux.Handle(path, handler)
-	listener, err := net.Listen("tcp", p.cfg.KeyListen)
-	if err != nil {
-		return fmt.Errorf("audit key service: %w", err)
+
+	var listener net.Listener
+	if p.relay != nil {
+		p.relay.Start(ctx)
+		listener = p.relay
+	} else {
+		var err error
+		listener, err = net.Listen("tcp", p.cfg.KeyListen)
+		if err != nil {
+			return fmt.Errorf("audit key service: %w", err)
+		}
 	}
 	p.keyAddrMu.Lock()
 	p.keyAddr = listener.Addr().String()
@@ -562,16 +623,28 @@ func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{p.tls.Certificate}, MinVersion: tls.VersionTLS12}}
 	done := make(chan error, 1)
 	go func() { done <- srv.ServeTLS(auditmat.LimitConns(listener), "", "") }()
-	p.log.Info("audit key service listening (TLS)", "listen", listener.Addr().String(), "endpoint", p.cfg.KeyEndpoint,
-		"tls_leaf_sha256", hex.EncodeToString(p.tls.LeafSHA256[:]))
+	if p.relay != nil {
+		p.log.Info("audit key service serving via outbound relay (TLS, zero inbound ports)",
+			"sni_host", listener.Addr().String(), "endpoint", p.cfg.KeyEndpoint,
+			"tls_leaf_sha256", hex.EncodeToString(p.tls.LeafSHA256[:]))
+	} else {
+		p.log.Info("audit key service listening (TLS)", "listen", listener.Addr().String(), "endpoint", p.cfg.KeyEndpoint,
+			"tls_leaf_sha256", hex.EncodeToString(p.tls.LeafSHA256[:]))
+	}
 	select {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 		<-done
+		if p.relay != nil {
+			p.relay.Wait()
+		}
 		return nil
 	case err := <-done:
+		if p.relay != nil {
+			p.relay.Wait()
+		}
 		return fmt.Errorf("audit key service stopped: %w", err)
 	}
 }

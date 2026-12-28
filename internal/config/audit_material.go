@@ -1,10 +1,34 @@
 package config
 
 import (
+	"encoding/hex"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
+
+	"github.com/TrueOpen/cortex/internal/outboundrelay"
 )
+
+// OutboundRelayEndpointConfig names one relay server's control/data TLS
+// endpoint and its pinned SPKI SHA-256.
+type OutboundRelayEndpointConfig struct {
+	Address       string `yaml:"address"`
+	TLSPubkeyHash string `yaml:"tls_pubkey_hash"`
+}
+
+// OutboundRelayConfig lets a Worker behind NAT or an outbound-only firewall
+// serve AuditKeyService and WorkerMaterialService through an L4 TLS-SNI
+// passthrough reverse relay without opening any public inbound TCP port.
+// Mutually exclusive with key_service_listen.
+type OutboundRelayConfig struct {
+	Enabled                bool                          `yaml:"enabled"`
+	ControlEndpoints       []OutboundRelayEndpointConfig `yaml:"control_endpoints"`
+	SNIHost                string                        `yaml:"sni_host"`
+	AuthMode               string                        `yaml:"auth_mode"`
+	TokenFile              string                        `yaml:"token_file"`
+	DisconnectBrakeGraceMS uint64                        `yaml:"disconnect_brake_grace_ms"`
+}
 
 // AuditMaterialConfig is the Worker side of the V1 audit material plane (C4):
 // upload of the encrypted material of a sampled task, the per-object key kept
@@ -79,6 +103,10 @@ type AuditMaterialConfig struct {
 	// blocks past its order_expire_height (its draw has passed by then).
 	// Default 1000.
 	ReservationGraceBlocks uint64 `yaml:"reservation_grace_blocks"`
+	// OutboundRelay enables outbound-only reverse relay transport for
+	// AuditKeyService and WorkerMaterialService (zero public inbound ports).
+	// Mutually exclusive with KeyServiceListen.
+	OutboundRelay OutboundRelayConfig `yaml:"outbound_relay"`
 }
 
 const (
@@ -95,6 +123,9 @@ const (
 	minAuditLifecycleCapBlocks   = 194_475
 	auditMaterialUploadWindowMax = 225
 	defaultAuditReservationGrace = 1_000
+	defaultRelayBrakeGraceMS     = 30_000
+	minRelayBrakeGraceMS         = 5_000
+	maxRelayBrakeGraceMS         = 120_000
 )
 
 // WithDefaults fills the unset fields.
@@ -132,11 +163,26 @@ func (a AuditMaterialConfig) WithDefaults() AuditMaterialConfig {
 	if a.ReservationGraceBlocks == 0 {
 		a.ReservationGraceBlocks = defaultAuditReservationGrace
 	}
+	if a.OutboundRelay.Enabled && a.OutboundRelay.DisconnectBrakeGraceMS == 0 {
+		a.OutboundRelay.DisconnectBrakeGraceMS = defaultRelayBrakeGraceMS
+	}
 	return a
+}
+
+// HasKeyTransport reports whether audit_material has either a direct TCP
+// listener or an outbound reverse relay configured.
+func (a AuditMaterialConfig) HasKeyTransport() bool {
+	return strings.TrimSpace(a.KeyServiceListen) != "" || a.OutboundRelay.Enabled
 }
 
 // Validate checks the block only when it is enabled.
 func (a AuditMaterialConfig) Validate(txEnabled bool) error {
+	return a.ValidateWithIdentity(txEnabled, "", "")
+}
+
+// ValidateWithIdentity checks the block including deterministic SNI prefix
+// binding when outbound_relay is enabled and chainID/operator are supplied.
+func (a AuditMaterialConfig) ValidateWithIdentity(txEnabled bool, chainID, operator string) error {
 	if !a.Enabled {
 		return nil
 	}
@@ -150,12 +196,21 @@ func (a AuditMaterialConfig) Validate(txEnabled bool) error {
 	if d.LifecycleCapBlocks < minAuditLifecycleCapBlocks {
 		return fmt.Errorf("audit_material.lifecycle_cap_blocks must be at least 194,475, the longest audit the chain allows")
 	}
-	if strings.TrimSpace(d.KeyServiceListen) == "" || strings.TrimSpace(d.KeyServiceEndpoint) == "" {
-		return fmt.Errorf("audit_material needs key_service_listen and key_service_endpoint: a Task Builder that lost a key fetches it back from this Worker")
+	listenSet := strings.TrimSpace(d.KeyServiceListen) != ""
+	if d.OutboundRelay.Enabled && listenSet {
+		return fmt.Errorf("audit_material.key_service_listen and audit_material.outbound_relay.enabled are mutually exclusive")
+	}
+	if !d.HasKeyTransport() || strings.TrimSpace(d.KeyServiceEndpoint) == "" {
+		return fmt.Errorf("audit_material needs key_service_endpoint and either key_service_listen or outbound_relay.enabled: a Task Builder that lost a key fetches it back from this Worker")
 	}
 	u, err := url.Parse(strings.TrimSpace(d.KeyServiceEndpoint))
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("audit_material.key_service_endpoint must be an https URL with a host")
+	}
+	if d.OutboundRelay.Enabled {
+		if err := validateOutboundRelay(d.OutboundRelay, u.Hostname(), chainID, operator); err != nil {
+			return err
+		}
 	}
 	if (d.KeyServiceTLSCertFile == "") != (d.KeyServiceTLSKeyFile == "") {
 		return fmt.Errorf("audit_material.key_service_tls_cert_file and key_service_tls_key_file go together")
@@ -165,6 +220,45 @@ func (a AuditMaterialConfig) Validate(txEnabled bool) error {
 	}
 	if d.AdmissionBrakeBPS > 10_000 {
 		return fmt.Errorf("audit_material.admission_brake_bps must be at most 10000")
+	}
+	return nil
+}
+
+func validateOutboundRelay(r OutboundRelayConfig, endpointHost, chainID, operator string) error {
+	if len(r.ControlEndpoints) == 0 {
+		return fmt.Errorf("audit_material.outbound_relay.control_endpoints must not be empty")
+	}
+	for i, ep := range r.ControlEndpoints {
+		host, port, err := net.SplitHostPort(strings.TrimSpace(ep.Address))
+		if err != nil || host == "" || port == "" {
+			return fmt.Errorf("audit_material.outbound_relay.control_endpoints[%d].address must be host:port", i)
+		}
+		pin := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ep.TLSPubkeyHash)), "0x")
+		raw, err := hex.DecodeString(pin)
+		if err != nil || len(raw) != 32 {
+			return fmt.Errorf("audit_material.outbound_relay.control_endpoints[%d].tls_pubkey_hash must be 64 hex characters", i)
+		}
+	}
+	if err := outboundrelay.ValidateSNIHost(r.SNIHost, chainID, operator); err != nil {
+		return fmt.Errorf("audit_material.outbound_relay.sni_host: %w", err)
+	}
+	if outboundrelay.NormalizeSNIHost(endpointHost) != outboundrelay.NormalizeSNIHost(r.SNIHost) {
+		return fmt.Errorf("audit_material.key_service_endpoint host %q must match audit_material.outbound_relay.sni_host %q", endpointHost, r.SNIHost)
+	}
+	switch strings.TrimSpace(r.AuthMode) {
+	case outboundrelay.AuthModeServiceKey:
+		if strings.TrimSpace(r.TokenFile) != "" {
+			return fmt.Errorf("audit_material.outbound_relay.token_file must be empty when auth_mode is %s", outboundrelay.AuthModeServiceKey)
+		}
+	case outboundrelay.AuthModeToken:
+		if strings.TrimSpace(r.TokenFile) == "" {
+			return fmt.Errorf("audit_material.outbound_relay.token_file is required when auth_mode is %s", outboundrelay.AuthModeToken)
+		}
+	default:
+		return fmt.Errorf("audit_material.outbound_relay.auth_mode must be %q or %q", outboundrelay.AuthModeServiceKey, outboundrelay.AuthModeToken)
+	}
+	if r.DisconnectBrakeGraceMS < minRelayBrakeGraceMS || r.DisconnectBrakeGraceMS > maxRelayBrakeGraceMS {
+		return fmt.Errorf("audit_material.outbound_relay.disconnect_brake_grace_ms must be between %d and %d", minRelayBrakeGraceMS, maxRelayBrakeGraceMS)
 	}
 	return nil
 }
