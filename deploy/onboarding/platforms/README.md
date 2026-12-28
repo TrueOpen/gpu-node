@@ -9,7 +9,7 @@ Files only: nothing here is published on a platform.
 
 For both:
 
-- choose an on-demand machine, not an interruptible one. Power lost while an order is being audited can cost half of the bond;
+- choose an on-demand machine, not an interruptible one. An order that is being audited needs the machine until it is done;
 - choose the exact card from `../support-table.json` ("Server Edition" is part of the name);
 - map one TCP port to 18464 and pass the outside address and port;
 - the operator's private key is never needed on the machine. Do not put it in a template variable.

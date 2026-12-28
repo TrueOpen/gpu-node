@@ -39,4 +39,4 @@ jobs:
 
       # Downloads the public registration files the table names.
       - name: Support table matches the public registrations
-        run: python3 -m onboard.binding verify
+        run: python3 -m onboard.binding

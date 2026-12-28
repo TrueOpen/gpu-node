@@ -153,8 +153,8 @@ def run(a: argparse.Namespace) -> int:
     elif a.command == "stop":
         mgr = services.manager(cfg)
         if "active" in mgr.status().values() and not os.path.exists(pause) and not a.force:
-            raise Refused("节点还在接单。先 ./node.sh pause，等订单做完、抽查材料交完再停；否则可能被罚保证金。确定没有订单时可加 --force。",
-                          "The node still takes orders. ./node.sh pause first and let its orders and audits finish, or the bond may be cut. Add --force if you are sure none are open.")
+            raise Refused("节点还在接单。先 ./node.sh pause，等订单做完、抽查材料交完再停。确定没有订单时可加 --force。",
+                          "The node still takes orders. ./node.sh pause first and let its orders and audits finish. Add --force if you are sure none are open.")
         mgr.stop()
         say("已停止。", "Stopped.", "✓")
     elif a.command == "status":

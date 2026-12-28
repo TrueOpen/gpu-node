@@ -1,5 +1,4 @@
 """The card, the support table and the registration file must agree."""
-import copy
 import io
 import pathlib
 import sys
@@ -105,21 +104,6 @@ class ChoiceTest(unittest.TestCase):
         for option in ("--card", "--env-class", "--env-class-id"):
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 cli.parser().parse_args(["install", "--operator", "x", option, "y"])
-
-
-class PageTest(unittest.TestCase):
-    def test_pages_are_current(self):
-        with redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(binding.main(["page", "--check"]), 0, err.getvalue())
-
-    def test_page_follows_the_table(self):
-        table = copy.deepcopy(tables.load_table())
-        text = binding.page(table, "en")
-        self.assertIn(f"| {RTX4090} | 24 GB | Image, Illustrious-XL 2.0 | not open to operators yet |", text)
-        self.assertIn(f"| {PRO} | 96 GB | Video, Wan 2.2 image-to-video 480p | open |", text)
-        for r in table["support"]:
-            r["calibrated"] = False
-        self.assertNotIn(f"| {PRO} ", binding.page(table, "en"))
 
 
 if __name__ == "__main__":

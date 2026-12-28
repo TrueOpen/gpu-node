@@ -39,7 +39,7 @@ The password lies next to the key so that the node can restart by itself: the en
 
 ## Support table
 
-The list for readers is [SUPPORTED_GPUS.md](SUPPORTED_GPUS.md). The install stops if the registration file names another card than the one in the machine.
+The install stops if the registration file names another card than the one in the machine.
 
 `support-table.json` lists card and model pairs that were calibrated and registered. Anything else is unsupported. `ask_first` pairs need `--accept-ask-first`, after TrueOpen has confirmed them.
 

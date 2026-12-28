@@ -244,9 +244,9 @@ def next_steps(cfg: Dict[str, Any]) -> None:
     step("接下来由你完成", "What you do next")
     say("以下交易用你自己的钱包，在保管操作者私钥的那台机器上签名；不要把私钥拷到这台 GPU 机器。noded 来自 github.com/TrueOpen/validator。",
         "Sign these with your own wallet, on the machine that holds the operator key; do not copy that key to this GPU machine. noded comes from github.com/TrueOpen/validator.")
-    say(f"1. 给操作者地址 {op} 转入保证金。单笔订单的上限是保证金的 1/400；测试网现有节点交 5,000 USDC（5000000000）。",
-        f"1. Fund the operator address {op} with the bond. One order can be worth at most 1/400 of it; nodes now on testnet bond 5,000 USDC (5000000000).")
-    say("2. 注册并交保证金，把 <ATOMIC_UNITS> 换成金额：", "2. Register and bond; replace <ATOMIC_UNITS> with the amount:")
+    say(f"1. 给操作者地址 {op} 转入登记费用。是否需要保证金、数额多少，以这条链当时的公告为准。",
+        f"1. Fund the operator address {op} for the registration. Whether a bond is needed, and how much, is announced for each network.")
+    say("2. 登记，把 <ATOMIC_UNITS> 换成公告的保证金数额，单位是百万分之一 USDC：", "2. Register; replace <ATOMIC_UNITS> with the announced bond in millionths of a USDC:")
     action = reg["stake_service_action"].replace("\\u003c", "<").replace("\\u003e", ">")
     print(f"\n   noded tx hub stake-service {op} --action '{action}' {flags}\n")
     say(f"3. 锁定为推理角色：把 {folder}/role-lock.json 拷过去，签名并广播：", f"3. Lock the role to inference: copy {folder}/role-lock.json over, sign and broadcast it:")

@@ -12,7 +12,7 @@ sudo ./node.sh start | status | pause | resume | stop | rollback
 
 安装脚本先体检，有不合格项就什么都不改。之后安装系统软件、节点程序、登记过的模型文件、引擎包、密钥、证书、配置和服务。重跑时已完成的步骤会跳过。
 
-它不启动节点，不要你的操作者私钥，也不替你发交易。`start` 会再体检一次，并核对链上的服务地址账户、保证金、模型声明和环境类，缺一项就不启动。停机前要先 `pause`，等订单做完；有订单时停机可能被罚保证金。
+它不启动节点，不要你的操作者私钥，也不替你发交易。`start` 会再体检一次，并核对链上的服务地址账户、保证金、模型声明和环境类，缺一项就不启动。停机前要先 `pause`，等订单做完再停。
 
 ## 你要准备什么
 
@@ -20,11 +20,9 @@ sudo ./node.sh start | status | pause | resume | stop | rollback
 - `cortexd` 和 `cortexctl`：在网络文件里写地址和 SHA-256，或用 `--bin-dir` 指向自己编译的（`make build`）。
 - 推理引擎包：格式见 [engines/README.md](engines/README.md)。**目前还没有公开发布的引擎包，所以安装会停在这里。**
 
-面向运营者的完整步骤见 [接入指南](GUIDE.zh-CN.md)（初稿）。
-
 ## 支持表
 
-型号清单见 [SUPPORTED_GPUS.zh-CN.md](SUPPORTED_GPUS.zh-CN.md)。安装时会核对登记文件写的显卡就是本机的显卡，对不上就停下。
+安装时会核对登记文件写的显卡就是本机的显卡，对不上就停下。
 
 `support-table.json` 只列做过标定并登记上链的卡和模型，其他一律未支持。标为 `ask_first` 的要先和 TrueOpen 确认，再加 `--accept-ask-first`。
 
