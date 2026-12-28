@@ -112,3 +112,28 @@ func TestParkNeedsADisk(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNoteParkedHeightRaisesOnlyUpward(t *testing.T) {
+	r := newDiskRig(t)
+	ks, id := r.open(), testTask(7)
+	if err := ks.disk.park(Parked{TaskID: id, Builder: "b", Height: 100}, []byte("the bundle")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ks.NoteParkedHeight(id, 80); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := ks.ParkedTask(id); !ok || got.Height != 100 {
+		t.Fatalf("lower height changed parked metadata: ok=%v %+v", ok, got)
+	}
+	if err := ks.NoteParkedHeight(id, 250); err != nil {
+		t.Fatal(err)
+	}
+	ks = r.reboot()
+	if got, ok := ks.ParkedTask(id); !ok || got.Height != 250 || got.Builder != "b" {
+		t.Fatalf("raised height did not persist across reboot: ok=%v %+v", ok, got)
+	}
+	// Unknown task is a no-op.
+	if err := ks.NoteParkedHeight(testTask(8), 300); err != nil {
+		t.Fatalf("unknown task: %v", err)
+	}
+}

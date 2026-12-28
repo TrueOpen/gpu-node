@@ -51,7 +51,18 @@ const (
 	mm7PendingDeletesFilename = "mm7_pending_deletes.json"
 	mm7DeleteRetryMin         = 2 * time.Second
 	mm7DeleteRetryMax         = 60 * time.Second
+
+	// videoV1PollEvery spaces V1AuditMaterial polls for ivc-service video
+	// orders; videoV1RecheckPollEvery spaces polls once an unsampled video order
+	// without a disk copy is waiting for its recheck window to close.
+	videoV1PollEvery        = time.Minute
+	videoV1RecheckPollEvery = parkedAskEvery
 )
+
+type videoV1Poll struct {
+	next  time.Time
+	drawn bool
+}
 
 // MM7PendingDeleteEntry persists one queued or failed stage DELETE across
 // worker outages and cortexd restarts (D-9).
@@ -1173,6 +1184,117 @@ func (d *DiffusionWorker) evictMM7Cache(taskID string) {
 	d.mm7Mu.Unlock()
 }
 
+func (d *DiffusionWorker) setVideoMaterialKeeper(k videoMaterialKeeper) {
+	if d != nil && k != nil {
+		d.videoKeeper.Store(&k)
+	}
+}
+
+func (d *DiffusionWorker) videoMaterialKeeper() videoMaterialKeeper {
+	if d == nil {
+		return nil
+	}
+	if p := d.videoKeeper.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (d *DiffusionWorker) videoAuditMaterialEnabled() bool {
+	return d != nil && d.videoKeeper.Load() != nil
+}
+
+func (d *DiffusionWorker) markMaterialLost(taskID string) {
+	rec, err := d.tasks.get(taskID)
+	if err != nil || rec.MaterialLost {
+		return
+	}
+	rec.MaterialLost = true
+	if err := d.tasks.update(rec); err != nil {
+		d.log.Warn("failed to persist video material lost marker", "task_id", taskID, "error", err)
+	}
+}
+
+// parkVideoAtDelivery seals a delivered video order's audit material onto disk
+// immediately so a reboot before the lottery draw does not lose it. The engine
+// keeps its own copy until after the draw.
+func (d *DiffusionWorker) parkVideoAtDelivery(ctx context.Context, record diffusionTaskRecord) {
+	if !d.keepsVideo(record) {
+		return
+	}
+	vk := d.videoMaterialKeeper()
+	if vk == nil {
+		return
+	}
+	id, err := decodeHexHash32(record.TaskID)
+	if err != nil {
+		return
+	}
+	_, lost, err := vk.parkVideo(ctx, id, 0)
+	if err != nil {
+		d.log.Warn("video audit material not parked at delivery; will retry", "task_id", record.TaskID, "error", err)
+		return
+	}
+	if lost {
+		d.markMaterialLost(record.TaskID)
+	}
+}
+
+func (d *DiffusionWorker) retryVideoPark(ctx context.Context, record diffusionTaskRecord) error {
+	if record.MaterialLost {
+		return nil
+	}
+	vk := d.videoMaterialKeeper()
+	if vk == nil || !vk.diskConfigured() {
+		return nil
+	}
+	id, err := decodeHexHash32(record.TaskID)
+	if err != nil || vk.hasParked(id) {
+		return nil
+	}
+	_, lost, err := vk.parkVideo(ctx, id, 0)
+	if err != nil {
+		return err
+	}
+	if lost {
+		d.markMaterialLost(record.TaskID)
+	}
+	return nil
+}
+
+func (d *DiffusionWorker) ensureVideoKeptForDone(ctx context.Context, record diffusionTaskRecord) (keepSource bool, err error) {
+	vk := d.videoMaterialKeeper()
+	if vk == nil {
+		return false, nil
+	}
+	chain, ok := d.cfg.Chain.(v1AuditMaterialChainReader)
+	id, decErr := decodeHexHash32(record.TaskID)
+	if !ok || decErr != nil {
+		return false, nil
+	}
+	view, err := chain.V1AuditMaterial(ctx, id[:])
+	if errors.Is(err, chainclient.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	if !view.GetAuditKnown() {
+		// Pre-draw: keep the engine source until the draw is known.
+		return true, nil
+	}
+	if view.GetDrawHeight() != 0 && !view.GetSampled() && view.GetRecheckPossible() {
+		parked, lost, pErr := vk.parkVideo(ctx, id, view.GetDrawHeight())
+		if pErr != nil {
+			return true, pErr
+		}
+		if !parked && !lost {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // OnV1AuditMaterialDone is notified by AuditMaterialPlane when a task reaches
 // StatusDone (audit concluded, unsampled, or past lifecycle cap) and its
 // KeyStore state has been destroyed.
@@ -1200,7 +1322,22 @@ func (d *DiffusionWorker) OnV1AuditMaterialDone(ctx context.Context, taskID stri
 		}
 		return
 	}
-	if err == nil && (record.MM7Loopback || d.isMM7Loopback()) {
+	if err != nil {
+		return
+	}
+	if record.MM7Loopback || d.isMM7Loopback() {
+		_ = d.forgetWithContext(ctx, record, "v1 audit material settled")
+		return
+	}
+	if d.keepsVideo(record) && d.videoAuditMaterialEnabled() {
+		keepSource, kErr := d.ensureVideoKeptForDone(ctx, record)
+		if kErr != nil {
+			d.log.Warn("audit material of a video order is not kept yet", "task_id", norm, "error", kErr)
+			return
+		}
+		if keepSource {
+			return
+		}
 		_ = d.forgetWithContext(ctx, record, "v1 audit material settled")
 	}
 }
@@ -1208,11 +1345,16 @@ func (d *DiffusionWorker) OnV1AuditMaterialDone(ctx context.Context, taskID stri
 // stepV1AuditTask checks QueryV1AuditMaterial for a recorded task when
 // AnchorAudit returns ErrNotFound, immediately triggering DELETE on unsampled
 // V1 draws and concluded audits, and ensuring .pin on sampled V1 draws.
+// Video orders behind the ivc service join this path only when the V1 audit
+// material plane is enabled, with paced chain polling.
 func (d *DiffusionWorker) stepV1AuditTask(ctx context.Context, record diffusionTaskRecord) (handled bool, err error) {
-	// 低-7: Gate QueryV1AuditMaterial chain polling strictly to MM7 loopback tasks
-	// so Video (ivcw/ivc4) nodes emit zero extra V1AuditMaterial queries per tick.
-	if !record.MM7Loopback && !d.isMM7Loopback() {
+	isMM7 := record.MM7Loopback || d.isMM7Loopback()
+	isVideo := !isMM7 && d.keepsVideo(record) && d.videoAuditMaterialEnabled()
+	if !isMM7 && !isVideo {
 		return false, nil
+	}
+	if isVideo {
+		return d.stepV1VideoAuditTask(ctx, record)
 	}
 	reader, ok := d.cfg.Chain.(v1AuditMaterialChainReader)
 	if !ok {
@@ -1230,7 +1372,7 @@ func (d *DiffusionWorker) stepV1AuditTask(ctx context.Context, record diffusionT
 		return true, err
 	}
 	if !view.GetAuditKnown() {
-		// 低-7: Return handled=false when AuditKnown is false so stepTask falls
+		// Return handled=false when AuditKnown is false so stepTask falls
 		// through to the RecordTTL check and destroys any unpinned worker stage
 		// once RecordTTL expires (e.g. if a receipt never landed on chain).
 		return false, nil
@@ -1255,6 +1397,69 @@ func (d *DiffusionWorker) stepV1AuditTask(ctx context.Context, record diffusionT
 			d.log.Debug("mm7 stage pin on V1 poll", "task_id", record.TaskID, "error", pinErr)
 		}
 	}
+	return true, nil
+}
+
+func (d *DiffusionWorker) stepV1VideoAuditTask(ctx context.Context, record diffusionTaskRecord) (handled bool, err error) {
+	reader, ok := d.cfg.Chain.(v1AuditMaterialChainReader)
+	if !ok {
+		return false, nil
+	}
+	taskIDBytes, err := decodeHexHash32(record.TaskID)
+	if err != nil {
+		return false, nil
+	}
+	now := d.cfg.Now()
+	if state, ok := d.v1NextPoll[record.TaskID]; ok && now.Before(state.next) {
+		if !state.drawn {
+			if pErr := d.retryVideoPark(ctx, record); pErr != nil {
+				return true, pErr
+			}
+			return false, nil
+		}
+		return true, nil
+	}
+	if d.v1NextPoll == nil {
+		d.v1NextPoll = map[string]videoV1Poll{}
+	}
+	view, err := reader.V1AuditMaterial(ctx, taskIDBytes[:])
+	if errors.Is(err, chainclient.ErrNotFound) || (err == nil && !view.GetAuditKnown()) {
+		d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1PollEvery)}
+		if pErr := d.retryVideoPark(ctx, record); pErr != nil {
+			return true, pErr
+		}
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	if view.GetWorker() != "" && view.GetWorker() != d.cfg.Operator {
+		return true, d.forgetWithContext(ctx, record, "the V1 audit names another Worker")
+	}
+	if view.GetDrawHeight() != 0 && !view.GetSampled() {
+		if view.GetRecheckPossible() {
+			vk := d.videoMaterialKeeper()
+			parked, lost, pErr := vk.parkVideo(ctx, taskIDBytes, view.GetDrawHeight())
+			if pErr != nil {
+				return true, pErr
+			}
+			if !parked && !lost {
+				// No disk copy configured: keep the engine source until the
+				// order can no longer be rechecked.
+				d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1RecheckPollEvery), drawn: true}
+				return true, nil
+			}
+		}
+		return true, d.forgetWithContext(ctx, record, "the task was not sampled for a V1 audit")
+	}
+	if view.GetConclusion() != taskv1.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
+		if !d.holdsV1Material(record.TaskID) {
+			return true, d.forgetWithContext(ctx, record, "the V1 audit is concluded")
+		}
+		d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1PollEvery), drawn: true}
+		return true, nil
+	}
+	d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1PollEvery), drawn: true}
 	return true, nil
 }
 

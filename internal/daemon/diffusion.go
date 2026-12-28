@@ -74,6 +74,10 @@ type DiffusionWorker struct {
 	// protocols keeps which protocol each recorded task runs under, as far as
 	// the chain has said. Only Step's goroutine touches it.
 	protocols map[string]taskProtocol
+	// v1NextPoll paces V1AuditMaterial polls for ivc-service video tasks so
+	// they do not query the chain on every Step pass. Only Step's goroutine
+	// touches it.
+	v1NextPoll map[string]videoV1Poll
 	// clock measures the block interval from the heights the audit pass
 	// reads, to turn the time left to an inference deadline into wall-clock
 	// time when BlockInterval is not configured. Guarded by mu.
@@ -105,6 +109,9 @@ type DiffusionWorker struct {
 	// keepMaterial, when that plane is on, keeps the material of an order that was
 	// not sampled for an audit that can still come (AuditMaterialPlane.keepUnsampled).
 	keepMaterial atomic.Pointer[func(context.Context, [32]byte) error]
+	// videoKeeper, when the V1 audit material plane is on, parks video orders on
+	// disk at delivery and raises their parked height at the lottery draw.
+	videoKeeper atomic.Pointer[videoMaterialKeeper]
 
 	// mm7Mu guards mm7Cache (bounded single-copy RAM cache), mm7KnownTasks
 	// (on-disk task record index rebuilt on restart), and mm7Ready (latest
@@ -353,15 +360,15 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 		cfg.Logger = slog.Default()
 	}
 	w := &DiffusionWorker{
-		cfg:             cfg,
-		tasks:           diffusionTaskStore{dir: filepath.Join(cfg.StateDir, "tasks")},
-		files:           files,
-		log:             cfg.Logger.With("component", "diffusion"),
-		warned:          map[string]bool{},
-		prefetch:        map[string]*loraPrefetch{},
-		clock:           blockClock{maxAge: diffusionClockMaxAge},
-		loraStageLocks:  map[string]*sync.Mutex{},
-		activeLoRARefs:  map[string]int{},
+		cfg:               cfg,
+		tasks:             diffusionTaskStore{dir: filepath.Join(cfg.StateDir, "tasks")},
+		files:             files,
+		log:               cfg.Logger.With("component", "diffusion"),
+		warned:            map[string]bool{},
+		prefetch:          map[string]*loraPrefetch{},
+		clock:             blockClock{maxAge: diffusionClockMaxAge},
+		loraStageLocks:    map[string]*sync.Mutex{},
+		activeLoRARefs:    map[string]int{},
 		privateCASLoRAs:   map[string]privateCASLoRAState{},
 		mm7Cache:          map[string]*mm7TaskArtifacts{},
 		mm7KnownTasks:     map[string]string{},
@@ -957,6 +964,7 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 			room.Resize(id, auditMaterialEnvelopeBound(uint64(len(task.Input))+uint64(len(file))+generated.OpeningSizeBytes))
 		}
 	}
+	g.d.parkVideoAtDelivery(ctx, record)
 	return worker.DiffusionDelivery{
 		File: generated.File, MediaType: generated.MediaType, AnchorRoot: generated.AnchorRoot, FilePath: generated.FilePath,
 		OpeningHash: generated.OpeningHash, OpeningSizeBytes: generated.OpeningSizeBytes,
@@ -1720,6 +1728,11 @@ type diffusionTaskRecord struct {
 	// MM7Loopback marks a task executed via local llm-multimodal-worker loopback
 	// whose commitment is staged under /internal/ivc/stage/{order_id}.
 	MM7Loopback bool `json:"mm7_loopback,omitempty"`
+	// MaterialLost marks a video task whose source in the ivc service was
+	// reported missing before it could be parked on disk, so Step does not
+	// repeat alarms on every pass. Regenerating the task after a restart clears
+	// it so the regenerated material is parked.
+	MaterialLost bool `json:"material_lost,omitempty"`
 }
 
 // diffusionTaskStore keeps one JSON file per task, written atomically.
@@ -1749,6 +1762,10 @@ func (s *diffusionTaskStore) putIfAbsent(record diffusionTaskRecord) error {
 	if existing, err := readDiffusionRecord(path); err == nil {
 		if existing.Root != record.Root || existing.OpeningSHA256 != record.OpeningSHA256 || existing.OutputHash != record.OutputHash {
 			return fmt.Errorf("task %s is recorded with another commitment", record.TaskID)
+		}
+		if existing.MaterialLost && !record.MaterialLost {
+			existing.MaterialLost = false
+			return writeDiffusionRecord(path, existing)
 		}
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -2095,7 +2112,7 @@ func (d *DiffusionWorker) learnProtocol(ctx context.Context, taskID string) {
 
 // forgetProtocols drops the tasks that no longer have a record.
 func (d *DiffusionWorker) forgetProtocols(records []diffusionTaskRecord) {
-	if len(d.protocols) == 0 {
+	if len(d.protocols) == 0 && len(d.v1NextPoll) == 0 {
 		return
 	}
 	held := make(map[string]bool, len(records))
@@ -2105,6 +2122,11 @@ func (d *DiffusionWorker) forgetProtocols(records []diffusionTaskRecord) {
 	for taskID := range d.protocols {
 		if !held[taskID] {
 			delete(d.protocols, taskID)
+		}
+	}
+	for taskID := range d.v1NextPoll {
+		if !held[taskID] {
+			delete(d.v1NextPoll, taskID)
 		}
 	}
 }
@@ -2140,12 +2162,12 @@ func (d *DiffusionWorker) stepTask(ctx context.Context, record diffusionTaskReco
 	}
 	switch {
 	case audit.GetWinnerWorker() != "" && audit.GetWinnerWorker() != d.cfg.Operator:
-		return d.forget(record, "the audit names another Worker")
+		return d.forgetWithContext(ctx, record, "the audit names another Worker")
 	case audit.GetFinalHeight() != 0:
-		return d.forget(record, "the audit is final")
+		return d.forgetWithContext(ctx, record, "the audit is final")
 	case !audit.GetSelected():
 		if audit.GetSampleHeight() != 0 {
-			return d.forget(record, "the task was not selected for an audit")
+			return d.forgetWithContext(ctx, record, "the task was not selected for an audit")
 		}
 		return nil
 	}

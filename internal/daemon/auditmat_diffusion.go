@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -121,16 +122,16 @@ func (d *DiffusionWorker) auditMaterialFiles(ctx context.Context, taskID string)
 		return d.mm7AuditMaterialFiles(ctx, taskID, record, inputHash, outputHash, openingHash)
 	}
 	if input, err = d.cfg.Service.Input(ctx, taskID); err != nil {
-		return nil, nil, nil, true, fmt.Errorf("order input from the step checker service: %w", err)
+		return nil, nil, nil, true, fmt.Errorf("order input from the step checker service: %w", serviceSourceError(err))
 	}
 	if sha256.Sum256(input) != inputHash {
-		return nil, nil, nil, true, errors.New("the step checker service keeps another order input than the recorded one")
+		return nil, nil, nil, true, fmt.Errorf("%w: the step checker service keeps another order input than the recorded one", auditmat.ErrSourceLost)
 	}
 	if file, err = d.cfg.Service.File(ctx, taskID); err != nil {
-		return nil, nil, nil, true, fmt.Errorf("delivered file from the step checker service: %w", err)
+		return nil, nil, nil, true, fmt.Errorf("delivered file from the step checker service: %w", serviceSourceError(err))
 	}
 	if sha256.Sum256(file) != outputHash {
-		return nil, nil, nil, true, errors.New("the step checker service keeps another file than the delivered one")
+		return nil, nil, nil, true, fmt.Errorf("%w: the step checker service keeps another file than the delivered one", auditmat.ErrSourceLost)
 	}
 	// The opening the anchor audit path already kept, or the service's.
 	path := filepath.Join(d.cfg.StateDir, "openings", taskID+".ivo")
@@ -138,11 +139,21 @@ func (d *DiffusionWorker) auditMaterialFiles(ctx context.Context, taskID string)
 		opening = raw
 	} else {
 		if opening, err = d.cfg.Service.Opening(ctx, taskID); err != nil {
-			return nil, nil, nil, true, fmt.Errorf("opening from the step checker service: %w", err)
+			return nil, nil, nil, true, fmt.Errorf("opening from the step checker service: %w", serviceSourceError(err))
 		}
 		if uint64(len(opening)) != record.OpeningBytes || sha256.Sum256(opening) != openingHash {
-			return nil, nil, nil, true, errors.New("the step checker service serves an opening other than the committed one")
+			return nil, nil, nil, true, fmt.Errorf("%w: the step checker service serves an opening other than the committed one", auditmat.ErrSourceLost)
 		}
 	}
 	return input, file, opening, true, nil
+}
+
+// serviceSourceError marks a missing order on the step checker service (HTTP
+// 404) as lost; transient failures (5xx, 408, 429, transport) stay retryable.
+func serviceSourceError(err error) error {
+	var answer *imgvid.ServiceError
+	if errors.As(err, &answer) && answer.Status == http.StatusNotFound {
+		return fmt.Errorf("%w: %w", auditmat.ErrSourceLost, err)
+	}
+	return err
 }

@@ -483,6 +483,7 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	room.Bind(keys)
 	cfg.Diffusion.setMaterialRoom(room)
 	cfg.Diffusion.setMaterialKeeper(p.keepUnsampled)
+	cfg.Diffusion.setVideoMaterialKeeper(p)
 	// The sampling and material events of the Keeper poller drive the plane.
 	cfg.Runtime.SetAuditMaterialObserver(p.ObserveEvent)
 	return p, nil

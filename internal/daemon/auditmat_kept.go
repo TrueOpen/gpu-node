@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -73,6 +74,61 @@ func (*AuditMaterialPlane) materialNotKept(at int64) bool {
 	return at != 0 && time.Since(time.Unix(0, at)) < notKeptHold
 }
 
+// videoMaterialKeeper is the AuditMaterialPlane surface DiffusionWorker uses to
+// park video orders on disk at delivery and raise their parked height to the
+// draw height before releasing the engine's copy.
+type videoMaterialKeeper interface {
+	diskConfigured() bool
+	hasParked(id [32]byte) bool
+	parkVideo(ctx context.Context, id [32]byte, minHeight uint64) (parked, lost bool, err error)
+}
+
+func (p *AuditMaterialPlane) hasParked(id [32]byte) bool {
+	if p == nil || p.keys == nil {
+		return false
+	}
+	_, ok := p.keys.ParkedTask(id)
+	return ok
+}
+
+// parkVideo parks a video order's audit material on disk and, when minHeight is
+// non-zero, raises the parked bundle's height to at least minHeight before the
+// diffusion task record is dropped. When no disk copy is configured it logs the
+// rate-limited alarm and returns (false, false, nil) so the caller keeps the
+// engine's copy until the order can no longer be rechecked.
+func (p *AuditMaterialPlane) parkVideo(ctx context.Context, id [32]byte, minHeight uint64) (parked, lost bool, err error) {
+	task := hex.EncodeToString(id[:])
+	if !p.diskConfigured() {
+		p.noDiskMu.Lock()
+		defer p.noDiskMu.Unlock()
+		if time.Since(p.noDiskWarned) >= noDiskWarnEvery {
+			p.noDiskWarned = time.Now()
+			p.log.Error("ALARM: the material of orders that were not sampled is not kept: the chain can still audit them until they are paid, and refunds one without material; set audit_material.disk_key_file",
+				"task", task)
+		}
+		return false, false, nil
+	}
+	err = p.svc.Park(withUnsampled(ctx), auditmat.TaskRef{TaskID: id, Builder: p.dispatchBuilder(ctx, id)})
+	switch {
+	case err == nil:
+		p.notKeptAt.Store(0)
+		if minHeight > 0 {
+			if hErr := p.keys.NoteParkedHeight(id, minHeight); hErr != nil {
+				return false, false, fmt.Errorf("raise parked height for video order: %w", hErr)
+			}
+		}
+		return true, false, nil
+	case errors.Is(err, auditmat.ErrUnsupportedProfile), errors.Is(err, auditmat.ErrSourceLost):
+		p.log.Error("ALARM: the audit material of an order that was not sampled is lost: the order is refunded if the chain audits it", "task", task, "error", err)
+		return false, true, nil
+	case errors.Is(err, auditmat.ErrNotParked), errors.Is(err, auditmat.ErrNoDiskCopy):
+		if !p.materialNotKept(p.notKeptAt.Swap(time.Now().UnixNano())) {
+			p.log.Error("ALARM: no new orders are taken: the audit material of an order that was not sampled cannot be kept on disk", "task", task, "error", err)
+		}
+	}
+	return false, false, fmt.Errorf("keep the audit material of a video order: %w", err)
+}
+
 // keepsUnsampled reports whether this node keeps the material of every order it takes
 // for as long as the chain can ask for it, unless the disk fails. Only pure text nodes
 // (whose evidence is already on disk) and diffusion modes whose unsampled orders are
@@ -81,10 +137,49 @@ func (p *AuditMaterialPlane) keepsUnsampled() bool {
 	if p.cfg.Diffusion == nil {
 		return true
 	}
-	if p.cfg.Diffusion.isMM7Loopback() {
+	if p.cfg.Diffusion.isMM7Loopback() || p.cfg.Diffusion.servesOnlyPersistedVideo() {
 		return p.diskConfigured()
 	}
 	return false
+}
+
+// servesOnlyPersistedVideo reports whether this diffusion worker serves at least
+// one V1-auditable video model through the ivc service and no other V1-auditable
+// model whose material is not parked on disk.
+func (d *DiffusionWorker) servesOnlyPersistedVideo() bool {
+	if d == nil || d.cfg.Service == nil || d.isMM7Loopback() {
+		return false
+	}
+	hasVideo := false
+	for name := range d.cfg.Registry.Models {
+		entry, err := d.cfg.Registry.Entry(name)
+		if err != nil {
+			return false
+		}
+		if diffusionAuditMaterialSupported(entry) != nil {
+			continue
+		}
+		if !entry.IsVideo() {
+			return false
+		}
+		hasVideo = true
+	}
+	return hasVideo
+}
+
+// holdsPreDrawTask reports whether this worker still holds a diffusion task
+// record for id. While it does, the order may not have been drawn yet and
+// SweepParked must not drop its parked bundle on unknown chain answers. Read
+// errors fail safe (true) so a transient filesystem error never drops material.
+func (d *DiffusionWorker) holdsPreDrawTask(id [32]byte) bool {
+	if d == nil {
+		return false
+	}
+	_, err := d.tasks.get(hex.EncodeToString(id[:]))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return true
 }
 
 // servesVideo reports whether this node takes video orders whose material an audit
@@ -182,7 +277,9 @@ func (p *AuditMaterialPlane) sweepParked(ctx context.Context, now time.Time) {
 		check := parkedCheck{next: now.Add(parkedAskEvery)}
 		if state == materialUnknown {
 			parked, _ := p.keys.ParkedTask(id)
-			if height < parked.Height {
+			if p.cfg.Diffusion.holdsPreDrawTask(id) {
+				check = parkedCheck{next: now} // pre-draw: diffusion record is still held
+			} else if height < parked.Height {
 				check.next = now // the chain node is behind: this says nothing
 			} else if !seen[id].absent {
 				check = parkedCheck{next: now, absent: true}

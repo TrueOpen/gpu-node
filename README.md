@@ -927,10 +927,10 @@ Upgrade in this order:
      Verifiers must be able to reach it from the public internet: a host
      with only loopback or private addresses does not count as published.
    - `protocol_version`: `v2`. It says that this node keeps the material of
-     orders that were not sampled (below). A node that serves orders whose
-     material is not kept on disk (such as ivc-service diffusion orders, or
-     staged image/speech orders without a disk copy) publishes `v1`. The log
-     line below names the right one.
+     orders that were not sampled (below). A node that serves staged image or
+     speech orders, or ivc-service video orders, without a disk copy publishes
+     `v1`; so does a node that serves non-video ivc-service diffusion orders
+     (which are not parked on disk). The log line below names the right one.
    - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
      (SubjectPublicKeyInfo).
 4. When every node publishes `v2`, governance sets `material_lock_rule` to 1 and
@@ -976,7 +976,11 @@ until the chain says that it is no longer needed:
   staged files stay and the node takes no new orders until a write succeeds.
   Plan the disk for all orders of the time between two payments. Two nodes must
   not share one `disk_copy_dir`.
-- Video orders: the material stays in the memory of the engine and is not kept.
+- Video orders: the bundle is encrypted and written to `<disk_copy_dir>/parked`
+  at delivery, and the engine's copy is released after the draw. Without a disk
+  copy the engine's copy is kept until the order can no longer be audited, and a
+  reboot loses it. Non-video ivc-service diffusion orders stay in the engine
+  alone and are not parked.
 
 #### Material that survives a reboot
 
