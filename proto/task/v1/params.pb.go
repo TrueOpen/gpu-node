@@ -2814,6 +2814,14 @@ type DispatchParamsV1 struct {
 	// order_expire_height). The sum of both parameters is at most
 	// record_deadline_blocks.
 	WorkerRecordWindowBlocks uint64 `protobuf:"varint,25,opt,name=worker_record_window_blocks,json=workerRecordWindowBlocks,proto3" json:"worker_record_window_blocks,omitempty"`
+	// Orders with an earliest_submit_height at or above this height are walked from
+	// rank 0 in every round (DispatchRecordV1.walk_rule 2); earlier orders keep the
+	// earlier walk. Zero: no order is. The chain reads the current value, never the
+	// one a Session froze, because Task Builders and Workers must agree on it at
+	// dispatch time. Outside genesis it can only be set, moved or cleared with
+	// notice; see docs/PHASE1_CONTRACT.md. It is framed in the params hash only
+	// when it is set.
+	FullWalkHeight uint64 `protobuf:"varint,31,opt,name=full_walk_height,json=fullWalkHeight,proto3" json:"full_walk_height,omitempty"`
 	// From which height an order is dispatched with an input attestation. Rows are
 	// in strictly increasing order of effective_height. The row of an order is the
 	// last one at or below max(earliest_submit_height, bound_change_height); an
@@ -3027,6 +3035,13 @@ func (x *DispatchParamsV1) GetAcceptExpiryBlocks() uint64 {
 func (x *DispatchParamsV1) GetWorkerRecordWindowBlocks() uint64 {
 	if x != nil {
 		return x.WorkerRecordWindowBlocks
+	}
+	return 0
+}
+
+func (x *DispatchParamsV1) GetFullWalkHeight() uint64 {
+	if x != nil {
+		return x.FullWalkHeight
 	}
 	return 0
 }
@@ -3556,7 +3571,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x14commit_window_blocks\x18\n" +
 	" \x01(\x04R\x12commitWindowBlocks\x120\n" +
 	"\x14reveal_window_blocks\x18\v \x01(\x04R\x12revealWindowBlocks\x12E\n" +
-	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\xf0\x0e\n" +
+	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\x9a\x0f\n" +
 	"\x10DispatchParamsV1\x124\n" +
 	"\x16record_deadline_blocks\x18\x01 \x01(\x04R\x14recordDeadlineBlocks\x12D\n" +
 	"\x1fmax_dispatch_entries_per_record\x18\x02 \x01(\rR\x1bmaxDispatchEntriesPerRecord\x129\n" +
@@ -3583,7 +3598,8 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"'worker_dispatch_contradiction_slash_bps\x18\x16 \x01(\rR#workerDispatchContradictionSlashBps\x129\n" +
 	"\x19max_order_lifetime_blocks\x18\x17 \x01(\x04R\x16maxOrderLifetimeBlocks\x120\n" +
 	"\x14accept_expiry_blocks\x18\x18 \x01(\x04R\x12acceptExpiryBlocks\x12=\n" +
-	"\x1bworker_record_window_blocks\x18\x19 \x01(\x04R\x18workerRecordWindowBlocks\x12\\\n" +
+	"\x1bworker_record_window_blocks\x18\x19 \x01(\x04R\x18workerRecordWindowBlocks\x12(\n" +
+	"\x10full_walk_height\x18\x1f \x01(\x04R\x0efullWalkHeight\x12\\\n" +
 	"\x1ainput_attestation_schedule\x18  \x03(\v2\x1e.task.v1.InputAttestationRowV1R\x18inputAttestationSchedule:\x04\xe8\xa0\x1f\x01\"\x86\x02\n" +
 	"\x15InputAttestationRowV1\x12)\n" +
 	"\x10effective_height\x18\x01 \x01(\x04R\x0feffectiveHeight\x12\x12\n" +

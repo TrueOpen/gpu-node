@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	connectrpc.com/connect v1.18.1
-	github.com/TrueOpen/wire v0.7.1-0.20261227152940-19d45044cc9b
+	github.com/TrueOpen/wire v0.7.1-0.20261228015457-438758da74fb
 	github.com/cockroachdb/pebble/v2 v2.1.6
 	github.com/cosmos/btcutil v1.0.5
 	github.com/cosmos/gogoproto v1.4.12
