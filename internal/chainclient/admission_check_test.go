@@ -70,3 +70,44 @@ func TestAdmissionCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestAwaitedAdmission(t *testing.T) {
+	const operator = "trueopen1op"
+	model, snap := bytes.Repeat([]byte{0xab}, 32), bytes.Repeat([]byte{7}, 32)
+	member := func(capable bool) *hubv1.CandidatePoolSnapshotMemberViewV1 {
+		return &hubv1.CandidatePoolSnapshotMemberViewV1{InPool: true, WeightInputs: &hubv1.CandidateWeightInputsV1{Profiles: []*hubv1.CandidateProfileWeightInputV1{
+			{ModelId: model, ProfileVersion: 1, InferenceCapable: !capable}, {ModelId: model, ProfileVersion: 2, InferenceCapable: capable}}}}
+	}
+	for name, tc := range map[string]struct {
+		rule           uint32
+		member         *hubv1.CandidatePoolSnapshotMemberViewV1
+		code           uint32
+		awaited, fails bool
+	}{
+		"no rule":         {member: member(false)},
+		"kept out":        {rule: 1, member: member(false), awaited: true},
+		"admitted":        {rule: 1, member: member(true)},
+		"not in the pool": {rule: 1, member: &hubv1.CandidatePoolSnapshotMemberViewV1{}},
+		"query fails":     {rule: 1, code: 1, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newABCITestServer(t, func(path, _ string, _ []byte) (proto.Message, uint32, string) {
+				if path == hubQuery+"Params" {
+					return &hubv1.QueryHubParamsResponse{Params: &hubv1.HubParamsV2{NoBond: &hubv1.NoBondParamsV1{AdmissionCheckRule: tc.rule}}}, 0, ""
+				}
+				if tc.rule == 0 {
+					t.Error("the pool is read although there is no rule")
+				}
+				if tc.code != 0 {
+					return nil, tc.code, "internal"
+				}
+				return &hubv1.QueryCandidatePoolSnapshotMemberResponse{Member: tc.member}, 0, ""
+			})
+			defer server.Close()
+			awaited, err := NewKeeperABCIClient(server.URL).AwaitedAdmission(context.Background(), snap, operator, model, 2)
+			if awaited != tc.awaited || (err != nil) != tc.fails {
+				t.Fatalf("%v, %v", awaited, err)
+			}
+		})
+	}
+}
