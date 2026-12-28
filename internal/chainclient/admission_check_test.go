@@ -5,7 +5,7 @@ import (
 	"context"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
+	"github.com/cosmos/gogoproto/proto"
 
 	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
 )
