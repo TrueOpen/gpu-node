@@ -74,10 +74,41 @@ func (*AuditMaterialPlane) materialNotKept(at int64) bool {
 }
 
 // keepsUnsampled reports whether this node keeps the material of every order it takes
-// for as long as the chain can ask for it, unless the disk fails. Text evidence is on
-// disk anyway.
+// for as long as the chain can ask for it, unless the disk fails. Only pure text nodes
+// (whose evidence is already on disk) and diffusion modes whose unsampled orders are
+// parked on disk with a disk copy configured return true.
 func (p *AuditMaterialPlane) keepsUnsampled() bool {
-	return p.diskConfigured() || !p.cfg.Diffusion.isMM7Loopback()
+	if p.cfg.Diffusion == nil {
+		return true
+	}
+	if p.cfg.Diffusion.isMM7Loopback() {
+		return p.diskConfigured()
+	}
+	return false
+}
+
+// servesVideo reports whether this node takes video orders whose material an audit
+// can ask for.
+func (d *DiffusionWorker) servesVideo() bool {
+	if d == nil {
+		return false
+	}
+	for name := range d.cfg.Registry.Models {
+		if d.keepsVideo(diffusionTaskRecord{Model: name}) {
+			return true
+		}
+	}
+	return false
+}
+
+// keepsVideo reports whether a task is a video order of an engine reached through the
+// ivc service, whose material an audit can ask for.
+func (d *DiffusionWorker) keepsVideo(record diffusionTaskRecord) bool {
+	if d == nil || d.cfg.Service == nil || record.MM7Loopback || d.isMM7Loopback() {
+		return false
+	}
+	entry, err := d.cfg.Registry.Entry(record.Model)
+	return err == nil && entry.IsVideo() && diffusionAuditMaterialSupported(entry) == nil
 }
 
 type unsampledKey struct{}

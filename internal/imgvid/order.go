@@ -494,6 +494,20 @@ func (e Entry) ResolveAndValidateOrderLora(sha256Hex string, scaleMilli int64, m
 // IsSpeech reports whether the entry is a speech entry.
 func (e Entry) IsSpeech() bool { return e.Kind == KindSpeech }
 
+// IsVideo reports whether the entry makes videos. An entry without a kind is told
+// apart by its specs' frames.
+func (e Entry) IsVideo() bool {
+	if kind := strings.TrimSpace(e.Kind); kind != "" {
+		return strings.EqualFold(kind, "video")
+	}
+	for _, s := range e.Specs {
+		if s.Frames != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // IsIVC4 reports whether the entry uses the ADR-0047 ivc4 distilled video commitment profile.
 func (e Entry) IsIVC4() bool { return e.Profile == "ivc4" }
 

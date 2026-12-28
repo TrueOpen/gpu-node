@@ -927,8 +927,9 @@ Upgrade in this order:
      Verifiers must be able to reach it from the public internet: a host
      with only loopback or private addresses does not count as published.
    - `protocol_version`: `v2`. It says that this node keeps the material of
-     orders that were not sampled (below). A node that serves image, video or
-     speech orders without a disk copy does not, and publishes `v1`; the log
+     orders that were not sampled (below). A node that serves orders whose
+     material is not kept on disk (such as ivc-service diffusion orders, or
+     staged image/speech orders without a disk copy) publishes `v1`. The log
      line below names the right one.
    - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
      (SubjectPublicKeyInfo).
@@ -967,7 +968,7 @@ parameter `recheck_unpaid_orders`; 0 never does it). The node keeps the material
 until the chain says that it is no longer needed:
 
 - Text orders: `cortexctl evidence cleanup` leaves the evidence of such an order.
-- Image, video and speech orders: the bundle is encrypted and written to
+- Image and speech orders: the bundle is encrypted and written to
   `<disk_copy_dir>/parked`, and then the staged files are released. This needs
   the disk copy described below. Without it the node logs an alarm, and such an
   order is refunded to the user if it is audited. If the write fails, or less
@@ -975,6 +976,7 @@ until the chain says that it is no longer needed:
   staged files stay and the node takes no new orders until a write succeeds.
   Plan the disk for all orders of the time between two payments. Two nodes must
   not share one `disk_copy_dir`.
+- Video orders: the material stays in the memory of the engine and is not kept.
 
 #### Material that survives a reboot
 
