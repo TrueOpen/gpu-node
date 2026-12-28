@@ -2,7 +2,10 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,7 +34,7 @@ func TestOperatorTxSimulatesFirst(t *testing.T) {
 	if err := errors.Join(os.WriteFile(filepath.Join(dir, "operator.json"), document, 0o600), os.WriteFile(password, []byte("hunter2"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	account, broadcasts := true, 0
+	account, broadcasts, runs, code := true, 0, false, 0
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/cosmos/auth/v1beta1/accounts/" + key.Address:
@@ -41,10 +44,24 @@ func TestOperatorTxSimulatesFirst(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"account":{"address":"` + key.Address + `","account_number":"7","sequence":"0"}}`))
 		case "/cosmos/tx/v1beta1/simulate":
+			if runs {
+				_, _ = w.Write([]byte(`{"gas_info":{"gas_used":"90000"}}`))
+				return
+			}
 			http.Error(w, `{"code":2,"message":"failed to execute message; message index: 0: valid positive amount is required"}`, http.StatusInternalServerError)
 		case "/cosmos/tx/v1beta1/txs":
 			broadcasts++
-			http.Error(w, "{}", http.StatusBadRequest)
+			if code < 0 { // no answer
+				http.Error(w, "{}", http.StatusBadGateway)
+				return
+			}
+			var req struct {
+				Tx []byte `json:"tx_bytes"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			_, _ = fmt.Fprintf(w, `{"tx_response":{"code":%d,"txhash":"%X","raw_log":"refused"}}`, code, sha256.Sum256(req.Tx))
 		default:
 			http.NotFound(w, r)
 		}
@@ -55,6 +72,7 @@ func TestOperatorTxSimulatesFirst(t *testing.T) {
 	cfg.Signer.URI, cfg.Signer.PasswordFile = "file://"+dir, password
 	cfg.LocalIdentity.OperatorAddress = key.Address
 	cfg.Tx.MaxFeeAmount, cfg.Tx.FeeDenom, cfg.Tx.GasLimit = 1000, "uusdc", 200000
+	cfg.Tx.MaxAttempts, cfg.Tx.PollAttempts = 2, 1
 	tx, err := NewOperatorTx(cfg, "operator.json", signer.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +86,19 @@ func TestOperatorTxSimulatesFirst(t *testing.T) {
 	var refused *RefusedError
 	if !errors.As(err, &refused) || broadcasts != 0 {
 		t.Fatalf("error %v after %d broadcasts", err, broadcasts)
+	}
+	// What the node answers to a broadcast reaches the caller.
+	runs = true
+	for _, code = range []int{19, 32} {
+		obs, err := tx.SubmitPayload(context.Background(), txclient.MsgSwitchServiceRoleLock, payload)
+		if err != nil || !obs.Rejected || obs.Code != uint32(code) || obs.IncludedHeight != 0 {
+			t.Fatalf("code %d: %v %+v", code, err, obs)
+		}
+	}
+	code = -1
+	var unanswered *txclient.UnansweredError
+	if _, err := tx.SubmitPayload(context.Background(), txclient.MsgSwitchServiceRoleLock, payload); !errors.As(err, &unanswered) || len(unanswered.TxHash) != 64 {
+		t.Fatalf("error %v, want an UnansweredError with the hash", err)
 	}
 	account = false
 	if _, err := tx.SubmitPayload(context.Background(), txclient.MsgSwitchServiceRoleLock, payload); !errors.Is(err, ErrNoAccount) {

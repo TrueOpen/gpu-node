@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/TrueOpen/cortex/internal/daemon"
 	"github.com/TrueOpen/cortex/internal/signer"
 	"github.com/TrueOpen/cortex/internal/txclient"
 	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
@@ -65,10 +67,8 @@ func newJoinPayoutCommand(stdout io.Writer) *cobra.Command {
 		defer stop()
 		for {
 			res, interval := once(ctx)
-			if ctx.Err() != nil {
-				return nil
-			}
-			if res.Changed || res.State != stateDone {
+			// When stopped, only a transaction that was sent is worth a line.
+			if len(res.Txs) > 0 || res.State != stateDone && ctx.Err() == nil {
 				if err := res.print(stdout, false); err != nil {
 					return err
 				}
@@ -100,20 +100,32 @@ func (j *joinRun) payout(ctx context.Context) error {
 	if err != nil {
 		return chainErr(err)
 	}
-	if spare(new(big.Int).Add(balance, new(big.Int).SetUint64(claimable)), p) == 0 {
+	// The transfer's own fee must stay too, or it fails in the block and still
+	// costs that fee.
+	_, fee, err := j.chain.FullFee(ctx)
+	if err != nil {
+		return err
+	}
+	keep := max(p.Reserve, fee.Amount)
+	if spare(new(big.Int).Add(balance, new(big.Int).SetUint64(claimable)), keep, p.MinAmount) == 0 {
 		j.message("还没有达到转出数额", "There is not enough to transfer yet")
 		return nil
 	}
 	if claimable > 0 {
-		if err := j.sendMsg(ctx, "claim", txclient.MsgClaimEarnings,
-			&hubv1.MsgClaimEarnings{SignerAddress: op, ClaimClass: hubv1.ClaimClassV1_CLAIM_CLASS_V1_ALL}); err != nil {
+		err := j.sendMsg(ctx, "claim", txclient.MsgClaimEarnings,
+			&hubv1.MsgClaimEarnings{SignerAddress: op, ClaimClass: hubv1.ClaimClassV1_CLAIM_CLASS_V1_ALL})
+		var claimRefused *daemon.RefusedError
+		if errors.As(err, &claimRefused) && spare(balance, keep, p.MinAmount) > 0 {
+			// The chain has a least amount to claim; what lies here goes anyway.
+			j.res.Warnings = append(j.res.Warnings, "CLAIM_REFUSED")
+		} else if err != nil {
 			return err
 		}
 		if balance, err = j.chain.Balance(ctx, op, denom); err != nil {
 			return chainErr(err)
 		}
 	}
-	amount := spare(balance, p)
+	amount := spare(balance, keep, p.MinAmount)
 	if amount == 0 { // the claim's fee took it below the threshold
 		j.message("已领取，还没有达到转出数额", "Claimed; not enough to transfer yet")
 		return nil
@@ -130,11 +142,11 @@ func (j *joinRun) payout(ctx context.Context) error {
 	return nil
 }
 
-// spare is what can be transferred of a balance: all above the reserve, or 0
-// when that is below the threshold.
-func spare(balance *big.Int, p *joinPayout) uint64 {
-	left := new(big.Int).Sub(balance, new(big.Int).SetUint64(p.Reserve))
-	if left.Sign() <= 0 || !left.IsUint64() || left.Uint64() < p.MinAmount {
+// spare is what can be transferred of a balance: all above keep, or 0 when that
+// is below the threshold.
+func spare(balance *big.Int, keep, threshold uint64) uint64 {
+	left := new(big.Int).Sub(balance, new(big.Int).SetUint64(keep))
+	if left.Sign() <= 0 || !left.IsUint64() || left.Uint64() < threshold {
 		return 0
 	}
 	return left.Uint64()

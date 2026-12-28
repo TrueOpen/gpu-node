@@ -159,6 +159,9 @@ func joinKeys(o joinKeysOptions, res *joinResult) error {
 		}
 		o.hrp = bech32HRPOf(o.operator)
 	}
+	if !filepath.IsAbs(o.keyDir) {
+		return refused("KEY_DIR_INVALID", "--key-dir 必须是绝对路径", "--key-dir must be an absolute path")
+	}
 	if err := os.MkdirAll(o.keyDir, 0o700); err != nil {
 		return err
 	}
@@ -228,7 +231,7 @@ func (o joinKeysOptions) key(name string, mustExist bool, res *joinResult) (stri
 	path := filepath.Join(o.keyDir, name)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		if mustExist {
-			return "", refused("KEYS_MISSING", "密钥文件不见了："+path+"。请从备份恢复，不要重新生成", "A key file is gone: "+path+". Restore it from the backup; do not make a new one")
+			return "", keyFilePresent(path)
 		}
 		password, err := readKeystorePassword(nil, o.passwordFile)
 		if err != nil {
@@ -257,8 +260,16 @@ func (o joinKeysOptions) key(name string, mustExist bool, res *joinResult) (stri
 	return address, err
 }
 
+func keyFilePresent(path string) error {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return refused("KEYS_MISSING", "密钥文件不见了："+path+"。请从备份恢复，不要重新生成", "A key file is gone: "+path+". Restore it from the backup; do not make a new one")
+	}
+	return err
+}
+
 func localKey(dir, passwordFile, hrp, name string) (string, *signer.LocalSigner, error) {
-	s, err := signer.Open("file://"+filepath.ToSlash(dir), signer.OpenOptions{PasswordFile: passwordFile, HRP: hrp, KeyRefs: []signer.KeyRef{{Ref: name}}})
+	s, err := signer.Open((&url.URL{Scheme: "file", Path: dir}).String(), signer.OpenOptions{PasswordFile: passwordFile, HRP: hrp, KeyRefs: []signer.KeyRef{{Ref: name}}})
 	if err != nil {
 		return "", nil, err
 	}

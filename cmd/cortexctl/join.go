@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -112,13 +115,27 @@ func (r *joinResult) finish(err error) {
 		r.Code, r.Retryable = "CHAIN_UNREACHABLE", true
 		r.MessageZH, r.MessageEN = "链接口没有应答", "The chain node did not answer"
 	}
-	r.MessageZH += "：" + err.Error()
-	r.MessageEN += ": " + err.Error()
+	reason := hideURLs(err.Error())
+	r.MessageZH += "：" + reason
+	r.MessageEN += ": " + reason
+}
+
+var urlPattern = regexp.MustCompile(`https?://[^\s"']+`)
+
+// hideURLs cuts every URL to its host: a node's address may hold an access key.
+func hideURLs(text string) string {
+	return urlPattern.ReplaceAllStringFunc(text, func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "(URL)"
+		}
+		return u.Scheme + "://" + u.Host
+	})
 }
 
 // chainRefused names the refusals an operator can act on.
 func (r *joinResult) chainRefused(reason string) {
-	r.State, r.Retryable = stateRefused, false
+	r.State, r.Retryable, reason = stateRefused, false, hideURLs(reason)
 	switch {
 	case strings.Contains(reason, "insufficient fund"):
 		r.Code, r.MessageZH, r.MessageEN = "INSUFFICIENT_FUNDS", "操作者地址余额不足", "The operator address does not have enough funds"
@@ -163,7 +180,7 @@ func (r *joinResult) end(stdout io.Writer, err error) error {
 
 type joinChain interface {
 	joinReader
-	UnsignedFee(ctx context.Context) (uint64, txclient.Coin, error)
+	FullFee(ctx context.Context) (uint64, txclient.Coin, error)
 }
 
 type joinSender interface {
@@ -222,6 +239,14 @@ func openJoinRun(f joinFlags, res *joinResult, transfers bool) (*joinRun, error)
 	}
 	run := &joinRun{cfg: cfg, account: account, out: f.unsignedOut, res: res,
 		gpuNames: nvidiaGPUNames, endpoint: daemon.OwnMaterialEndpoint, dial: daemon.DialMaterialEndpoint}
+	for _, ref := range []string{account.OperatorKeyRef, account.ServiceKeyRef} {
+		if ref == "" {
+			continue
+		}
+		if err := keyFilePresent(filepath.Join(dir, ref)); err != nil {
+			return nil, err
+		}
+	}
 	if f.unsignedOut == "" {
 		if account.OperatorKeyRef == "" {
 			return nil, refused("NO_LOCAL_OPERATOR_KEY", "操作者密钥不在本机，请加 --unsigned-out，再到保管密钥的电脑上签名",
@@ -259,8 +284,26 @@ func (j *joinRun) send(ctx context.Context, name string, kind txclient.Kind, pay
 		return nil
 	}
 	obs, err := j.tx.SubmitPayload(ctx, kind, payload)
-	if obs.TxHash != "" {
+	var unanswered *txclient.UnansweredError
+	if errors.As(err, &unanswered) {
+		obs.TxHash = unanswered.TxHash
+	}
+	held := obs.Rejected && obs.Code == txclient.CodeTxInMempoolCache // sent by an earlier run
+	if held {
+		obs.Rejected, err = false, errors.New(obs.RejectReason)
+	}
+	// The hash of a transaction the node did not take is of no use.
+	if obs.TxHash != "" && (!obs.Rejected || obs.IncludedHeight != 0) {
 		j.res.Txs = append(j.res.Txs, joinTxRecord{Type: string(kind), Hash: obs.TxHash, Height: obs.IncludedHeight})
+	}
+	if obs.Rejected && obs.IncludedHeight == 0 {
+		switch obs.Code {
+		case txclient.CodeOK, txclient.CodeWrongSequence, txclient.CodeMempoolRejected, txclient.CodeMempoolFull:
+			// Nothing is wrong with the message: the node is busy, or another
+			// transaction of this address is not in a block yet.
+			return &joinError{State: stateError, Code: "CHAIN_BUSY", Retryable: true, Err: errors.New(obs.RejectReason),
+				ZH: "这个地址还有交易没有上链，或节点正忙，请稍后重跑本命令", EN: "Another transaction of this address is not in a block yet, or the node is busy; run this command again later"}
+		}
 	}
 	if obs.Rejected {
 		return &daemon.RefusedError{Reason: obs.RejectReason}

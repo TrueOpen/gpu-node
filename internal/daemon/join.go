@@ -51,8 +51,14 @@ func (o OperatorTx) check(ctx context.Context, kind txclient.Kind, payload []byt
 	if err != nil {
 		return err
 	}
+	// With the fee, so that a message that needs the fee's money too is refused
+	// here. Without a known price the fee is left out.
+	fee, err := fullFee(ctx, o.rpc, o.tx)
+	if err != nil {
+		fee = txclient.Coin{Denom: o.FeeCap.Denom}
+	}
 	signed, err := o.signer.Sign(ctx, txclient.SignRequest{ChainID: o.chainID, Kind: kind, Payload: payload, GasPayer: o.Address,
-		Fee: txclient.Coin{Denom: o.FeeCap.Denom}, AccountSequence: account.Sequence, AccountNumber: account.AccountNumber, GasLimit: o.gasLimit})
+		Fee: fee, AccountSequence: account.Sequence, AccountNumber: account.AccountNumber, GasLimit: o.tx.GasLimit})
 	if err != nil {
 		return err
 	}
@@ -83,29 +89,34 @@ func NewJoinChain(cfg config.Config) (*JoinChain, error) {
 		rpc: txclient.NewCosmosHTTPClient(txclient.CosmosHTTPConfig{Endpoint: cfg.Node.RESTEndpoint, Transport: transport})}, nil
 }
 
-// UnsignedFee is the gas and fee of a transaction signed elsewhere, which
-// cannot be simulated here.
-func (c *JoinChain) UnsignedFee(ctx context.Context) (gas uint64, fee txclient.Coin, err error) {
-	gas, fee = c.tx.GasLimit, txclient.Coin{Denom: c.tx.FeeDenom}
-	price, known := c.rpc.ChainGasPrice(ctx, fee.Denom)
-	if own := c.tx.GasPriceRat(); own != nil && (!known || price == nil || own.Cmp(price) > 0) {
+// FullFee is tx.gas_limit and its fee: what a transaction signed elsewhere
+// pays, and what one sent from here is expected not to exceed.
+func (c *JoinChain) FullFee(ctx context.Context) (gas uint64, fee txclient.Coin, err error) {
+	fee, err = fullFee(ctx, c.rpc, c.tx)
+	return c.tx.GasLimit, fee, err
+}
+
+func fullFee(ctx context.Context, rpc *txclient.CosmosHTTPClient, tx config.TxConfig) (txclient.Coin, error) {
+	fee := txclient.Coin{Denom: tx.FeeDenom}
+	price, known := rpc.ChainGasPrice(ctx, fee.Denom)
+	if own := tx.GasPriceRat(); own != nil && (!known || price == nil || own.Cmp(price) > 0) {
 		price = own
 	} else if !known {
-		return 0, fee, fmt.Errorf("%w: the gas price cannot be read", txclient.ErrRetryableCosmos)
+		return fee, fmt.Errorf("%w: the gas price cannot be read", txclient.ErrRetryableCosmos)
 	}
 	if price == nil || price.Sign() == 0 {
-		return gas, fee, nil
+		return fee, nil
 	}
-	amount := new(big.Rat).Mul(new(big.Rat).SetUint64(gas), price)
+	amount := new(big.Rat).Mul(new(big.Rat).SetUint64(tx.GasLimit), price)
 	q, r := new(big.Int).QuoRem(amount.Num(), amount.Denom(), new(big.Int))
 	if r.Sign() != 0 {
 		q.Add(q, big.NewInt(1))
 	}
-	if !q.IsUint64() || q.Uint64() > c.tx.MaxFeeAmount {
-		return 0, fee, fmt.Errorf("the fee %s%s is above tx.max_fee_amount %d", q, fee.Denom, c.tx.MaxFeeAmount)
+	if !q.IsUint64() || q.Uint64() > tx.MaxFeeAmount {
+		return fee, fmt.Errorf("the fee %s%s is above tx.max_fee_amount %d", q, fee.Denom, tx.MaxFeeAmount)
 	}
 	fee.Amount = q.Uint64()
-	return gas, fee, nil
+	return fee, nil
 }
 
 var (

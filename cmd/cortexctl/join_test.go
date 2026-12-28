@@ -50,6 +50,7 @@ type joinFakeChain struct {
 	readErr     error
 	submitErr   map[txclient.Kind]error
 	submitLater map[txclient.Kind]bool
+	answer      map[txclient.Kind]txclient.Observation
 	sent        []txclient.Kind
 	payloads    map[txclient.Kind][]byte
 }
@@ -95,7 +96,7 @@ func (c *joinFakeChain) Balance(context.Context, string, string) (*big.Int, erro
 	return big.NewInt(c.balance), c.readErr
 }
 
-func (c *joinFakeChain) UnsignedFee(context.Context) (uint64, txclient.Coin, error) {
+func (c *joinFakeChain) FullFee(context.Context) (uint64, txclient.Coin, error) {
 	return 400000, txclient.Coin{Amount: 2000, Denom: "uusdc"}, nil
 }
 
@@ -105,6 +106,9 @@ func (c *joinFakeChain) SubmitPayload(_ context.Context, kind txclient.Kind, pay
 	}
 	if err := c.submitErr[kind]; err != nil {
 		return txclient.Observation{}, err
+	}
+	if obs, ok := c.answer[kind]; ok {
+		return obs, nil
 	}
 	c.sent = append(c.sent, kind)
 	if c.payloads == nil {
@@ -331,6 +335,50 @@ func TestJoinRegisterRefusals(t *testing.T) {
 	}
 }
 
+// A transaction of an earlier run that is still waiting is no refusal.
+func TestJoinRegisterWhileAnEarlierTransactionWaits(t *testing.T) {
+	j, chain := newJoinTest(t)
+	for code, want := range map[uint32][2]string{
+		txclient.CodeTxInMempoolCache: {stateSubmitted, "NOT_CONFIRMED"},
+		txclient.CodeWrongSequence:    {stateError, "CHAIN_BUSY"},
+		txclient.CodeMempoolFull:      {stateError, "CHAIN_BUSY"},
+	} {
+		chain.answer = map[txclient.Kind]txclient.Observation{txclient.MsgStakeService: {Rejected: true, Code: code, TxHash: "AB", RejectReason: "x"}}
+		res := j.again(j.register(context.Background(), 0))
+		wantResult(t, res, want[0], want[1])
+		if !res.Retryable || (len(res.Txs) == 1) != (code == txclient.CodeTxInMempoolCache) {
+			t.Fatalf("code %d: %+v", code, res)
+		}
+	}
+}
+
+func TestJoinMessagesHideURLs(t *testing.T) {
+	res := &joinResult{}
+	res.finish(chainErr(errors.New(`Post "https://user:pw@node.example:26657/key123?token=t": EOF`)))
+	if !strings.Contains(res.MessageEN, "https://node.example:26657") || strings.Contains(res.MessageEN, "key123") || strings.Contains(res.MessageZH, "pw") {
+		t.Fatal(res.MessageEN)
+	}
+}
+
+// Interrupted before join.json: the next run keeps the keys that are there.
+func TestJoinKeysAfterAnInterruption(t *testing.T) {
+	j, _ := newJoinTest(t)
+	dir, err := joinKeyDir(j.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(filepath.Join(dir, joinAccountFile)), os.Remove(filepath.Join(dir, serviceKeyFile))); err != nil {
+		t.Fatal(err)
+	}
+	res := &joinResult{}
+	o := joinKeysOptions{chainID: joinTestChain, hrp: "trueopen", keyDir: dir, passwordFile: j.cfg.Signer.PasswordFile, payout: *j.account.Payout}
+	if err := joinKeys(o, res); err != nil || res.OperatorAddress != j.account.OperatorAddress {
+		t.Fatalf("%v %+v", err, res)
+	}
+	o.keyDir = "keys"
+	wantResult(t, j.again(joinKeys(o, res)), stateRefused, "KEY_DIR_INVALID")
+}
+
 func TestJoinDeclare(t *testing.T) {
 	j, chain := newJoinTest(t)
 	ctx := context.Background()
@@ -490,6 +538,19 @@ func TestJoinPayout(t *testing.T) {
 	wantResult(t, j.again(j.payout(ctx)), stateSubmitted, "NOT_CONFIRMED")
 	if len(chain.sent) != 1 {
 		t.Fatalf("sent %v", chain.sent)
+	}
+	delete(chain.submitLater, txclient.MsgClaimEarnings)
+
+	// A claim the chain refuses does not hold back what lies on the address.
+	chain.claimable, chain.balance, chain.sent = 1, 4_000_000, nil
+	chain.submitErr[txclient.MsgClaimEarnings] = &daemon.RefusedError{Reason: "below min_claim_amount"}
+	if res = j.again(j.payout(ctx)); res.PaidOut != "3000000" || !slices.Equal(res.Warnings, []string{"CLAIM_REFUSED"}) {
+		t.Fatalf("%+v", res)
+	}
+	// Without a reserve the transfer still leaves its own fee.
+	j.account.Payout.Reserve, chain.claimable, chain.balance = 0, 0, 4_000_000
+	if res = j.again(j.payout(ctx)); res.PaidOut != "3998000" {
+		t.Fatalf("%+v", res)
 	}
 	j.account.Payout.Address = j.account.ServiceAddress
 	wantResult(t, j.again(j.payout(ctx)), stateRefused, "PAYOUT_ADDRESS_INVALID")

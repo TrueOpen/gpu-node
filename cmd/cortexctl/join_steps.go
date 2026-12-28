@@ -166,20 +166,23 @@ func (j *joinRun) registration(ctx context.Context, amount uint64) (*hubv1.MsgSt
 // registeredCard reads a public registration file: the environment class id,
 // recomputed from the content, and the one card it is for.
 func registeredCard(path string) (envClassID, card string, err error) {
+	invalid := func(err error) (string, string, error) {
+		return "", "", &joinError{State: stateRefused, Code: "REGISTRY_INVALID", Err: err, ZH: "登记文件读不了", EN: "The registration file cannot be read"}
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", "", err
+		return invalid(err)
 	}
 	var file struct {
 		EnvClass   json.RawMessage `json:"env_class"`
 		EnvClassID string          `json:"env_class_id"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
-		return "", "", fmt.Errorf("registration file: %w", err)
+		return invalid(err)
 	}
 	id, err := imgvid.EnvClassID(file.EnvClass)
 	if err != nil {
-		return "", "", fmt.Errorf("registration file: %w", err)
+		return invalid(err)
 	}
 	var env struct {
 		GPUName string `json:"gpu_name"`
@@ -191,7 +194,7 @@ func registeredCard(path string) (envClassID, card string, err error) {
 		} `json:"hardware"`
 	}
 	if err := json.Unmarshal(file.EnvClass, &env); err != nil {
-		return "", "", fmt.Errorf("registration file: %w", err)
+		return invalid(err)
 	}
 	for _, name := range []string{env.GPUName, env.GPU.Name, env.Hardware.GPUName} {
 		if name == "" {
@@ -266,6 +269,8 @@ func (j *joinRun) declare(ctx context.Context, modelID, registry string) error {
 func (j *joinRun) publishEndpoint(ctx context.Context) error {
 	own, err := j.endpoint(ctx, j.cfg)
 	switch {
+	case errors.Is(err, os.ErrNotExist) && j.cfg.AuditMaterial.KeyServiceTLSCertFile != "":
+		return refused("CONFIG_INCOMPLETE", "节点配置里的证书文件不存在："+err.Error(), "The certificate file of the node configuration does not exist: "+err.Error())
 	case errors.Is(err, os.ErrNotExist):
 		return refused("NODE_NOT_STARTED", "节点还没有生成证书，先启动节点再重试", "The node has no certificate yet; start the node and try again")
 	case errors.Is(err, daemon.ErrNotPublic):
@@ -318,7 +323,7 @@ func (j *joinRun) publishEndpoint(ctx context.Context) error {
 
 // writeUnsigned writes a transaction for `noded tx sign`.
 func (j *joinRun) writeUnsigned(ctx context.Context, name string, kind txclient.Kind, payload []byte) (string, error) {
-	gas, fee, err := j.chain.UnsignedFee(ctx)
+	gas, fee, err := j.chain.FullFee(ctx)
 	if err != nil {
 		return "", err
 	}

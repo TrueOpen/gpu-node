@@ -26,10 +26,10 @@ type OperatorTx struct {
 	Address string
 	FeeCap  txclient.Coin
 
-	chainID  string
-	gasLimit uint64
-	rpc      *txclient.CosmosHTTPClient
-	signer   *txclient.CosmosSigner
+	chainID string
+	tx      config.TxConfig
+	rpc     *txclient.CosmosHTTPClient
+	signer  *txclient.CosmosSigner
 }
 
 // NewOperatorTx opens keyRef from the configured signer and builds a
@@ -76,7 +76,7 @@ func NewOperatorTx(cfg config.Config, keyRef string, opts signer.OpenOptions) (O
 		Confirmer: txclient.NewKeeperConfirmer(keeper),
 	})
 	return OperatorTx{Client: b, Address: address, FeeCap: txclient.Coin{Amount: cfg.Tx.MaxFeeAmount, Denom: cfg.Tx.FeeDenom},
-		chainID: cfg.ChainID, gasLimit: cfg.Tx.GasLimit, rpc: rpc, signer: cosmosSigner}, nil
+		chainID: cfg.ChainID, tx: cfg.Tx, rpc: rpc, signer: cosmosSigner}, nil
 }
 
 // Submit sends one generated Msg of a V1 operator kind and waits for its
