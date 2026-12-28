@@ -1130,6 +1130,9 @@ func (r *TaskRunner) applyReconcilerEffectsLocked(ctx context.Context, effects [
 				AssignedVerifiers:          append([]string(nil), v.FormalVerifierSet...),
 				Stage:                      layout.StageQueued,
 			}
+			if err := r.dropUnrecordedAssignment(ctx, layout.StoredHash(effect.TaskHash), a.SelectedWorker); err != nil {
+				return err
+			}
 			if err := layout.VerifyAssignmentBatch(ctx, r.cfg.Store, layout.StoredHash(effect.TaskHash), task, verify); err != nil {
 				if !r.quarantineEffect(effect, err) {
 					return err
@@ -1272,6 +1275,29 @@ func (r *TaskRunner) applyReconcilerEffectsLocked(ctx context.Context, effects [
 		}
 	}
 	r.Wake()
+	return nil
+}
+
+// dropUnrecordedAssignment removes what a ticket left of a task that the chain recorded
+// for another Worker. The caller holds r.mu.
+func (r *TaskRunner) dropUnrecordedAssignment(ctx context.Context, taskHash layout.StoredHash, recordedWorker string) error {
+	held, err := layout.GetTaskRecord(ctx, r.cfg.Store, taskHash)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if held.WorkerAddress == "" || held.WorkerAddress == recordedWorker {
+		return nil
+	}
+	if err := layout.DeleteInferAssignment(ctx, r.cfg.Store, taskHash); err != nil {
+		return err
+	}
+	key := codec.Hash(taskHash)
+	delete(r.infer, key)
+	delete(r.recordWaits, key)
+	r.cancelInflight(responsibilityKey{role: "infer", hash: key})
 	return nil
 }
 

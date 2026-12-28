@@ -249,6 +249,7 @@ func VerifyAdmissionBatch(ctx context.Context, s *store.Store, taskHash StoredHa
 	admission.HandraiseDigest = StoredHash{}
 	admission.ExpiryHeight = 0
 	admission.Completed = false
+	admission.BuilderConfirmed = false
 	key := VerifyCandidateKey(taskHash, verifyRound)
 	encoded, err := json.Marshal(admission)
 	if err != nil {
@@ -295,6 +296,16 @@ func VerifyAdmissionBatch(ctx context.Context, s *store.Store, taskHash StoredHa
 // it is called the claim suppresses nothing, so authenticated sender and receipt
 // facts are accepted here only after Keeper reconciliation and handraise success.
 func CompleteVerifyAdmission(ctx context.Context, s *store.Store, taskHash StoredHash, verifyRound uint64, facts VerifierAdmission) error {
+	return mergeVerifyAdmission(ctx, s, taskHash, verifyRound, facts, true)
+}
+
+// ConfirmVerifyAdmissionBuilder stores the receipt and the data-ready Builder of a
+// claim once they matched the Keeper. The claim still suppresses nothing.
+func ConfirmVerifyAdmissionBuilder(ctx context.Context, s *store.Store, taskHash StoredHash, verifyRound uint64, facts VerifierAdmission) error {
+	return mergeVerifyAdmission(ctx, s, taskHash, verifyRound, facts, false)
+}
+
+func mergeVerifyAdmission(ctx context.Context, s *store.Store, taskHash StoredHash, verifyRound uint64, facts VerifierAdmission, completed bool) error {
 	facts.SchemaVersion = defaultSchemaVersion(facts.SchemaVersion)
 	if facts.SchemaVersion > VerifierAdmissionSchemaVersion {
 		return fmt.Errorf("verifier admission schema_version %d is newer than supported %d", facts.SchemaVersion, VerifierAdmissionSchemaVersion)
@@ -354,7 +365,8 @@ func CompleteVerifyAdmission(ctx context.Context, s *store.Store, taskHash Store
 		if facts.SchemaVersion > admission.SchemaVersion {
 			admission.SchemaVersion = facts.SchemaVersion
 		}
-		admission.Completed = true
+		admission.BuilderConfirmed = true
+		admission.Completed = admission.Completed || completed
 		if err := putBatchJSON(b, key, admission); err != nil {
 			return fmt.Errorf("write completed verifier admission: %w", err)
 		}
@@ -661,7 +673,7 @@ func dataReadyBuilderForVerify(admission VerifierAdmission, verify VerifyRecord)
 	if admission.SchemaVersion > VerifierAdmissionSchemaVersion {
 		return "", fmt.Errorf("verifier admission schema_version %d is newer than supported %d", admission.SchemaVersion, VerifierAdmissionSchemaVersion)
 	}
-	if admission.SchemaVersion < VerifierAdmissionSchemaVersion || !admission.Completed ||
+	if admission.SchemaVersion < VerifierAdmissionSchemaVersion || !admission.Completed && !admission.BuilderConfirmed ||
 		admission.DataReadyBuilderOperator == "" || admission.OutputHash.IsZero() || admission.InferReceiptHash.IsZero() ||
 		admission.OutputHash != verify.OutputDigest || admission.InferReceiptHash != verify.InferReceiptDigest {
 		return "", nil
@@ -849,6 +861,26 @@ func DeleteInferRecord(ctx context.Context, s *store.Store, taskHash StoredHash)
 			}
 		}
 		return nil
+	})
+}
+
+// DeleteInferAssignment removes the infer record of a task and the task record that
+// was admitted with it.
+func DeleteInferAssignment(ctx context.Context, s *store.Store, taskHash StoredHash) error {
+	return s.ApplyBatch(ctx, func(b *store.Batch) error {
+		rec, err := inferRecordFromBatch(b, taskHash)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if rec.TaskID != "" {
+			if err := b.Delete(TaskIDInferKey(rec.TaskID)); err != nil {
+				return err
+			}
+		}
+		if err := b.Delete(InferKey(taskHash)); err != nil {
+			return err
+		}
+		return b.Delete(TaskKey(taskHash))
 	})
 }
 

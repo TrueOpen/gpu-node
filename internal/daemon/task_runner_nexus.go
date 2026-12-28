@@ -536,6 +536,10 @@ func (r *TaskRunner) raiseVerifierHandOnce(ctx context.Context, tip chainTip, me
 		tasktrace.Uint("output_size_bytes", outputSizeBytes),
 		tasktrace.Hash("receipt_hash", codec.Hash(snapshot.InferReceipt.InferReceiptHash)),
 		tasktrace.Str("builder", holdingBuilder))
+	// Stored before the handraise is sent.
+	if err := layout.ConfirmVerifyAdmissionBuilder(ctx, r.cfg.Store, verifyTaskHash, verifyRound, completedAdmission); err != nil {
+		return err
+	}
 	capability, err := r.capabilityFor(assigned.ModelID, assigned.ProfileVersion.Uint32())
 	if err != nil {
 		return err
