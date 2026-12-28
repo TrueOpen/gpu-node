@@ -87,6 +87,22 @@ func TestHandraiseGates(t *testing.T) {
 		chain.scopes[config.MinPriceBidKey(hrModelAB, 2)] = s
 		offered(t, newTestGates(t, chain, local, hrBids()).evaluate(ctx, 100, true), ab1, cd1)
 	})
+	t.Run("H2 counts the bond the chain reports", func(t *testing.T) {
+		for effective, want := range map[chainclient.Uint64String]bool{5_000: true, 4_999: false} {
+			chain, local := open()
+			s := chain.scopes[config.MinPriceBidKey(hrModelAB, 2)]
+			s.Profile.Profile.MinStake = 5_000
+			chain.scopes[config.MinPriceBidKey(hrModelAB, 2)] = s
+			chain.bond.ActiveBond = 0
+			chain.bond.Admission = &chainclient.BondAdmissionSnapshot{EffectiveBond: effective, AvailableBond: effective}
+			r := newTestGates(t, chain, local, hrBids()).evaluate(ctx, 100, true)
+			if want {
+				offered(t, r, ab1, ab2, cd1)
+			} else {
+				offered(t, r, ab1, cd1)
+			}
+		}
+	})
 	t.Run("H4 missing min_price_bid drops that profile", func(t *testing.T) {
 		chain, local := open()
 		bids := hrBids()
