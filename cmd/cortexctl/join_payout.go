@@ -42,7 +42,7 @@ func newJoinPayoutCommand(stdout io.Writer) *cobra.Command {
 			res := &joinResult{Format: joinFormat, Step: "payout"}
 			ctx, cancel := context.WithTimeout(ctx, f.timeout)
 			defer cancel()
-			run, err := openJoinRun(f, res, true)
+			run, err := openJoinRun(f, res, keyTransfer)
 			interval := uint64(600)
 			if err == nil {
 				if run.account.Payout != nil {

@@ -6,6 +6,7 @@ package daemon
 import (
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/TrueOpen/cortex/internal/auditmat"
 	"github.com/TrueOpen/cortex/internal/chainclient"
+	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/txclient"
 	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
@@ -37,7 +39,10 @@ func (o OperatorTx) SubmitPayload(ctx context.Context, kind txclient.Kind, paylo
 	if err := o.check(ctx, kind, payload); err != nil {
 		return txclient.Observation{}, err
 	}
-	return o.submitPayload(ctx, kind, payload)
+	digest := codec.HashWithDomain("TRUEOPEN_V1_OPERATOR_MSG_V1", payload)
+	// A refusal goes back to the operator at once, who runs the command again.
+	return o.Client.Submit(ctx, txclient.Request{TaskID: "operator-" + hex.EncodeToString(digest[:8]), Kind: kind, Payload: payload,
+		FeeCap: o.FeeCap, MaterialDigest: digest, CallerRetries: true})
 }
 
 func (o OperatorTx) check(ctx context.Context, kind txclient.Kind, payload []byte) error {
@@ -50,9 +55,10 @@ func (o OperatorTx) check(ctx context.Context, kind txclient.Kind, payload []byt
 		return err
 	}
 	// With the fee, so that a message that needs the fee's money too is refused
-	// here. Without a known price the fee is left out.
+	// here. Without a known price, or for a message that
+	// may be free, the fee is left out.
 	fee, err := fullFee(ctx, o.rpc, o.tx)
-	if err != nil {
+	if err != nil || txclient.ProtocolFeeExempt(kind) {
 		fee = txclient.Coin{Denom: o.FeeCap.Denom}
 	}
 	signed, err := o.signer.Sign(ctx, txclient.SignRequest{ChainID: o.chainID, Kind: kind, Payload: payload, GasPayer: o.Address,
@@ -66,6 +72,10 @@ func (o OperatorTx) check(ctx context.Context, kind txclient.Kind, payload []byt
 	}
 	return nil // anything else is for the broadcast to decide
 }
+
+// joinGasLimit is the least gas of a transaction signed elsewhere, which cannot
+// be simulated here. A registration, the largest, used 215,772.
+const joinGasLimit = 400_000
 
 // JoinChain is the Keeper client and the unsigned transactions' fee.
 type JoinChain struct {
@@ -83,11 +93,12 @@ func NewJoinChain(cfg config.Config) (*JoinChain, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.Tx.GasLimit = max(cfg.Tx.GasLimit, joinGasLimit)
 	return &JoinChain{KeeperABCIClient: keeper, tx: cfg.Tx,
 		rpc: txclient.NewCosmosHTTPClient(txclient.CosmosHTTPConfig{Endpoint: cfg.Node.RESTEndpoint, Transport: transport})}, nil
 }
 
-// FullFee is tx.gas_limit and its fee: what a transaction signed elsewhere
+// FullFee is a gas limit that suffices for every join message, and its fee: what a transaction signed elsewhere
 // pays, and what one sent from here is expected not to exceed.
 func (c *JoinChain) FullFee(ctx context.Context) (gas uint64, fee txclient.Coin, err error) {
 	fee, err = fullFee(ctx, c.rpc, c.tx)

@@ -16,6 +16,7 @@ const (
 	MsgStakeService            Kind = "/hub.v1.MsgStakeService"
 	MsgUpdateServiceDescriptor Kind = "/hub.v1.MsgUpdateServiceDescriptor"
 	MsgClaimEarnings           Kind = "/hub.v1.MsgClaimEarnings"
+	MsgRequestAdmissionCheck   Kind = "/hub.v1.MsgRequestAdmissionCheck"
 	// MsgBankSend moves claimed earnings to the payout address. Its payload is
 	// a signer.BankSend.
 	MsgBankSend Kind = signer.BankSendTypeURL
@@ -24,6 +25,7 @@ const (
 func init() {
 	dispatchKinds[MsgStakeService] = func() proto.Message { return &hubv1.MsgStakeService{} }
 	dispatchKinds[MsgUpdateServiceDescriptor] = func() proto.Message { return &hubv1.MsgUpdateServiceDescriptor{} }
+	dispatchKinds[MsgRequestAdmissionCheck] = func() proto.Message { return &hubv1.MsgRequestAdmissionCheck{} }
 	dispatchKinds[MsgClaimEarnings] = func() proto.Message { return &hubv1.MsgClaimEarnings{} }
 }
 
@@ -39,6 +41,11 @@ func validateJoinMessage(msg proto.Message) (bool, error) {
 	case *hubv1.MsgUpdateServiceDescriptor:
 		if m.GetOperatorAddress() == "" || m.GetParticipantType() != sharedv1.ParticipantType_PARTICIPANT_TYPE_CORTEX || len(m.GetDescriptor_().GetEndpoints()) == 0 {
 			return true, fmt.Errorf("service descriptor needs operator_address, the Cortex participant type and an endpoint")
+		}
+		return true, nil
+	case *hubv1.MsgRequestAdmissionCheck:
+		if m.GetSubmitterAddress() == "" || m.GetOperatorAddress() == "" || len(m.GetModelId()) != 32 {
+			return true, fmt.Errorf("an admission check needs submitter_address, operator_address and a 32-byte model_id")
 		}
 		return true, nil
 	case *hubv1.MsgClaimEarnings:
