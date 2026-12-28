@@ -31,13 +31,15 @@ const (
 	stateDone           = "done"
 	stateSubmitted      = "submitted"
 	stateNeedsSignature = "needs_signature"
+	stateWaiting        = "waiting"
+	stateIncomplete     = "incomplete"
 	stateRefused        = "refused"
 	stateError          = "error"
 )
 
-// joinExitCodes are the process's exit codes. 12 is kept for "waiting" (the
-// admission check); 1 is a wrong command line, which prints no JSON.
-var joinExitCodes = map[string]int{stateDone: 0, stateSubmitted: 10, stateNeedsSignature: 11, stateRefused: 20, stateError: 30}
+// joinExitCodes are the process's exit codes. 1 is a wrong command line, which
+// prints no JSON.
+var joinExitCodes = map[string]int{stateDone: 0, stateSubmitted: 10, stateNeedsSignature: 11, stateWaiting: 12, stateIncomplete: 13, stateRefused: 20, stateError: 30}
 
 type joinTxRecord struct {
 	Type   string `json:"type"`
@@ -56,6 +58,8 @@ type joinResult struct {
 	ModelID         string         `json:"model_id,omitempty"`
 	EnvClassID      string         `json:"env_class_id,omitempty"`
 	PaidOut         string         `json:"paid_out,omitempty"`
+	Models          []joinModel    `json:"models,omitempty"`
+	NextStep        string         `json:"next_step,omitempty"`
 	Txs             []joinTxRecord `json:"txs"`
 	UnsignedFiles   []string       `json:"unsigned_files"`
 	Warnings        []string       `json:"warnings"`
@@ -192,9 +196,11 @@ type joinRun struct {
 	cfg     config.Config
 	account joinAccount
 	chain   joinChain
-	tx      joinSender // nil: the transactions are written to unsignedOut
-	out     string
-	res     *joinResult
+	// submitter is the address that signs with tx.
+	submitter string
+	tx        joinSender // nil: the transactions are written to unsignedOut
+	out       string
+	res       *joinResult
 
 	gpuNames func(context.Context) ([]string, error)
 	endpoint func(context.Context, config.Config) (*hubv1.ServiceEndpointV1, error)
@@ -214,9 +220,19 @@ func (f *joinFlags) add(cmd *cobra.Command, unsigned bool) {
 	}
 }
 
+// joinKey is the key a step signs with.
+type joinKey int
+
+const (
+	keyNone     joinKey = iota // it only reads
+	keyOperator                // the operator's
+	keyTransfer                // the operator's, also for bank transfers
+	keyEither                  // the operator's if it is here, else the service key
+)
+
 // openJoinRun loads the configuration, the account written by `join keys` and,
 // unless the transactions are only written, the operator key.
-func openJoinRun(f joinFlags, res *joinResult, transfers bool) (*joinRun, error) {
+func openJoinRun(f joinFlags, res *joinResult, key joinKey) (*joinRun, error) {
 	cfg, err := config.LoadFileWithOverrides(f.config, nil)
 	if err != nil {
 		return nil, err
@@ -247,22 +263,26 @@ func openJoinRun(f joinFlags, res *joinResult, transfers bool) (*joinRun, error)
 			return nil, err
 		}
 	}
-	if f.unsignedOut == "" {
-		if account.OperatorKeyRef == "" {
+	if key != keyNone && f.unsignedOut == "" {
+		ref, address := account.OperatorKeyRef, account.OperatorAddress
+		if ref == "" && key == keyEither {
+			ref, address = account.ServiceKeyRef, account.ServiceAddress
+		}
+		if ref == "" {
 			return nil, refused("NO_LOCAL_OPERATOR_KEY", "操作者密钥不在本机，请加 --unsigned-out，再到保管密钥的电脑上签名",
 				"The operator key is not on this machine; pass --unsigned-out and sign where the key is kept")
 		}
 		if !cfg.Tx.Enabled {
 			return nil, refused("TX_DISABLED", "节点配置没有启用交易", "tx.enabled is off in the node configuration")
 		}
-		operator, err := daemon.NewOperatorTx(cfg, account.OperatorKeyRef, signer.OpenOptions{AllowBankSend: transfers})
+		operator, err := daemon.NewOperatorTx(cfg, ref, signer.OpenOptions{AllowBankSend: key == keyTransfer})
 		if err != nil {
 			return nil, err
 		}
-		if operator.Address != account.OperatorAddress {
-			return nil, refused("KEY_MISMATCH", "操作者密钥和操作者地址不一致", "The operator key is not the key of the operator address")
+		if operator.Address != address {
+			return nil, refused("KEY_MISMATCH", "密钥文件和 join.json 记录的地址不一致", "The key file does not match the address in join.json")
 		}
-		run.tx = operator
+		run.tx, run.submitter = operator, address
 	}
 	if run.chain, err = daemon.NewJoinChain(cfg); err != nil {
 		return nil, err
@@ -339,7 +359,7 @@ func nvidiaGPUNames(ctx context.Context) ([]string, error) {
 // again: it reads the chain first and sends only what is missing.
 func newJoinCommand(stdout io.Writer) *cobra.Command {
 	cmd := helpOnEmpty("join", "Register this GPU node on chain, one step per command, with JSON results")
-	step := func(use, short string, unsigned, transfers bool, setup func(*cobra.Command), do func(context.Context, *joinRun) error) {
+	step := func(use, short string, unsigned bool, key joinKey, setup func(*cobra.Command), do func(context.Context, *joinRun) error) {
 		var f joinFlags
 		c := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs}
 		f.add(c, unsigned)
@@ -351,7 +371,7 @@ func newJoinCommand(stdout io.Writer) *cobra.Command {
 			res := &joinResult{Format: joinFormat, Step: use}
 			ctx, cancel := context.WithTimeout(c.Context(), f.timeout)
 			defer cancel()
-			run, err := openJoinRun(f, res, transfers)
+			run, err := openJoinRun(f, res, key)
 			if err == nil {
 				err = do(ctx, run)
 			}
@@ -363,20 +383,44 @@ func newJoinCommand(stdout io.Writer) *cobra.Command {
 	cmd.AddCommand(newJoinKeysCommand(stdout))
 
 	var amount uint64
-	step("register", "Register the node and lock it to the inference role", true, false, func(c *cobra.Command) {
+	step("register", "Register the node and lock it to the inference role", true, keyOperator, func(c *cobra.Command) {
 		c.Flags().Uint64Var(&amount, "amount", 0, "bond in millionths of a USDC; 0 where the chain asks for none")
 	}, func(ctx context.Context, j *joinRun) error { return j.register(ctx, amount) })
 
 	var model, registry string
-	step("declare", "Declare the environment class of this machine's card and the support of one model", true, false, func(c *cobra.Command) {
+	step("declare", "Declare the environment class of this machine's card and the support of one model", true, keyOperator, func(c *cobra.Command) {
 		c.Flags().StringVar(&model, "model", "", "model id on chain, 32 bytes of hex (required)")
 		c.Flags().StringVar(&registry, "registry", "", "the model's public registration file (required)")
 		_ = c.MarkFlagRequired("model")
 		_ = c.MarkFlagRequired("registry")
 	}, func(ctx context.Context, j *joinRun) error { return j.declare(ctx, model, registry) })
 
-	step("publish-endpoint", "Publish the address where Verifiers fetch this node's audit material", true, false, nil,
+	step("publish-endpoint", "Publish the address where Verifiers fetch this node's audit material", true, keyOperator, nil,
 		func(ctx context.Context, j *joinRun) error { return j.publishEndpoint(ctx) })
+
+	var checkModel string
+	step("request-check", "Ask for the admission check of one model; the node does so by itself too", false, keyEither, func(c *cobra.Command) {
+		c.Flags().StringVar(&checkModel, "model", "", "model id on chain, 32 bytes of hex (required)")
+		_ = c.MarkFlagRequired("model")
+	}, func(ctx context.Context, j *joinRun) error { return j.requestCheck(ctx, checkModel, j.submitter) })
+
+	var models []string
+	step("status", "Show how far the registration is; changes nothing", false, keyNone, func(c *cobra.Command) {
+		c.Flags().StringSliceVar(&models, "model", nil, "model ids on chain; default: the inference models of the configuration")
+	}, func(ctx context.Context, j *joinRun) error {
+		if len(models) == 0 {
+			profiles, err := j.cfg.LocalIdentity.ModelProfiles()
+			if err != nil {
+				return err
+			}
+			for _, p := range profiles {
+				if p.Capability == "inference" {
+					models = append(models, p.ModelID)
+				}
+			}
+		}
+		return j.status(ctx, models)
+	})
 
 	cmd.AddCommand(newJoinPayoutCommand(stdout))
 	return cmd

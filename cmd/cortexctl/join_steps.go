@@ -17,7 +17,6 @@ import (
 
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/daemon"
-	"github.com/TrueOpen/cortex/internal/identity"
 	"github.com/TrueOpen/cortex/internal/imgvid"
 	"github.com/TrueOpen/cortex/internal/nodewire"
 	"github.com/TrueOpen/cortex/internal/signer"
@@ -34,6 +33,7 @@ type joinReader interface {
 	OperatorEnvClass(ctx context.Context, operator string, modelID []byte) (*taskv1.QueryOperatorEnvClassResponse, error)
 	InferenceSupportLive(ctx context.Context, operator, modelID string) (bool, error)
 	ServiceDescriptor(ctx context.Context, participantType, operator string, height uint64) (chainclient.ServiceDescriptorSnapshot, error)
+	AdmissionCheck(ctx context.Context, operator string, modelID []byte) (chainclient.AdmissionCheckView, error)
 	payoutReader
 }
 
@@ -98,7 +98,7 @@ func (j *joinRun) register(ctx context.Context, amount uint64) error {
 			return chainErr(err)
 		}
 		if role == hubv1.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
-			return refused("ROLE_LOCKED", "这个操作者已锁定为核验角色，请换一个操作者地址", "This operator is locked to the Verifier role; use another operator address")
+			return errVerifierRole()
 		}
 	} else {
 		msg, err := j.registration(ctx, amount)
@@ -212,10 +212,10 @@ func registeredCard(path string) (envClassID, card string, err error) {
 }
 
 func (j *joinRun) declare(ctx context.Context, modelID, registry string) error {
-	op, modelID := j.account.OperatorAddress, strings.ToLower(strings.TrimPrefix(modelID, "0x"))
-	model, err := identity.ModelIDBytes(modelID)
+	op := j.account.OperatorAddress
+	modelID, model, err := joinModelID(modelID)
 	if err != nil {
-		return refused("MODEL_ID_INVALID", "模型 ID 必须是 32 字节十六进制", "The model id must be 32 bytes of hex")
+		return err
 	}
 	envClass, card, err := registeredCard(registry)
 	if err != nil {
@@ -303,7 +303,7 @@ func (j *joinRun) publishEndpoint(ctx context.Context) error {
 		for _, e := range current.Wire() {
 			if e.GetEndpointKind() != own.GetEndpointKind() {
 				endpoints = append(endpoints, e)
-			} else if e.GetUri() == own.GetUri() && e.GetProtocolVersion() == own.GetProtocolVersion() && bytes.Equal(e.GetTlsPubkeyHash(), own.GetTlsPubkeyHash()) {
+			} else if sameEndpoint(e, own) {
 				j.message("材料端点已登记", "The material endpoint is published")
 				return nil
 			}
