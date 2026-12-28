@@ -24,6 +24,10 @@ import (
 func main() {
 	observability.SetDefaultLogger(os.Stderr)
 	if err := run(os.Args[1:], os.Stdout); err != nil {
+		var exit *joinExit
+		if errors.As(err, &exit) {
+			os.Exit(exit.code) // the result is on stdout
+		}
 		slog.Error("cortexctl failed", slog.Any("error", err))
 		os.Exit(1)
 	}
@@ -99,6 +103,8 @@ func newRootCommand(stdout io.Writer) *cobra.Command {
 		newOnboardCommand(stdout),
 		// operator signs with the operator key itself (V1 Verifier operations).
 		newOperatorCommand(stdout),
+		// join registers a GPU node with the operator key.
+		newJoinCommand(stdout),
 	)
 	return root
 }

@@ -25,6 +25,11 @@ type OperatorTx struct {
 	Client  txclient.Client
 	Address string
 	FeeCap  txclient.Coin
+
+	chainID string
+	tx      config.TxConfig
+	rpc     *txclient.CosmosHTTPClient
+	signer  *txclient.CosmosSigner
 }
 
 // NewOperatorTx opens keyRef from the configured signer and builds a
@@ -60,15 +65,18 @@ func NewOperatorTx(cfg config.Config, keyRef string, opts signer.OpenOptions) (O
 	if err != nil {
 		return OperatorTx{}, err
 	}
+	rpc := txclient.NewCosmosHTTPClient(txclient.CosmosHTTPConfig{Endpoint: cfg.Node.RESTEndpoint, Transport: transport})
+	cosmosSigner := txclient.NewCosmosSigner(txclient.CosmosSignerConfig{Client: s, KeyRef: keyRef, SignerAddress: address})
 	b := txclient.NewBroadcaster(txclient.BroadcasterConfig{
 		Heights: keeper, ChainID: cfg.ChainID, GasPayer: address, MaxFeeAmount: cfg.Tx.MaxFeeAmount, FeeDenom: cfg.Tx.FeeDenom,
 		MaxAttempts: cfg.Tx.MaxAttempts, PollAttempts: cfg.Tx.PollAttempts, PollInterval: time.Second, GasLimit: cfg.Tx.GasLimit, RebroadcastBlocks: cfg.Tx.RebroadcastBlocks,
 		GasPrice:  cfg.Tx.GasPriceRat(),
-		Signer:    txclient.NewCosmosSigner(txclient.CosmosSignerConfig{Client: s, KeyRef: keyRef, SignerAddress: address}),
-		RPC:       txclient.NewCosmosHTTPClient(txclient.CosmosHTTPConfig{Endpoint: cfg.Node.RESTEndpoint, Transport: transport}),
+		Signer:    cosmosSigner,
+		RPC:       rpc,
 		Confirmer: txclient.NewKeeperConfirmer(keeper),
 	})
-	return OperatorTx{Client: b, Address: address, FeeCap: txclient.Coin{Amount: cfg.Tx.MaxFeeAmount, Denom: cfg.Tx.FeeDenom}}, nil
+	return OperatorTx{Client: b, Address: address, FeeCap: txclient.Coin{Amount: cfg.Tx.MaxFeeAmount, Denom: cfg.Tx.FeeDenom},
+		chainID: cfg.ChainID, tx: cfg.Tx, rpc: rpc, signer: cosmosSigner}, nil
 }
 
 // Submit sends one generated Msg of a V1 operator kind and waits for its
@@ -78,6 +86,10 @@ func (o OperatorTx) Submit(ctx context.Context, kind txclient.Kind, msg proto.Me
 	if err != nil {
 		return txclient.Observation{}, err
 	}
+	return o.submitPayload(ctx, kind, payload)
+}
+
+func (o OperatorTx) submitPayload(ctx context.Context, kind txclient.Kind, payload []byte) (txclient.Observation, error) {
 	digest := codec.HashWithDomain("TRUEOPEN_V1_OPERATOR_MSG_V1", payload)
 	return o.Client.Submit(ctx, txclient.Request{TaskID: "operator-" + hex.EncodeToString(digest[:8]), Kind: kind, Payload: payload, FeeCap: o.FeeCap, MaterialDigest: digest})
 }

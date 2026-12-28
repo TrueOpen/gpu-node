@@ -41,6 +41,16 @@ var (
 	ErrConfirmationTimeout = errors.New("Keeper confirmation timeout")
 )
 
+// UnansweredError ends a Submit whose broadcast got no answer: the chain may
+// have the transaction or not.
+type UnansweredError struct {
+	TxHash string
+	Err    error
+}
+
+func (e *UnansweredError) Error() string { return e.Err.Error() }
+func (e *UnansweredError) Unwrap() error { return e.Err }
+
 type Signer interface {
 	Address(context.Context, Kind) (string, error)
 	Sign(context.Context, SignRequest) ([]byte, error)
@@ -537,6 +547,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			TaskID:          req.TaskID,
 			Kind:            req.Kind,
 			TxHash:          result.TxHash,
+			Code:            result.Code,
 			RejectReason:    result.Log,
 			PayloadDigest:   payloadDigest,
 			AccountSequence: sequence,
@@ -581,6 +592,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		if err != nil {
 			if unanswered {
 				account.hold(sequence, timeout)() // it may still land
+				err = &UnansweredError{TxHash: obs.TxHash, Err: err}
 			}
 			return Observation{}, err
 		}

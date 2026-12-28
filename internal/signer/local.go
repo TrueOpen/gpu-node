@@ -33,6 +33,8 @@ type KeyRef struct {
 type LocalSigner struct {
 	hrp  string
 	keys map[string]*Key
+	// allowBankSend: see OpenOptions.AllowBankSend.
+	allowBankSend bool
 }
 
 // NewLocalSigner decrypts the keystore file for each requested ref. A ref whose
@@ -213,6 +215,11 @@ func (s *LocalSigner) SignCosmosTx(ctx context.Context, req CosmosTxRequest) ([]
 	}
 	if err := validateCosmosTxRequest(req); err != nil {
 		return nil, err
+	}
+	for _, message := range req.Messages {
+		if message.TypeURL == BankSendTypeURL && (s == nil || !s.allowBankSend) {
+			return nil, fmt.Errorf("%w: this signer does not sign transfers", ErrRejected)
+		}
 	}
 	key, id, err := s.keyFor(req.KeyRef, req.ExpectedSignerAddress)
 	if err != nil {
