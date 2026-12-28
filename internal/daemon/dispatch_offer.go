@@ -183,6 +183,9 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 			v.builderSide = true
 			return d.reject(ctx, enq, rec, t, ev.nonce, v)
 		}
+		if v := mediaInputRefusal(inline); v != nil {
+			return d.reject(ctx, enq, rec, t, ev.nonce, v)
+		}
 	}
 	// W3: only a round that passed every check replaces an older one, and
 	// before capacity is judged (M2).

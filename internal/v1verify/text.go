@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -77,15 +78,42 @@ func (c TextComputer) billingCheck(ctx context.Context, in ComputeInput, f Facts
 // service teacher-forces media input.
 var ErrMediaInputUnsupported = errors.New("teacher forcing of an audio or image input is not supported by this node's model service")
 
-// mediaInputMarkers are the OpenAI chat content part types that carry media.
-var mediaInputMarkers = [][]byte{[]byte(`"image_url"`), []byte(`"input_audio"`), []byte(`"audio_url"`), []byte(`"video_url"`),
-	[]byte(`"input_image"`), []byte(`"input_file"`)}
+// textContentParts are the types of the chat content parts that are text.
+var textContentParts = map[string]bool{"text": true, "input_text": true, "output_text": true, "refusal": true, "thinking": true}
 
-// HasMediaInput reports whether a chat order input names media content parts.
+// HasMediaInput reports whether a chat order input has a content part that is
+// not text: an image, audio, a video, a file, or a type this node does not
+// know. Only the messages are looked at: a tool whose parameter is called
+// image_url is no image. Input that is not a chat request has none.
 func HasMediaInput(input []byte) bool {
-	for _, m := range mediaInputMarkers {
-		if bytes.Contains(input, m) {
-			return true
+	var request map[string]json.RawMessage
+	if json.Unmarshal(input, &request) != nil {
+		return false
+	}
+	var messages []map[string]json.RawMessage
+	if json.Unmarshal(request["messages"], &messages) != nil {
+		return false
+	}
+	for _, message := range messages {
+		var parts []json.RawMessage
+		if json.Unmarshal(message["content"], &parts) != nil {
+			continue // a string, null or absent
+		}
+		for _, raw := range parts {
+			var text string
+			if json.Unmarshal(raw, &text) == nil {
+				continue
+			}
+			var part map[string]json.RawMessage
+			if json.Unmarshal(raw, &part) != nil {
+				return true
+			}
+			var kind string
+			if t, ok := part["type"]; ok && (json.Unmarshal(t, &kind) != nil || !textContentParts[kind]) {
+				return true
+			} else if _, isText := part["text"]; !ok && !isText {
+				return true
+			}
 		}
 	}
 	return false

@@ -226,8 +226,20 @@ func TestTextComputerRefusesMediaInput(t *testing.T) {
 			t.Fatalf("media input: %v", err)
 		}
 	}
-	if HasMediaInput([]byte(`{"messages":[{"role":"user","content":"describe image_url please"}]}`)) {
-		t.Fatal("the word in plain text is not a content part")
+	for input, want := range map[string]bool{
+		`{"messages":[{"role":"user","content":"describe image_url please"}]}`:                                                          false,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"a"},"b",{"text":"c"}]},{"role":"assistant","content":null}]}`:    false,
+		`{"messages":[{"role":"user","content":"a"}],"tools":[{"function":{"name":"f","parameters":{"properties":{"image_url":{}}}}}]}`: false,
+		`{"messages":[{"role":"assistant","tool_calls":[{"function":{"name":"f","arguments":"{\"image_url\":\"x\"}"}}]}]}`:              false,
+		`plain text`: false,
+		`{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{}}]}]}`:                                               true,
+		`{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{}}]}]}`:                                                   true,
+		`{"messages":[{"role":"user","content":[{"image_url":{"url":"x"}}]}]}`:                                                             true,
+		`{"messages":[{"role":"user","content":"a"},{"role":"tool","content":[{"type":"text","text":"a"},{"type":"image","image":"x"}]}]}`: true,
+	} {
+		if HasMediaInput([]byte(input)) != want {
+			t.Errorf("HasMediaInput(%s) = %v", input, !want)
+		}
 	}
 }
 
