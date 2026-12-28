@@ -20,7 +20,7 @@ import (
 // descriptorSHA256 pins the exact bytes the bindings were generated from.
 //
 // It is `buf build` (buf v1.71.0, the version wire's contract workflow pins)
-// of TrueOpen/wire pin/recheck at a6ccffc09026, the commit
+// of TrueOpen/wire#106 at e3fe62d61d8f, the commit
 // go.mod pins. It is not a release tag; see proto/CHAIN_BINDINGS.md.
 //
 // Predecessors built with the same toolchain, which is how a digest change can
@@ -28,7 +28,7 @@ import (
 // a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c, and the
 // v0.6.3 release 603bb7e86042 to
 // 5b46a8a041992811e6cf2be799d41bddf12856c03f268382bc72b14dddab18be.
-const descriptorSHA256 = "1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72"
+const descriptorSHA256 = "7b66d99e3f57e3c2c68f09f3af019716286a888197a6b176ca0437f153a23b81"
 
 // nexusFiles are the nexus/v1 contracts Cortex is a client of: the ingress
 // (connect-go) and the audit material plane (C4, connect-go). Their imports

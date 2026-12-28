@@ -455,8 +455,11 @@ type DispatchCompensationClaimState struct {
 	// Frozen from the signed ticket; never read from a later live Session.
 	// Retained unchanged with earliest_submit_height through Query and Genesis.
 	BoundChangeHeight uint64 `protobuf:"varint,18,opt,name=bound_change_height,json=boundChangeHeight,proto3" json:"bound_change_height,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// accept_height of the Worker's signed acceptance; zero when it had none.
+	// Written only while objective_fault_ladder_kinds has DISPATCH_CONTRADICTION.
+	AcceptHeight  uint64 `protobuf:"varint,19,opt,name=accept_height,json=acceptHeight,proto3" json:"accept_height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DispatchCompensationClaimState) Reset() {
@@ -611,6 +614,13 @@ func (x *DispatchCompensationClaimState) GetEarliestSubmitHeight() uint64 {
 func (x *DispatchCompensationClaimState) GetBoundChangeHeight() uint64 {
 	if x != nil {
 		return x.BoundChangeHeight
+	}
+	return 0
+}
+
+func (x *DispatchCompensationClaimState) GetAcceptHeight() uint64 {
+	if x != nil {
+		return x.AcceptHeight
 	}
 	return 0
 }
@@ -1010,7 +1020,7 @@ const file_task_v1_dispatch_state_proto_rawDesc = "" +
 	"#bound_change_height_at_registration\x18\x06 \x01(\x04R\x1fboundChangeHeightAtRegistration\x12+\n" +
 	"\x11registered_height\x18\a \x01(\x04R\x10registeredHeight\x12+\n" +
 	"\x11activation_height\x18\b \x01(\x04R\x10activationHeight\x12.\n" +
-	"\x13order_expire_height\x18\t \x01(\x04R\x11orderExpireHeight\"\x9c\b\n" +
+	"\x13order_expire_height\x18\t \x01(\x04R\x11orderExpireHeight\"\xc1\b\n" +
 	"\x1eDispatchCompensationClaimState\x126\n" +
 	"\x14dispatch_ticket_hash\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\x12\x1d\n" +
 	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12#\n" +
@@ -1032,7 +1042,8 @@ const file_task_v1_dispatch_state_proto_rawDesc = "" +
 	"\x0fresolved_height\x18\x0f \x01(\x04H\x01R\x0eresolvedHeight\x88\x01\x01\x129\n" +
 	"\x19claim_window_close_height\x18\x10 \x01(\x04R\x16claimWindowCloseHeight\x124\n" +
 	"\x16earliest_submit_height\x18\x11 \x01(\x04R\x14earliestSubmitHeight\x12.\n" +
-	"\x13bound_change_height\x18\x12 \x01(\x04R\x11boundChangeHeightB\x17\n" +
+	"\x13bound_change_height\x18\x12 \x01(\x04R\x11boundChangeHeight\x12#\n" +
+	"\raccept_height\x18\x13 \x01(\x04R\facceptHeightB\x17\n" +
 	"\x15_rebutted_by_or_emptyB\x12\n" +
 	"\x10_resolved_height\"\x84\x03\n" +
 	"\x1aDispatchRoundAcceptorState\x12#\n" +

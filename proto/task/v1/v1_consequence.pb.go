@@ -171,6 +171,9 @@ const (
 	PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD PendingCheatResolutionActionV1 = 2
 	// Lift the freeze and execute now. Governance only.
 	PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY PendingCheatResolutionActionV1 = 3
+	// Give a hold or a lock that is about to end one more period. Governance only,
+	// once per effect.
+	PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND PendingCheatResolutionActionV1 = 4
 )
 
 // Enum value maps for PendingCheatResolutionActionV1.
@@ -180,12 +183,14 @@ var (
 		1: "PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL",
 		2: "PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD",
 		3: "PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY",
+		4: "PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND",
 	}
 	PendingCheatResolutionActionV1_value = map[string]int32{
 		"PENDING_CHEAT_RESOLUTION_ACTION_V1_UNSPECIFIED": 0,
 		"PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL":      1,
 		"PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD":        2,
 		"PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY":       3,
+		"PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND":      4,
 	}
 )
 
@@ -227,6 +232,12 @@ const (
 	// Audit material never delivered (WORKER_MATERIAL_EXPIRED): 50%, then 100%
 	// and a tombstone within the rolling window.
 	PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED PendingCheatEffectKindV1 = 2
+	// Two signed outputs of one task.
+	PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION PendingCheatEffectKindV1 = 3
+	// One ticket both accepted and rejected.
+	PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION PendingCheatEffectKindV1 = 4
+	// An accepted order without a result.
+	PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_INFER_TIMEOUT PendingCheatEffectKindV1 = 5
 )
 
 // Enum value maps for PendingCheatEffectKindV1.
@@ -235,11 +246,17 @@ var (
 		0: "PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED",
 		1: "PENDING_CHEAT_EFFECT_KIND_V1_CHEAT",
 		2: "PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED",
+		3: "PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION",
+		4: "PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION",
+		5: "PENDING_CHEAT_EFFECT_KIND_V1_INFER_TIMEOUT",
 	}
 	PendingCheatEffectKindV1_value = map[string]int32{
-		"PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED":      0,
-		"PENDING_CHEAT_EFFECT_KIND_V1_CHEAT":            1,
-		"PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED": 2,
+		"PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED":            0,
+		"PENDING_CHEAT_EFFECT_KIND_V1_CHEAT":                  1,
+		"PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED":       2,
+		"PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION":    3,
+		"PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION": 4,
+		"PENDING_CHEAT_EFFECT_KIND_V1_INFER_TIMEOUT":          5,
 	}
 )
 
@@ -1019,7 +1036,9 @@ type CheatHistoryEntryV1 struct {
 	EffectId uint64                 `protobuf:"varint,1,opt,name=effect_id,json=effectId,proto3" json:"effect_id,omitempty"`
 	Height   uint64                 `protobuf:"varint,2,opt,name=height,proto3" json:"height,omitempty"`
 	// Step of the ladder the cheat was charged at: 1, 2, 3.
-	Tier          uint32 `protobuf:"varint,3,opt,name=tier,proto3" json:"tier,omitempty"`
+	Tier uint32 `protobuf:"varint,3,opt,name=tier,proto3" json:"tier,omitempty"`
+	// UNSPECIFIED in a row written before the field existed: CHEAT.
+	Kind          PendingCheatEffectKindV1 `protobuf:"varint,4,opt,name=kind,proto3,enum=task.v1.PendingCheatEffectKindV1" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1073,6 +1092,13 @@ func (x *CheatHistoryEntryV1) GetTier() uint32 {
 		return x.Tier
 	}
 	return 0
+}
+
+func (x *CheatHistoryEntryV1) GetKind() PendingCheatEffectKindV1 {
+	if x != nil {
+		return x.Kind
+	}
+	return PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED
 }
 
 // MinerCheatHistoryState is a Worker's confirmed cheats inside the rolling
@@ -1723,7 +1749,27 @@ type PendingCheatEffectState struct {
 	ExecutionFailed bool `protobuf:"varint,23,opt,name=execution_failed,json=executionFailed,proto3" json:"execution_failed,omitempty"`
 	// Executing the effect leaves the trigger batch alone: it is neither held nor
 	// forfeited (MATERIAL_EXPIRED under late_unsubmitted_rule 1 only).
-	KeepBatch     bool `protobuf:"varint,24,opt,name=keep_batch,json=keepBatch,proto3" json:"keep_batch,omitempty"`
+	KeepBatch bool `protobuf:"varint,24,opt,name=keep_batch,json=keepBatch,proto3" json:"keep_batch,omitempty"`
+	// Fields 26-32 are written only while withdraw_hold_max_blocks is positive.
+	// Slash fixed at confirmation. Taking back a paid trigger batch comes on top.
+	FixedAmount *v1.Amount `protobuf:"bytes,26,opt,name=fixed_amount,json=fixedAmount,proto3" json:"fixed_amount,omitempty"`
+	// Height the hold, freeze or failed execution began, and who set a hold.
+	WaitingSinceHeight uint64 `protobuf:"varint,27,opt,name=waiting_since_height,json=waitingSinceHeight,proto3" json:"waiting_since_height,omitempty"`
+	HeldByAddress      string `protobuf:"bytes,28,opt,name=held_by_address,json=heldByAddress,proto3" json:"held_by_address,omitempty"`
+	// A hold can be set once, and extended once.
+	HoldUsed bool `protobuf:"varint,29,opt,name=hold_used,json=holdUsed,proto3" json:"hold_used,omitempty"`
+	Extended bool `protobuf:"varint,30,opt,name=extended,proto3" json:"extended,omitempty"`
+	// The effect no longer holds more of the bond than fixed_amount.
+	LockReduced bool `protobuf:"varint,31,opt,name=lock_reduced,json=lockReduced,proto3" json:"lock_reduced,omitempty"`
+	// The effect holds nothing any more and waits for governance.
+	LockReleased bool `protobuf:"varint,32,opt,name=lock_released,json=lockReleased,proto3" json:"lock_released,omitempty"`
+	// UTC day whose reward the fault costs; zero when it is not known, and then no
+	// reward is taken. Only for the kinds 3-5.
+	RewardDay uint64 `protobuf:"varint,33,opt,name=reward_day,json=rewardDay,proto3" json:"reward_day,omitempty"`
+	// A height the act is not older than, zero when it is not known. Two effects of one
+	// step belong to the same offence when the act of the later one is not later than
+	// the confirmation of the earlier one. The bond pays for an offence once.
+	ActHeight     uint64 `protobuf:"varint,34,opt,name=act_height,json=actHeight,proto3" json:"act_height,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1924,6 +1970,69 @@ func (x *PendingCheatEffectState) GetKeepBatch() bool {
 		return x.KeepBatch
 	}
 	return false
+}
+
+func (x *PendingCheatEffectState) GetFixedAmount() *v1.Amount {
+	if x != nil {
+		return x.FixedAmount
+	}
+	return nil
+}
+
+func (x *PendingCheatEffectState) GetWaitingSinceHeight() uint64 {
+	if x != nil {
+		return x.WaitingSinceHeight
+	}
+	return 0
+}
+
+func (x *PendingCheatEffectState) GetHeldByAddress() string {
+	if x != nil {
+		return x.HeldByAddress
+	}
+	return ""
+}
+
+func (x *PendingCheatEffectState) GetHoldUsed() bool {
+	if x != nil {
+		return x.HoldUsed
+	}
+	return false
+}
+
+func (x *PendingCheatEffectState) GetExtended() bool {
+	if x != nil {
+		return x.Extended
+	}
+	return false
+}
+
+func (x *PendingCheatEffectState) GetLockReduced() bool {
+	if x != nil {
+		return x.LockReduced
+	}
+	return false
+}
+
+func (x *PendingCheatEffectState) GetLockReleased() bool {
+	if x != nil {
+		return x.LockReleased
+	}
+	return false
+}
+
+func (x *PendingCheatEffectState) GetRewardDay() uint64 {
+	if x != nil {
+		return x.RewardDay
+	}
+	return 0
+}
+
+func (x *PendingCheatEffectState) GetActHeight() uint64 {
+	if x != nil {
+		return x.ActHeight
+	}
+	return 0
 }
 
 // V1PenaltySummaryPruneState schedules the removal of one Hub V1 penalty
@@ -4685,11 +4794,12 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\bconsumed\x18\x06 \x01(\bR\bconsumed\"\x80\x01\n" +
 	"\x15MinerSporadicHitState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x125\n" +
-	"\x04hits\x18\x02 \x03(\v2\x1b.task.v1.SporadicHitEntryV1B\x04\xc8\xde\x1f\x00R\x04hits\"^\n" +
+	"\x04hits\x18\x02 \x03(\v2\x1b.task.v1.SporadicHitEntryV1B\x04\xc8\xde\x1f\x00R\x04hits\"\x95\x01\n" +
 	"\x13CheatHistoryEntryV1\x12\x1b\n" +
 	"\teffect_id\x18\x01 \x01(\x04R\beffectId\x12\x16\n" +
 	"\x06height\x18\x02 \x01(\x04R\x06height\x12\x12\n" +
-	"\x04tier\x18\x03 \x01(\rR\x04tier\"\x88\x01\n" +
+	"\x04tier\x18\x03 \x01(\rR\x04tier\x125\n" +
+	"\x04kind\x18\x04 \x01(\x0e2!.task.v1.PendingCheatEffectKindV1R\x04kind\"\x88\x01\n" +
 	"\x16MinerCheatHistoryState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12<\n" +
 	"\aentries\x18\x02 \x03(\v2\x1c.task.v1.CheatHistoryEntryV1B\x04\xc8\xde\x1f\x00R\aentries\"\x84\x01\n" +
@@ -4742,7 +4852,7 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\x12watch_sample_count\x18\x06 \x01(\rR\x10watchSampleCount\x12&\n" +
 	"\x0fwatch_bad_count\x18\a \x01(\rR\rwatchBadCount\x122\n" +
 	"\x15forced_pass_unclaimed\x18\b \x01(\rR\x13forcedPassUnclaimed\x12,\n" +
-	"\x12batch_start_height\x18\t \x01(\x04R\x10batchStartHeight\"\xc9\b\n" +
+	"\x12batch_start_height\x18\t \x01(\x04R\x10batchStartHeight\"\xb2\v\n" +
 	"\x17PendingCheatEffectState\x12\x1b\n" +
 	"\teffect_id\x18\x01 \x01(\x04R\beffectId\x120\n" +
 	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12\x1f\n" +
@@ -4772,7 +4882,18 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\x0ebrake_released\x18\x16 \x01(\bR\rbrakeReleased\x12)\n" +
 	"\x10execution_failed\x18\x17 \x01(\bR\x0fexecutionFailed\x12\x1d\n" +
 	"\n" +
-	"keep_batch\x18\x18 \x01(\bR\tkeepBatch\"^\n" +
+	"keep_batch\x18\x18 \x01(\bR\tkeepBatch\x124\n" +
+	"\ffixed_amount\x18\x1a \x01(\v2\x11.shared.v1.AmountR\vfixedAmount\x120\n" +
+	"\x14waiting_since_height\x18\x1b \x01(\x04R\x12waitingSinceHeight\x12@\n" +
+	"\x0fheld_by_address\x18\x1c \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rheldByAddress\x12\x1b\n" +
+	"\thold_used\x18\x1d \x01(\bR\bholdUsed\x12\x1a\n" +
+	"\bextended\x18\x1e \x01(\bR\bextended\x12!\n" +
+	"\flock_reduced\x18\x1f \x01(\bR\vlockReduced\x12#\n" +
+	"\rlock_released\x18  \x01(\bR\flockReleased\x12\x1d\n" +
+	"\n" +
+	"reward_day\x18! \x01(\x04R\trewardDay\x12\x1d\n" +
+	"\n" +
+	"act_height\x18\" \x01(\x04R\tactHeight\"^\n" +
 	"\x1aV1PenaltySummaryPruneState\x12\x1d\n" +
 	"\n" +
 	"due_height\x18\x01 \x01(\x04R\tdueHeight\x12!\n" +
@@ -5014,16 +5135,20 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"/MATERIAL_DISPUTE_OUTCOME_V1_INFRA_OUTAGE_EXTEND\x10\x01\x127\n" +
 	"3MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_CORRUPT_REUPLOAD\x10\x02\x129\n" +
 	"5MATERIAL_DISPUTE_OUTCOME_V1_OBJECT_VALID_FALSE_REPORT\x10\x03\x126\n" +
-	"2MATERIAL_DISPUTE_OUTCOME_V1_SECOND_CORRUPT_EXPIRED\x10\x04*\xde\x01\n" +
+	"2MATERIAL_DISPUTE_OUTCOME_V1_SECOND_CORRUPT_EXPIRED\x10\x04*\x8d\x02\n" +
 	"\x1ePendingCheatResolutionActionV1\x122\n" +
 	".PENDING_CHEAT_RESOLUTION_ACTION_V1_UNSPECIFIED\x10\x00\x12-\n" +
 	")PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL\x10\x01\x12+\n" +
 	"'PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD\x10\x02\x12,\n" +
-	"(PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY\x10\x03*\xa3\x01\n" +
+	"(PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY\x10\x03\x12-\n" +
+	")PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND\x10\x04*\xc2\x02\n" +
 	"\x18PendingCheatEffectKindV1\x12,\n" +
 	"(PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"PENDING_CHEAT_EFFECT_KIND_V1_CHEAT\x10\x01\x121\n" +
-	"-PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED\x10\x02*\x9c\x01\n" +
+	"-PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED\x10\x02\x124\n" +
+	"0PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION\x10\x03\x127\n" +
+	"3PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION\x10\x04\x12.\n" +
+	"*PENDING_CHEAT_EFFECT_KIND_V1_INFER_TIMEOUT\x10\x05*\x9c\x01\n" +
 	"\x11EscalationPhaseV1\x12#\n" +
 	"\x1fESCALATION_PHASE_V1_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bESCALATION_PHASE_V1_NATURAL\x10\x01\x12\"\n" +
@@ -5122,58 +5247,60 @@ var file_task_v1_v1_consequence_proto_depIdxs = []int32{
 	6,  // 1: task.v1.MaterialLockState.sources_open_reason:type_name -> task.v1.V1MaterialSourcesOpenReasonV1
 	4,  // 2: task.v1.MinerEscalationState.phase:type_name -> task.v1.EscalationPhaseV1
 	9,  // 3: task.v1.MinerSporadicHitState.hits:type_name -> task.v1.SporadicHitEntryV1
-	11, // 4: task.v1.MinerCheatHistoryState.entries:type_name -> task.v1.CheatHistoryEntryV1
-	13, // 5: task.v1.WorkerV1LateLedgerState.late_periods:type_name -> task.v1.V1LatePeriodEntryV1
-	14, // 6: task.v1.WorkerV1LateLedgerState.unsubmitted:type_name -> task.v1.V1UnsubmittedEntryV1
-	54, // 7: task.v1.PendingCheatEffectState.unpaid_routing_fee:type_name -> shared.v1.Amount
-	54, // 8: task.v1.PendingCheatEffectState.unpaid_gas_reimbursements:type_name -> shared.v1.Amount
-	3,  // 9: task.v1.PendingCheatEffectState.effect_kind:type_name -> task.v1.PendingCheatEffectKindV1
-	54, // 10: task.v1.WorkerPeriodAuditSubsidyState.pool_subsidy_paid:type_name -> shared.v1.Amount
-	54, // 11: task.v1.WorkerPeriodAuditSubsidyState.pool_subsidy_reimbursed:type_name -> shared.v1.Amount
-	28, // 12: task.v1.V1ConsequenceGenesisState.seq:type_name -> task.v1.V1ConsequenceSeqState
-	7,  // 13: task.v1.V1ConsequenceGenesisState.material_locks:type_name -> task.v1.MaterialLockState
-	19, // 14: task.v1.V1ConsequenceGenesisState.pending_cheat_effects:type_name -> task.v1.PendingCheatEffectState
-	8,  // 15: task.v1.V1ConsequenceGenesisState.miner_escalations:type_name -> task.v1.MinerEscalationState
-	10, // 16: task.v1.V1ConsequenceGenesisState.miner_sporadic_hits:type_name -> task.v1.MinerSporadicHitState
-	12, // 17: task.v1.V1ConsequenceGenesisState.miner_cheat_histories:type_name -> task.v1.MinerCheatHistoryState
-	15, // 18: task.v1.V1ConsequenceGenesisState.worker_v1_late_ledgers:type_name -> task.v1.WorkerV1LateLedgerState
-	16, // 19: task.v1.V1ConsequenceGenesisState.miner_model_gray_windows:type_name -> task.v1.MinerModelGrayWindowState
-	17, // 20: task.v1.V1ConsequenceGenesisState.miner_gray_reviews:type_name -> task.v1.MinerGrayReviewState
-	18, // 21: task.v1.V1ConsequenceGenesisState.miner_gray_watches:type_name -> task.v1.MinerGrayWatchState
-	25, // 22: task.v1.V1ConsequenceGenesisState.probe_batch_roots:type_name -> task.v1.ProbeBatchRootState
-	26, // 23: task.v1.V1ConsequenceGenesisState.probe_used_salts:type_name -> task.v1.ProbeUsedSaltState
-	24, // 24: task.v1.V1ConsequenceGenesisState.worker_period_audit_subsidies:type_name -> task.v1.WorkerPeriodAuditSubsidyState
-	27, // 25: task.v1.V1ConsequenceGenesisState.miner_v1_jails:type_name -> task.v1.MinerV1JailState
-	29, // 26: task.v1.V1ConsequenceGenesisState.material_dispute_counts:type_name -> task.v1.V1MaterialDisputeCountState
-	20, // 27: task.v1.V1ConsequenceGenesisState.penalty_summary_prunes:type_name -> task.v1.V1PenaltySummaryPruneState
-	21, // 28: task.v1.V1ConsequenceGenesisState.deadline_retries:type_name -> task.v1.V1DeadlineRetryState
-	23, // 29: task.v1.V1ConsequenceGenesisState.batch_prunes:type_name -> task.v1.V1BatchPruneState
-	22, // 30: task.v1.V1ConsequenceGenesisState.miner_v1_gates:type_name -> task.v1.MinerV1GateState
-	55, // 31: task.v1.V1ConsequenceGenesisState.v1_panel:type_name -> task.v1.V1PanelGenesisState
-	56, // 32: task.v1.V1ConsequenceGenesisState.v1_probe:type_name -> task.v1.V1ProbeGenesisState
-	6,  // 33: task.v1.EventV1MaterialSourcesOpened.reason:type_name -> task.v1.V1MaterialSourcesOpenReasonV1
-	5,  // 34: task.v1.EventV1MaterialWindowExpired.expired_phase:type_name -> task.v1.V1MaterialPhaseV1
-	1,  // 35: task.v1.EventV1MaterialDisputeResolved.outcome:type_name -> task.v1.MaterialDisputeOutcomeV1
-	54, // 36: task.v1.EventV1LateSubmissionCharged.slashed:type_name -> shared.v1.Amount
-	3,  // 37: task.v1.EventPendingCheatConfirmed.effect_kind:type_name -> task.v1.PendingCheatEffectKindV1
-	2,  // 38: task.v1.EventPendingCheatResolved.action:type_name -> task.v1.PendingCheatResolutionActionV1
-	54, // 39: task.v1.EventPendingCheatExecuted.slash_base:type_name -> shared.v1.Amount
-	54, // 40: task.v1.EventPendingCheatExecuted.slash_requested:type_name -> shared.v1.Amount
-	54, // 41: task.v1.EventPendingCheatExecuted.slash_applied:type_name -> shared.v1.Amount
-	54, // 42: task.v1.EventPendingCheatExecuted.batch_forfeited:type_name -> shared.v1.Amount
-	54, // 43: task.v1.EventPendingCheatExecuted.batch_clawed_back:type_name -> shared.v1.Amount
-	54, // 44: task.v1.EventPendingCheatExecuted.paid_to_routing_and_gas:type_name -> shared.v1.Amount
-	54, // 45: task.v1.EventPendingCheatExecuted.paid_to_audit_pool:type_name -> shared.v1.Amount
-	54, // 46: task.v1.EventPendingCheatExecuted.paid_to_security_fund:type_name -> shared.v1.Amount
-	54, // 47: task.v1.EventWorkerBatchPublishing.worker_due:type_name -> shared.v1.Amount
-	0,  // 48: task.v1.EventProbeTaskRevealed.probe_kind:type_name -> task.v1.ProbeKindV1
-	57, // 49: task.v1.EventProbeTaskRevealed.conclusion:type_name -> task.v1.AuditConclusionV1
-	0,  // 50: task.v1.EventProbeBatchDeclared.probe_kind:type_name -> task.v1.ProbeKindV1
-	51, // [51:51] is the sub-list for method output_type
-	51, // [51:51] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	3,  // 4: task.v1.CheatHistoryEntryV1.kind:type_name -> task.v1.PendingCheatEffectKindV1
+	11, // 5: task.v1.MinerCheatHistoryState.entries:type_name -> task.v1.CheatHistoryEntryV1
+	13, // 6: task.v1.WorkerV1LateLedgerState.late_periods:type_name -> task.v1.V1LatePeriodEntryV1
+	14, // 7: task.v1.WorkerV1LateLedgerState.unsubmitted:type_name -> task.v1.V1UnsubmittedEntryV1
+	54, // 8: task.v1.PendingCheatEffectState.unpaid_routing_fee:type_name -> shared.v1.Amount
+	54, // 9: task.v1.PendingCheatEffectState.unpaid_gas_reimbursements:type_name -> shared.v1.Amount
+	3,  // 10: task.v1.PendingCheatEffectState.effect_kind:type_name -> task.v1.PendingCheatEffectKindV1
+	54, // 11: task.v1.PendingCheatEffectState.fixed_amount:type_name -> shared.v1.Amount
+	54, // 12: task.v1.WorkerPeriodAuditSubsidyState.pool_subsidy_paid:type_name -> shared.v1.Amount
+	54, // 13: task.v1.WorkerPeriodAuditSubsidyState.pool_subsidy_reimbursed:type_name -> shared.v1.Amount
+	28, // 14: task.v1.V1ConsequenceGenesisState.seq:type_name -> task.v1.V1ConsequenceSeqState
+	7,  // 15: task.v1.V1ConsequenceGenesisState.material_locks:type_name -> task.v1.MaterialLockState
+	19, // 16: task.v1.V1ConsequenceGenesisState.pending_cheat_effects:type_name -> task.v1.PendingCheatEffectState
+	8,  // 17: task.v1.V1ConsequenceGenesisState.miner_escalations:type_name -> task.v1.MinerEscalationState
+	10, // 18: task.v1.V1ConsequenceGenesisState.miner_sporadic_hits:type_name -> task.v1.MinerSporadicHitState
+	12, // 19: task.v1.V1ConsequenceGenesisState.miner_cheat_histories:type_name -> task.v1.MinerCheatHistoryState
+	15, // 20: task.v1.V1ConsequenceGenesisState.worker_v1_late_ledgers:type_name -> task.v1.WorkerV1LateLedgerState
+	16, // 21: task.v1.V1ConsequenceGenesisState.miner_model_gray_windows:type_name -> task.v1.MinerModelGrayWindowState
+	17, // 22: task.v1.V1ConsequenceGenesisState.miner_gray_reviews:type_name -> task.v1.MinerGrayReviewState
+	18, // 23: task.v1.V1ConsequenceGenesisState.miner_gray_watches:type_name -> task.v1.MinerGrayWatchState
+	25, // 24: task.v1.V1ConsequenceGenesisState.probe_batch_roots:type_name -> task.v1.ProbeBatchRootState
+	26, // 25: task.v1.V1ConsequenceGenesisState.probe_used_salts:type_name -> task.v1.ProbeUsedSaltState
+	24, // 26: task.v1.V1ConsequenceGenesisState.worker_period_audit_subsidies:type_name -> task.v1.WorkerPeriodAuditSubsidyState
+	27, // 27: task.v1.V1ConsequenceGenesisState.miner_v1_jails:type_name -> task.v1.MinerV1JailState
+	29, // 28: task.v1.V1ConsequenceGenesisState.material_dispute_counts:type_name -> task.v1.V1MaterialDisputeCountState
+	20, // 29: task.v1.V1ConsequenceGenesisState.penalty_summary_prunes:type_name -> task.v1.V1PenaltySummaryPruneState
+	21, // 30: task.v1.V1ConsequenceGenesisState.deadline_retries:type_name -> task.v1.V1DeadlineRetryState
+	23, // 31: task.v1.V1ConsequenceGenesisState.batch_prunes:type_name -> task.v1.V1BatchPruneState
+	22, // 32: task.v1.V1ConsequenceGenesisState.miner_v1_gates:type_name -> task.v1.MinerV1GateState
+	55, // 33: task.v1.V1ConsequenceGenesisState.v1_panel:type_name -> task.v1.V1PanelGenesisState
+	56, // 34: task.v1.V1ConsequenceGenesisState.v1_probe:type_name -> task.v1.V1ProbeGenesisState
+	6,  // 35: task.v1.EventV1MaterialSourcesOpened.reason:type_name -> task.v1.V1MaterialSourcesOpenReasonV1
+	5,  // 36: task.v1.EventV1MaterialWindowExpired.expired_phase:type_name -> task.v1.V1MaterialPhaseV1
+	1,  // 37: task.v1.EventV1MaterialDisputeResolved.outcome:type_name -> task.v1.MaterialDisputeOutcomeV1
+	54, // 38: task.v1.EventV1LateSubmissionCharged.slashed:type_name -> shared.v1.Amount
+	3,  // 39: task.v1.EventPendingCheatConfirmed.effect_kind:type_name -> task.v1.PendingCheatEffectKindV1
+	2,  // 40: task.v1.EventPendingCheatResolved.action:type_name -> task.v1.PendingCheatResolutionActionV1
+	54, // 41: task.v1.EventPendingCheatExecuted.slash_base:type_name -> shared.v1.Amount
+	54, // 42: task.v1.EventPendingCheatExecuted.slash_requested:type_name -> shared.v1.Amount
+	54, // 43: task.v1.EventPendingCheatExecuted.slash_applied:type_name -> shared.v1.Amount
+	54, // 44: task.v1.EventPendingCheatExecuted.batch_forfeited:type_name -> shared.v1.Amount
+	54, // 45: task.v1.EventPendingCheatExecuted.batch_clawed_back:type_name -> shared.v1.Amount
+	54, // 46: task.v1.EventPendingCheatExecuted.paid_to_routing_and_gas:type_name -> shared.v1.Amount
+	54, // 47: task.v1.EventPendingCheatExecuted.paid_to_audit_pool:type_name -> shared.v1.Amount
+	54, // 48: task.v1.EventPendingCheatExecuted.paid_to_security_fund:type_name -> shared.v1.Amount
+	54, // 49: task.v1.EventWorkerBatchPublishing.worker_due:type_name -> shared.v1.Amount
+	0,  // 50: task.v1.EventProbeTaskRevealed.probe_kind:type_name -> task.v1.ProbeKindV1
+	57, // 51: task.v1.EventProbeTaskRevealed.conclusion:type_name -> task.v1.AuditConclusionV1
+	0,  // 52: task.v1.EventProbeBatchDeclared.probe_kind:type_name -> task.v1.ProbeKindV1
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_v1_consequence_proto_init() }

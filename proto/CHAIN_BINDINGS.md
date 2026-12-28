@@ -3,12 +3,10 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire `pin/recheck` at
-`a6ccffc09026`, which has the input attestation fields (wire #109), the
-receipts that wait for the recording Builder (wire #113) and the audits of
-unpaid orders (wire #114). go.mod pins the same
-commit; it is not a release tag.
+`7b66d99e3f57e3c2c68f09f3af019716286a888197a6b176ca0437f153a23b81`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire#106 at `e3fe62d61d8f`, which is
+`release/v0.7-usdc` with the field that says how a replaced service key ended.
+go.mod pins the same commit; it is not a release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 

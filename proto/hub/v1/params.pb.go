@@ -258,8 +258,13 @@ type EconomicsParamsV1 struct {
 	// Intended genesis value 2592000 (30 days): long enough that one deposit cannot
 	// be reused for a series of registrations.
 	ModelDepositHoldSeconds uint64 `protobuf:"varint,6,opt,name=model_deposit_hold_seconds,json=modelDepositHoldSeconds,proto3" json:"model_deposit_hold_seconds,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Most the treasury refunds per UTC day for fees charged above a channel quota that
+	// could not be read. It counts neither as a MsgTreasurySpend nor against
+	// treasury_annual_spend_cap; what is over it waits for the next day. Zero refunds
+	// nothing. Framed in the params hash only when set.
+	OverchargeRefundDailyCap *v1.Amount `protobuf:"bytes,7,opt,name=overcharge_refund_daily_cap,json=overchargeRefundDailyCap,proto3" json:"overcharge_refund_daily_cap,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *EconomicsParamsV1) Reset() {
@@ -332,6 +337,13 @@ func (x *EconomicsParamsV1) GetModelDepositHoldSeconds() uint64 {
 		return x.ModelDepositHoldSeconds
 	}
 	return 0
+}
+
+func (x *EconomicsParamsV1) GetOverchargeRefundDailyCap() *v1.Amount {
+	if x != nil {
+		return x.OverchargeRefundDailyCap
+	}
+	return nil
 }
 
 // HubParamsMetaState is the authoritative Hub params version pointer. It is a
@@ -2592,14 +2604,15 @@ const file_hub_v1_params_proto_rawDesc = "" +
 	"\x05model\x18\x10 \x01(\v2\x15.hub.v1.ModelParamsV1B\x04\xc8\xde\x1f\x00R\x05model\x12M\n" +
 	"\x0fdispatch_weight\x18\x11 \x01(\v2\x1e.hub.v1.DispatchWeightParamsV1B\x04\xc8\xde\x1f\x00R\x0edispatchWeight\x127\n" +
 	"\teconomics\x18\x12 \x01(\v2\x19.hub.v1.EconomicsParamsV1R\teconomics\x12I\n" +
-	"\"max_end_block_step_failure_seconds\x18\x13 \x01(\x04R\x1dmaxEndBlockStepFailureSeconds:#\xe8\xa0\x1f\x01\x8a\xe7\xb0*\x1atrueopen/x/hub/HubParamsV2\"\xd6\x03\n" +
+	"\"max_end_block_step_failure_seconds\x18\x13 \x01(\x04R\x1dmaxEndBlockStepFailureSeconds:#\xe8\xa0\x1f\x01\x8a\xe7\xb0*\x1atrueopen/x/hub/HubParamsV2\"\xa8\x04\n" +
 	"\x11EconomicsParamsV1\x12:\n" +
 	"\x19service_unbonding_seconds\x18\x01 \x01(\x04R\x17serviceUnbondingSeconds\x12U\n" +
 	"\x1amodel_registration_deposit\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x18modelRegistrationDeposit\x12R\n" +
 	"\x19treasury_annual_spend_cap\x18\x03 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x16treasuryAnnualSpendCap\x12V\n" +
 	"\x1btreasury_large_spend_amount\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x18treasuryLargeSpendAmount\x12?\n" +
 	"\x1crole_fault_retention_seconds\x18\x05 \x01(\x04R\x19roleFaultRetentionSeconds\x12;\n" +
-	"\x1amodel_deposit_hold_seconds\x18\x06 \x01(\x04R\x17modelDepositHoldSeconds:\x04\xe8\xa0\x1f\x01\"\x8f\x01\n" +
+	"\x1amodel_deposit_hold_seconds\x18\x06 \x01(\x04R\x17modelDepositHoldSeconds\x12P\n" +
+	"\x1bovercharge_refund_daily_cap\x18\a \x01(\v2\x11.shared.v1.AmountR\x18overchargeRefundDailyCap:\x04\xe8\xa0\x1f\x01\"\x8f\x01\n" +
 	"\x12HubParamsMetaState\x12%\n" +
 	"\x0eparams_version\x18\x01 \x01(\x04R\rparamsVersion\x12%\n" +
 	"\vparams_hash\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\n" +
@@ -2870,29 +2883,30 @@ var file_hub_v1_params_proto_depIdxs = []int32{
 	20, // 17: hub.v1.EconomicsParamsV1.model_registration_deposit:type_name -> shared.v1.Amount
 	20, // 18: hub.v1.EconomicsParamsV1.treasury_annual_spend_cap:type_name -> shared.v1.Amount
 	20, // 19: hub.v1.EconomicsParamsV1.treasury_large_spend_amount:type_name -> shared.v1.Amount
-	21, // 20: hub.v1.ModelParamsV1.supported_tool_call_parsers:type_name -> shared.v1.ParserRefV1
-	21, // 21: hub.v1.ModelParamsV1.supported_reasoning_parsers:type_name -> shared.v1.ParserRefV1
-	20, // 22: hub.v1.ServiceParamsV1.service_bond_min_initial:type_name -> shared.v1.Amount
-	20, // 23: hub.v1.ServiceParamsV1.min_task_liability:type_name -> shared.v1.Amount
-	8,  // 24: hub.v1.ServiceParamsV1.worker_bond_floor_by_tier:type_name -> hub.v1.WorkerBondFloorV1
-	20, // 25: hub.v1.WorkerBondFloorV1.min_bond:type_name -> shared.v1.Amount
-	20, // 26: hub.v1.RewardParamsV1.order_value_bucket_boundaries:type_name -> shared.v1.Amount
-	20, // 27: hub.v1.RewardParamsV1.p30_bootstrap_order_value_floor:type_name -> shared.v1.Amount
-	20, // 28: hub.v1.RewardParamsV1.min_claim_amount:type_name -> shared.v1.Amount
-	20, // 29: hub.v1.TreasuryParamsV1.model_profile_registration_fee:type_name -> shared.v1.Amount
-	20, // 30: hub.v1.TreasuryParamsV1.profile_version_update_fee:type_name -> shared.v1.Amount
-	20, // 31: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_proposal:type_name -> shared.v1.Amount
-	20, // 32: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_epoch:type_name -> shared.v1.Amount
-	20, // 33: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_recipient:type_name -> shared.v1.Amount
-	20, // 34: hub.v1.Phase0ParamsV1.epoch_block_reward:type_name -> shared.v1.Amount
-	20, // 35: hub.v1.BridgeParamsV1.bridge_limit_hard_max:type_name -> shared.v1.Amount
-	20, // 36: hub.v1.BridgeParamsV1.initial_inbound_limit_per_epoch:type_name -> shared.v1.Amount
-	20, // 37: hub.v1.BridgeParamsV1.initial_outbound_limit_per_epoch:type_name -> shared.v1.Amount
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	20, // 20: hub.v1.EconomicsParamsV1.overcharge_refund_daily_cap:type_name -> shared.v1.Amount
+	21, // 21: hub.v1.ModelParamsV1.supported_tool_call_parsers:type_name -> shared.v1.ParserRefV1
+	21, // 22: hub.v1.ModelParamsV1.supported_reasoning_parsers:type_name -> shared.v1.ParserRefV1
+	20, // 23: hub.v1.ServiceParamsV1.service_bond_min_initial:type_name -> shared.v1.Amount
+	20, // 24: hub.v1.ServiceParamsV1.min_task_liability:type_name -> shared.v1.Amount
+	8,  // 25: hub.v1.ServiceParamsV1.worker_bond_floor_by_tier:type_name -> hub.v1.WorkerBondFloorV1
+	20, // 26: hub.v1.WorkerBondFloorV1.min_bond:type_name -> shared.v1.Amount
+	20, // 27: hub.v1.RewardParamsV1.order_value_bucket_boundaries:type_name -> shared.v1.Amount
+	20, // 28: hub.v1.RewardParamsV1.p30_bootstrap_order_value_floor:type_name -> shared.v1.Amount
+	20, // 29: hub.v1.RewardParamsV1.min_claim_amount:type_name -> shared.v1.Amount
+	20, // 30: hub.v1.TreasuryParamsV1.model_profile_registration_fee:type_name -> shared.v1.Amount
+	20, // 31: hub.v1.TreasuryParamsV1.profile_version_update_fee:type_name -> shared.v1.Amount
+	20, // 32: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_proposal:type_name -> shared.v1.Amount
+	20, // 33: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_epoch:type_name -> shared.v1.Amount
+	20, // 34: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_recipient:type_name -> shared.v1.Amount
+	20, // 35: hub.v1.Phase0ParamsV1.epoch_block_reward:type_name -> shared.v1.Amount
+	20, // 36: hub.v1.BridgeParamsV1.bridge_limit_hard_max:type_name -> shared.v1.Amount
+	20, // 37: hub.v1.BridgeParamsV1.initial_inbound_limit_per_epoch:type_name -> shared.v1.Amount
+	20, // 38: hub.v1.BridgeParamsV1.initial_outbound_limit_per_epoch:type_name -> shared.v1.Amount
+	39, // [39:39] is the sub-list for method output_type
+	39, // [39:39] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_params_proto_init() }
