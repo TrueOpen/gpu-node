@@ -21,27 +21,18 @@ func TestVariantNumbersMatchGeneratedDescriptor(t *testing.T) {
 		"record_result": variantRecordResult, "open_verify": variantOpenVerify,
 		"verifier_handraise": variantVerifierHandraise, "verifier_assignment": variantVerifierAssignment,
 		"verify_result_submitted": variantVerifyResultSubmitted, "ack": variantAck, "keepalive": variantKeepalive,
+		"dispatch_record": variantDispatchRecord, "input_pending": variantInputPending,
 	}
-	// dispatch_record comes only on a stream whose request declared it, and
-	// input_pending goes only on one whose response declared it. This side uses
-	// neither, so they have no variant here.
-	undeclared := map[protoreflect.Name]protoreflect.FieldNumber{"dispatch_record": 23, "input_pending": 24}
 	fields := frameOneof.Fields()
-	if fields.Len() != len(want)+len(undeclared) {
-		t.Fatalf("oneof has %d variants, pinned %d", fields.Len(), len(want)+len(undeclared))
+	if fields.Len() != len(want) {
+		t.Fatalf("oneof has %d variants, pinned %d", fields.Len(), len(want))
 	}
 	for i := 0; i < fields.Len(); i++ {
 		f := fields.Get(i)
-		if number, ok := undeclared[f.Name()]; ok {
-			if f.Number() != number {
-				t.Fatalf("%s is field %d, pinned %d", f.Name(), f.Number(), number)
-			}
-			continue
-		}
 		if want[f.Name()] != variant(f.Number()) {
 			t.Fatalf("%s is field %d, pinned %d", f.Name(), f.Number(), want[f.Name()])
 		}
-		if v := variant(f.Number()); v != variantBinding && v != variantAck && v != variantKeepalive {
+		if v := variant(f.Number()); v != variantBinding && v != variantAck && v != variantKeepalive && v != variantDispatchRecord {
 			if variant(f.Number()).fromCortex() == variant(f.Number()).fromBuilder() {
 				t.Fatalf("%s must belong to exactly one direction", f.Name())
 			}

@@ -5,8 +5,10 @@
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
 `b7b049279fd0ff158b3986dff46afd0748f5ead3e31ff527c12f895542f1b5b9`) is the
 `buf build` (buf v1.71.0) of TrueOpen/wire `integration/mainnet-economics` at
-`877b9c9bfa01`, which has the bond the chain counts at admission (wire #115).
-go.mod pins the same commit; it is not a release tag.
+`877b9c9bfa01`, which has the input attestation fields (wire #109), the
+receipts that wait for the recording Builder (wire #113) and the bond the chain
+counts at admission (wire #115). go.mod pins the same commit; it is not a
+release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 

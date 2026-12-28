@@ -111,7 +111,7 @@ func newDispatchPlane(cfg config.Config, rt *daemon.Runtime, runner *daemon.Task
 		return nil, err
 	}
 	return daemon.NewDispatchPlane(context.Background(), daemon.DispatchPlaneConfig{
-		Streams: rt.Dispatch, Runner: runner, Evidence: ev, Store: rt.Store,
+		Streams: rt.Dispatch, Runner: runner, Evidence: ev, Store: rt.Store, TrashGrace: cfg.Artifacts.SweepGracePeriod,
 		ChainID: cfg.ChainID, Operator: cfg.LocalIdentity.OperatorAddress, FeeDenom: cfg.Tx.FeeDenom,
 		Profiles: profiles, Dispatch: cfg.Dispatch, Capacity: capacity, FinishingCapacity: finishingCapacity(cfg),
 		Local: rt.HandraiseLocal(), Anchor: daemon.AnchorProberOf(rt.Dependencies.Model), AnchorAdmission: rt.AnchorAdmission(), ChainPause: pause,

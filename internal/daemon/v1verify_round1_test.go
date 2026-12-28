@@ -213,6 +213,38 @@ func TestV1TransactionsAreNotSerialisedWithSharedSequences(t *testing.T) {
 	wg.Wait()
 }
 
+// brokeSigner refuses the reports, which the chain wants a fee for its signer cannot pay, and takes
+// everything else free. Like the Broadcaster it waits out such a refusal unless the caller retries.
+type brokeSigner struct{}
+
+func (brokeSigner) Submit(ctx context.Context, req txclient.Request) (txclient.Observation, error) {
+	if req.Kind != txclient.MsgReportDataUnavailable {
+		return txclient.Observation{Accepted: true}, nil
+	}
+	if !req.CallerRetries {
+		<-ctx.Done()
+		return txclient.Observation{}, ctx.Err()
+	}
+	return txclient.Observation{Rejected: true, RejectReason: "insufficient funds"}, nil
+}
+
+// A transaction its signer cannot pay for does not hold up the free ones behind it.
+func TestV1TransactionThatCannotPayLetsTheOthersPass(t *testing.T) {
+	op, _ := nodewire.CanonicalOperatorAddressString("trueopen", bytes.Repeat([]byte{8}, 20))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rt := &Runtime{cfg: config.Config{Tx: config.TxConfig{MaxFeeAmount: 1000, FeeDenom: "uusdc"}}}
+	rt.WorkloadTx, rt.ServiceAddress = brokeSigner{}, op
+	tx := V1VerifyTx{Runtime: rt, WorkloadSerial: &sync.Mutex{}}
+	if out, err := tx.SubmitReport(ctx, [32]byte{1}, v1verify.ReasonBuilderUnavailable, 50); err != nil || out.Accepted {
+		t.Fatalf("report: %+v, %v", out, err)
+	}
+	if out, err := tx.SubmitCommit(ctx, nodewire.VerifyCommitV1{SchemaVersion: nodewire.VerifyCommitSchemaVersionV1, ChainID: "c", TaskID: bytes.Repeat([]byte{1}, 32),
+		VerifyRound: 1, VerifierOperatorAddress: op, ServiceAuthorizationNonce: 1, CommitHash: bytes.Repeat([]byte{2}, 32), ExpiryHeight: 50, ServiceSignature: bytes.Repeat([]byte{3}, 64)}, 50); err != nil || !out.Accepted {
+		t.Fatalf("commit: %+v, %v", out, err)
+	}
+}
+
 // gateProbe answers once want submissions are in flight at the same time.
 type gateProbe struct {
 	ctx  context.Context

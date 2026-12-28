@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/codec"
@@ -74,17 +75,20 @@ func TestRecordedReceiptIsSelfRescuedNearTheInferDeadline(t *testing.T) {
 	if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(rec.TicketHash), receipt); err != nil {
 		t.Fatal(err)
 	}
-	x.chain.with(func(f *fakeDispatchChain) { f.height = 140 })
+	x.chain.with(func(f *fakeDispatchChain) { f.height = 129 })
 	if err := x.d.Sweep(ctx); err != nil || len(tx.requests()) != 0 {
-		t.Fatalf("140 + 5 < 150: not yet (%v, %d)", err, len(tx.requests()))
+		t.Fatalf("129 + 20 < 150: not yet (%v, %d)", err, len(tx.requests()))
 	}
-	x.chain.with(func(f *fakeDispatchChain) { f.height = 145 })
+	x.chain.with(func(f *fakeDispatchChain) { f.height = 130 })
 	if err := x.d.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	reqs := tx.requests()
 	if len(reqs) != 1 || reqs[0].Kind != txclient.MsgSubmitInferReceipt || reqs[0].DeadlineHeight != 150 {
 		t.Fatalf("requests = %+v", reqs)
+	}
+	if !reqs[0].CallerRetries {
+		t.Fatal("a refused rescue must not hold up the next one")
 	}
 	if err := txclient.ValidateMessagePayload(txclient.MsgSubmitInferReceipt, reqs[0].Payload); err != nil {
 		t.Fatalf("the rescue payload is the frozen message: %v", err)
@@ -164,5 +168,26 @@ func TestRescueNeedsAMargin(t *testing.T) {
 	cfg.ReceiptRescueMarginBlocks, cfg.ServiceAddress = 5, ""
 	if _, err := NewDispatcher(context.Background(), cfg); err == nil {
 		t.Fatal("a Tx without the submitter's ServiceAddress is refused")
+	}
+}
+
+func TestRescueMarginIsNeverTooSmall(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		configured uint64
+		interval   time.Duration
+		want       uint64
+	}{
+		{"an old config", 5, time.Second, 20},
+		{"interval not known", 5, 0, 20},
+		{"the config asks for more", 40, time.Second, 40},
+		{"ten seconds of fast blocks", 20, 200 * time.Millisecond, 50},
+		{"rounded up", 20, 300 * time.Millisecond, 34},
+		{"a node that catches up", 20, time.Millisecond, 100},
+		{"a config above the bound of the time", 200, time.Millisecond, 200},
+	} {
+		if got := rescueMargin(c.configured, c.interval); got != c.want {
+			t.Errorf("%s: margin = %d, want %d", c.name, got, c.want)
+		}
 	}
 }

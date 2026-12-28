@@ -402,6 +402,17 @@ type InferReceiptMessage struct {
 type SubmitInferReceiptMessage struct {
 	Receipt          InferReceiptMessage `json:"receipt"`
 	SubmitterAddress string              `json:"submitter_address"`
+	// OutputConfirmation is field 4, set only for a receipt that will wait for
+	// the recording Builder: a chain without that rule refuses the field.
+	OutputConfirmation *OutputStorageConfirmationMessage `json:"output_confirmation,omitempty"`
+}
+
+// OutputStorageConfirmationMessage mirrors task.v1.OutputStorageConfirmationV1:
+// what the chain does not know of the Builder's storage confirmation.
+type OutputStorageConfirmationMessage struct {
+	ServiceAuthorizationNonce ProtoUint64 `json:"service_authorization_nonce"`
+	RetentionUntilHeight      ProtoUint64 `json:"retention_until_height"`
+	ServiceSignature          ProtoBytes  `json:"service_signature"`
 }
 
 // VerifyCommitMessage mirrors task.v1.VerifyCommitV1. Field 9
@@ -869,6 +880,9 @@ var ErrRequiredEvidenceKindsUnavailable = errors.New(
 func validateSubmitInferReceipt(m SubmitInferReceiptMessage) error {
 	if err := requireStrings(m.SubmitterAddress); err != nil {
 		return err
+	}
+	if c := m.OutputConfirmation; c != nil && (c.ServiceAuthorizationNonce == 0 || c.RetentionUntilHeight == 0 || len(c.ServiceSignature) != 128) {
+		return errors.New("output_confirmation needs a nonce, a retention height and a raw64 signature")
 	}
 	r := m.Receipt
 	if r.SchemaVersion != InferReceiptSchemaVersionV3 {

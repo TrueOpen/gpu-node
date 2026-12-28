@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/builderdirectory"
 )
 
 // taskBuilderSet is the three Task Builders of one task, each with its own
@@ -189,6 +191,134 @@ func TestWorkerRetriesWhenTwoOfThreeTaskBuildersAreDown(t *testing.T) {
 	_, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event)
 	if !builderclient.IsRetryable(err) {
 		t.Fatalf("err = %v, want retryable below the ceil(2/3) floor", err)
+	}
+}
+
+// A Task Builder whose service key is revoked leaves the list. The evidence
+// then has to reach the others only, and the resume gate counts the same list,
+// also when the one that left had confirmed before.
+func TestWorkerFinalizesOnTheTaskBuildersThatRemain(t *testing.T) {
+	for name, remaining := range map[string]func(all []BuilderEndpoint) []BuilderEndpoint{
+		"an unconfirmed one left": func(all []BuilderEndpoint) []BuilderEndpoint { return all[:2] },
+		"a confirmed one left":    func(all []BuilderEndpoint) []BuilderEndpoint { return []BuilderEndpoint{all[0], all[2]} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			event := finalizedTask()
+			set := withTaskBuilderSet(t, h)
+			down := set.endpoints[2]
+			h.taskData.finalizeEndpointErrors = map[string]error{down.Endpoint: builderclient.Retryable(fmt.Errorf("Task Builder is offline"))}
+			h.seedPreparedOutput(t, event)
+			if _, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event); err != nil {
+				t.Fatalf("HandleAssignmentFinalized: %v", err)
+			}
+			set.endpoints = remaining(set.endpoints)
+			h.worker.cfg.ReceivingBuilder = taskBuilderSetProvider{set: set}
+			h.taskData.finalizeEndpointErrors = nil
+			before := len(h.taskData.endpoints)
+			if _, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event); err != nil {
+				t.Fatalf("resumed HandleAssignmentFinalized: %v", err)
+			}
+			want := 0
+			for _, builder := range set.endpoints {
+				if builder.OperatorAddress == down.OperatorAddress {
+					want = 8
+				}
+				if got := confirmationsFor(h.persistence.confirmations, builder.OperatorAddress); got != 3 {
+					t.Fatalf("Task Builder %s stored %d confirmations, want 3", builder.OperatorAddress, got)
+				}
+			}
+			if got := countEndpoint(h.taskData.endpoints[before:], down.Endpoint); got != want {
+				t.Fatalf("the resumed relay sent %d calls to %s, want %d", got, down.OperatorAddress, want)
+			}
+		})
+	}
+}
+
+// revokedDispatcherProvider is a set whose first member, the dispatching
+// Builder, has no active service key.
+type revokedDispatcherProvider struct {
+	taskBuilderSetProvider
+	err error
+}
+
+func (p revokedDispatcherProvider) ResolveReceivingBuilder(context.Context, ReceivingBuilderRef) (BuilderEndpoint, error) {
+	return BuilderEndpoint{}, p.err
+}
+
+func (p revokedDispatcherProvider) ResolveReceivingBuilders(context.Context, ReceivingBuilderRef) ([]BuilderEndpoint, error) {
+	return append([]BuilderEndpoint(nil), p.set.endpoints[1:]...), nil
+}
+
+// A dispatching Builder whose service key is revoked takes neither the Fin nor
+// the receipt. That stops neither the node's own copy of the receipt nor the
+// evidence on the other Task Builders, which need the output stream first. Any
+// other failure to resolve it is still a failure.
+func TestWorkerWithoutADispatchingBuilderKey(t *testing.T) {
+	revoked := fmt.Errorf("Builder: %w at height 7", builderdirectory.ErrServiceKeyRevoked)
+	for _, tc := range []struct {
+		name            string
+		err             error
+		finFirst        bool // the Fin went out before the Builder went away
+		signed, success bool
+	}{
+		{"revoked after the Fin", revoked, true, true, true},
+		{"revoked before the Fin", revoked, false, true, false},
+		{"unreachable after the Fin", builderclient.Retryable(fmt.Errorf("connection refused")), true, true, false},
+		{"unreachable before the Fin", builderclient.Retryable(fmt.Errorf("connection refused")), false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := newHarness(t)
+			event := finalizedTask()
+			set := withTaskBuilderSet(t, h)
+			h.seedPreparedOutput(t, event)
+			if tc.finFirst {
+				if err := h.worker.ensureFinDelivered(ctx, event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			relays := len(h.taskData.relays)
+			gate := &fakeGate{state: DeliveryState{RecordedHeight: event.WinnerConfirmHeight, InferDeadlineHeight: event.InferDeadlineHeight}}
+			h.worker.cfg.Dispatch = gate
+			h.worker.cfg.ReceivingBuilder = revokedDispatcherProvider{taskBuilderSetProvider{set: set}, tc.err}
+			_, err := New(h.worker.cfg).HandleAssignmentFinalized(ctx, event)
+			if (err == nil) != tc.success {
+				t.Fatalf("err = %v, want success %t", err, tc.success)
+			}
+			if got := len(gate.receipts) > 0; got != tc.signed {
+				t.Fatalf("receipt handed to the dispatch record = %t, want %t", got, tc.signed)
+			}
+			if got := len(h.taskData.relays); got != relays {
+				t.Fatalf("relayed %d receipts to a Builder that cannot be resolved", got-relays)
+			}
+			want := map[bool]int{true: 3, false: 0}[tc.success]
+			for _, builder := range set.endpoints[1:] {
+				if got := confirmationsFor(h.persistence.confirmations, builder.OperatorAddress); got != want {
+					t.Fatalf("Task Builder %s stored %d confirmations, want %d", builder.OperatorAddress, got, want)
+				}
+			}
+			if got := confirmationsFor(h.persistence.confirmations, set.endpoints[0].OperatorAddress); got != 0 {
+				t.Fatalf("the dispatching Builder stored %d confirmations, want none", got)
+			}
+		})
+	}
+}
+
+// Before the record there is nothing to sign: the task keeps waiting for it.
+func TestWorkerWithoutADispatchingBuilderKeyAwaitsTheRecord(t *testing.T) {
+	h := newHarness(t)
+	event := finalizedTask()
+	set := withTaskBuilderSet(t, h)
+	h.seedPreparedOutput(t, event)
+	gate := &fakeGate{}
+	h.worker.cfg.Dispatch = gate
+	h.worker.cfg.ReceivingBuilder = revokedDispatcherProvider{taskBuilderSetProvider{set: set}, fmt.Errorf("Builder: %w at height 7", builderdirectory.ErrServiceKeyRevoked)}
+	if _, err := New(h.worker.cfg).HandleAssignmentFinalized(context.Background(), event); !errors.Is(err, ErrAwaitingDispatchRecord) {
+		t.Fatalf("err = %v, want ErrAwaitingDispatchRecord", err)
+	}
+	if len(gate.receipts) != 0 {
+		t.Fatal("a receipt was signed before the record")
 	}
 }
 

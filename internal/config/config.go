@@ -752,6 +752,21 @@ type DispatchConfig struct {
 	// bound an order is still accepted and generated, and its output is sent
 	// once the chain has recorded it.
 	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
+	// IssueHeightToleranceBlocks is how many blocks the issue_height of a
+	// dispatch ticket may be from this node's own height (wire PHASE1_CONTRACT
+	// "Input attestation"). 0 means the default, 50.
+	IssueHeightToleranceBlocks uint64 `yaml:"issue_height_tolerance_blocks"`
+	// InputStoreBeforeAccept stores the order input before an accept that says
+	// input_held (wire PHASE1_CONTRACT "Input attestation"). Off by default:
+	// the accept goes once the input has arrived and matches the order, and the
+	// input is stored behind it, before the inference starts. On, a restart in
+	// between never needs the input from the Builder again, and the accept
+	// waits for the disk.
+	InputStoreBeforeAccept bool `yaml:"input_store_before_accept"`
+	// AttestationAnswerMarginMS is how long before a ticket's answer_by_ms an
+	// accept under input attestation is answered: the time to sign, store and
+	// send it. 0 means the default, 400.
+	AttestationAnswerMarginMS uint64 `yaml:"attestation_answer_margin_ms"`
 	// InlineInputMaxBytes is the largest order input this node takes inline
 	// in a dispatch offer (wire DispatchOfferV1.inline_input), so that a text
 	// order starts without a separate input read. 0, the default, takes
@@ -800,7 +815,8 @@ type DispatchConfig struct {
 	ChainPauseRefreshMS uint64               `yaml:"chain_pause_refresh_ms"`
 	Stream              DispatchStreamConfig `yaml:"stream"`
 	// ReceiptRescueMarginBlocks: blocks before infer_deadline_height an
-	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11).
+	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11). The node uses
+	// at least 20 blocks and the blocks made in 10 seconds.
 	ReceiptRescueMarginBlocks uint64                 `yaml:"receipt_rescue_margin_blocks"`
 	Omission                  DispatchOmissionConfig `yaml:"omission"`
 	AnchorAdmission           AnchorAdmissionConfig  `yaml:"anchor_admission"`
@@ -1459,6 +1475,14 @@ func (t TxConfig) GasPriceRat() *big.Rat {
 // retention window is the span the node already keeps a task's data for, and
 // is the recommended value.
 const MinFastJoinLookbackBlocks = 7200
+
+// MinEvidenceRetentionBlocks is the smallest artifacts.minimum_retention_blocks:
+// the largest receipt_pending_blocks, the time a receipt may wait for the
+// recording Builder's check. The material of such a task is asked for only after
+// that wait. A chain halt during the wait adds its blocks to it, up to
+// outage_extension_max_blocks (14,400 recommended): 57,600 in all, which the
+// recommended retention covers.
+const MinEvidenceRetentionBlocks = 43200
 
 // DefaultSupportCheckIntervalMS is keeper.support_check_interval_ms when the
 // file leaves it out.
@@ -2437,6 +2461,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Artifacts.MinimumRetentionBlocks == 0 {
 		c.Artifacts.MinimumRetentionBlocks = 100800
+	}
+	if c.Artifacts.MinimumRetentionBlocks < MinEvidenceRetentionBlocks {
+		problems = append(problems, fmt.Sprintf("artifacts.minimum_retention_blocks must be at least %d", MinEvidenceRetentionBlocks))
 	}
 	if c.Keeper.SupportCheckIntervalMS > DefaultSupportCheckIntervalMS {
 		problems = append(problems, fmt.Sprintf("keeper.support_check_interval_ms must be at most %d", DefaultSupportCheckIntervalMS))

@@ -37,7 +37,7 @@ type Store struct {
 	closed       bool
 	readOnly     bool
 	path         string
-	artifactLock sync.Mutex
+	artifactLock sync.RWMutex
 	// unsynced: a write under WithDeferredSync committed since the WAL was
 	// last synced (guarded by mu). SyncWAL is a no-op while it is false.
 	unsynced bool
@@ -478,6 +478,14 @@ func (s *Store) delete(ctx context.Context, key []byte, label string) error {
 	}
 	s.syncedLocked(ctx)
 	return nil
+}
+
+// WithSharedArtifactLock runs fn while no WithArtifactLock callback runs; other
+// shared callbacks may run at the same time.
+func (s *Store) WithSharedArtifactLock(fn func() error) error {
+	s.artifactLock.RLock()
+	defer s.artifactLock.RUnlock()
+	return fn()
 }
 
 // WithArtifactLock serializes the supplied callback with the artifact-wide lock.
