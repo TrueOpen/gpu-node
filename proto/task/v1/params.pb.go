@@ -1080,8 +1080,14 @@ type VerificationParamsV1 struct {
 	// receipt after the Task Builders' window, or recorded the order itself.
 	// 0: to the recording Task Builder, as before. 1: to the security fund.
 	UnsubmittedGatewayShareRule uint32 `protobuf:"varint,231,opt,name=unsubmitted_gateway_share_rule,json=unsubmittedGatewayShareRule,proto3" json:"unsubmitted_gateway_share_rule,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// A receipt the Worker submitted after the Task Builders' window waits this
+	// many blocks for the recording Task Builder's check; without one the user is
+	// refunded and nothing is audited (ReceiptConfirmationV1). Framed in the
+	// params hash only when it is set, and frozen per task.
+	// 0 exactly when receipt_worker_window_blocks is 0, otherwise 150..43200.
+	ReceiptPendingBlocks uint64 `protobuf:"varint,238,opt,name=receipt_pending_blocks,json=receiptPendingBlocks,proto3" json:"receipt_pending_blocks,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *VerificationParamsV1) Reset() {
@@ -1970,6 +1976,13 @@ func (x *VerificationParamsV1) GetReceiptWorkerWindowBlocks() uint64 {
 func (x *VerificationParamsV1) GetUnsubmittedGatewayShareRule() uint32 {
 	if x != nil {
 		return x.UnsubmittedGatewayShareRule
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetReceiptPendingBlocks() uint64 {
+	if x != nil {
+		return x.ReceiptPendingBlocks
 	}
 	return 0
 }
@@ -3372,7 +3385,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\ak_stake\x18\t \x01(\rR\x06kStake\x127\n" +
 	"\x18candidate_weight_ppm_max\x18\n" +
 	" \x01(\rR\x15candidateWeightPpmMax\x12U\n" +
-	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xeb>\n" +
+	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xa2?\n" +
 	"\x14VerificationParamsV1\x12B\n" +
 	"\x1eworker_infer_timeout_slash_bps\x18\x01 \x01(\rR\x1aworkerInferTimeoutSlashBps\x12D\n" +
 	"\x1fresult_reveal_missing_slash_bps\x18\x04 \x01(\rR\x1bresultRevealMissingSlashBps\x125\n" +
@@ -3496,7 +3509,8 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x19escalation_extensions_max\x18\xd6\x01 \x01(\rR\x17escalationExtensionsMax\x12B\n" +
 	"\x1dmaterial_fault_min_references\x18\xd7\x01 \x01(\rR\x1amaterialFaultMinReferences\x12@\n" +
 	"\x1creceipt_worker_window_blocks\x18\xe6\x01 \x01(\x04R\x19receiptWorkerWindowBlocks\x12D\n" +
-	"\x1eunsubmitted_gateway_share_rule\x18\xe7\x01 \x01(\rR\x1bunsubmittedGatewayShareRule:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
+	"\x1eunsubmitted_gateway_share_rule\x18\xe7\x01 \x01(\rR\x1bunsubmittedGatewayShareRule\x125\n" +
+	"\x16receipt_pending_blocks\x18\xee\x01 \x01(\x04R\x14receiptPendingBlocks:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
 	"\x15EvidenceLimitParamsV1\x12A\n" +
 	"\x1dmax_evidence_retention_blocks\x18\x02 \x01(\x04R\x1amaxEvidenceRetentionBlocks\x12Y\n" +
 	"*max_infer_evidence_commitments_per_receipt\x18\x03 \x01(\rR%maxInferEvidenceCommitmentsPerReceipt\x12J\n" +

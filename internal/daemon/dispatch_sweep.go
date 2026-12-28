@@ -158,6 +158,7 @@ func (d *Dispatcher) Sweep(ctx context.Context) error {
 	d.sweepMaterialRoom(ctx, now)
 	d.pruneDeadlines(now)
 	if herr == nil {
+		d.blocks.observe(height, now)
 		if err := d.sweepRecords(ctx, height); err != nil {
 			errs = append(errs, err)
 		}

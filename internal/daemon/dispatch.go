@@ -182,8 +182,14 @@ type DispatcherConfig struct {
 	Retiring map[string]bool
 	// ReceiptRescueMarginBlocks is how many blocks before
 	// infer_deadline_height an unaccepted receipt is self-submitted (CD §8.5).
-	// Required with Tx; there is no built-in default (CD §15.3).
+	// Required with Tx (CD §15.3). A value below the least margin is raised
+	// (rescueMargin).
 	ReceiptRescueMarginBlocks uint64
+
+	// OutputConfirmation returns the dispatching Builder's stored confirmation
+	// of a ticket's output, nil when there is none. Nil: receipts are
+	// self-submitted without it.
+	OutputConfirmation func(ctx context.Context, rec layout.DispatchRecord) (*builderclient.StorageConfirmation, error)
 
 	// Evidence retires the evidence scope of a never-recorded ticket at GC
 	// (S6). Nil: store rows only.
@@ -309,6 +315,11 @@ type Dispatcher struct {
 	claimTxWarned   bool
 	gcAt            uint64
 	gcCursor        layout.StoredHash
+	// blocks measures the block interval from the heights Sweep reads, and
+	// rescueMarginLogged is the last margin logged; both guarded by the work
+	// lock.
+	blocks             blockClock
+	rescueMarginLogged uint64
 	gcReads         int
 	gcReadTime      time.Duration
 	// liab holds the task liability of accepted tickets the chain has not recorded yet (D9).
@@ -373,6 +384,9 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if (cfg.Tx != nil || cfg.Submitter != nil) && cfg.ReceiptRescueMarginBlocks == 0 {
 		return nil, errors.New("dispatcher: receipt self-rescue needs ReceiptRescueMarginBlocks")
+	}
+	if (cfg.Tx != nil || cfg.Submitter != nil) && cfg.ReceiptRescueMarginBlocks < minRescueMarginBlocks && cfg.Logger != nil {
+		cfg.Logger.Warn("dispatch.receipt_rescue_margin_blocks is too small and is raised", "configured", cfg.ReceiptRescueMarginBlocks, "least", minRescueMarginBlocks)
 	}
 	if cfg.Tx != nil && cfg.Submitter == nil && cfg.ServiceAddress == "" {
 		return nil, errors.New("dispatcher: a Tx client needs its ServiceAddress")

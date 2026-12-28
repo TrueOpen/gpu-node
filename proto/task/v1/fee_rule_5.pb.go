@@ -498,6 +498,156 @@ func (x *ImmediatePaidState) GetClawedBack() *v1.Amount {
 	return nil
 }
 
+// UnreportedOrderState is an order that could not be written to the day ledger when it was
+// final (key task_id). The money is paid already. The chain tries again until it
+// succeeds, and the order then counts for the day it succeeds on.
+type UnreportedOrderState struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TaskId []byte                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// Net compute amount of the settlement and the output tokens it is for.
+	ComputeAmount     *v1.Amount                `protobuf:"bytes,2,opt,name=compute_amount,json=computeAmount,proto3" json:"compute_amount,omitempty"`
+	OutputTokens      uint64                    `protobuf:"varint,3,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	CheckerFees       []*UnreportedCheckerFeeV1 `protobuf:"bytes,4,rep,name=checker_fees,json=checkerFees,proto3" json:"checker_fees,omitempty"`
+	NextAttemptHeight uint64                    `protobuf:"varint,5,opt,name=next_attempt_height,json=nextAttemptHeight,proto3" json:"next_attempt_height,omitempty"`
+	FailedAttempts    uint32                    `protobuf:"varint,6,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
+	// Block time of the first attempt, in Unix seconds. The attempts end some time after it.
+	FirstFailedTime uint64 `protobuf:"varint,7,opt,name=first_failed_time,json=firstFailedTime,proto3" json:"first_failed_time,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UnreportedOrderState) Reset() {
+	*x = UnreportedOrderState{}
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnreportedOrderState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnreportedOrderState) ProtoMessage() {}
+
+func (x *UnreportedOrderState) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnreportedOrderState.ProtoReflect.Descriptor instead.
+func (*UnreportedOrderState) Descriptor() ([]byte, []int) {
+	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *UnreportedOrderState) GetTaskId() []byte {
+	if x != nil {
+		return x.TaskId
+	}
+	return nil
+}
+
+func (x *UnreportedOrderState) GetComputeAmount() *v1.Amount {
+	if x != nil {
+		return x.ComputeAmount
+	}
+	return nil
+}
+
+func (x *UnreportedOrderState) GetOutputTokens() uint64 {
+	if x != nil {
+		return x.OutputTokens
+	}
+	return 0
+}
+
+func (x *UnreportedOrderState) GetCheckerFees() []*UnreportedCheckerFeeV1 {
+	if x != nil {
+		return x.CheckerFees
+	}
+	return nil
+}
+
+func (x *UnreportedOrderState) GetNextAttemptHeight() uint64 {
+	if x != nil {
+		return x.NextAttemptHeight
+	}
+	return 0
+}
+
+func (x *UnreportedOrderState) GetFailedAttempts() uint32 {
+	if x != nil {
+		return x.FailedAttempts
+	}
+	return 0
+}
+
+func (x *UnreportedOrderState) GetFirstFailedTime() uint64 {
+	if x != nil {
+		return x.FirstFailedTime
+	}
+	return 0
+}
+
+// UnreportedCheckerFeeV1 is what one Checker was paid.
+type UnreportedCheckerFeeV1 struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	CheckerAddress string                 `protobuf:"bytes,1,opt,name=checker_address,json=checkerAddress,proto3" json:"checker_address,omitempty"`
+	Amount         *v1.Amount             `protobuf:"bytes,2,opt,name=amount,proto3" json:"amount,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *UnreportedCheckerFeeV1) Reset() {
+	*x = UnreportedCheckerFeeV1{}
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnreportedCheckerFeeV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnreportedCheckerFeeV1) ProtoMessage() {}
+
+func (x *UnreportedCheckerFeeV1) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnreportedCheckerFeeV1.ProtoReflect.Descriptor instead.
+func (*UnreportedCheckerFeeV1) Descriptor() ([]byte, []int) {
+	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *UnreportedCheckerFeeV1) GetCheckerAddress() string {
+	if x != nil {
+		return x.CheckerAddress
+	}
+	return ""
+}
+
+func (x *UnreportedCheckerFeeV1) GetAmount() *v1.Amount {
+	if x != nil {
+		return x.Amount
+	}
+	return nil
+}
+
 // FeeRule5GenesisState carries the fee rule 5 stores.
 type FeeRule5GenesisState struct {
 	state         protoimpl.MessageState    `protogen:"open.v1"`
@@ -507,13 +657,15 @@ type FeeRule5GenesisState struct {
 	// Validator fees that already are in the validator cash account and that
 	// emission.v1 has not booked yet. The next settlement books them.
 	UnbookedValidatorCash *v1.Amount `protobuf:"bytes,4,opt,name=unbooked_validator_cash,json=unbookedValidatorCash,proto3" json:"unbooked_validator_cash,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Ascending by task_id.
+	UnreportedOrders []*UnreportedOrderState `protobuf:"bytes,5,rep,name=unreported_orders,json=unreportedOrders,proto3" json:"unreported_orders,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FeeRule5GenesisState) Reset() {
 	*x = FeeRule5GenesisState{}
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[4]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -525,7 +677,7 @@ func (x *FeeRule5GenesisState) String() string {
 func (*FeeRule5GenesisState) ProtoMessage() {}
 
 func (x *FeeRule5GenesisState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[4]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -538,7 +690,7 @@ func (x *FeeRule5GenesisState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeeRule5GenesisState.ProtoReflect.Descriptor instead.
 func (*FeeRule5GenesisState) Descriptor() ([]byte, []int) {
-	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{4}
+	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *FeeRule5GenesisState) GetDispatchBases() []*TaskDispatchBasisState {
@@ -569,6 +721,13 @@ func (x *FeeRule5GenesisState) GetUnbookedValidatorCash() *v1.Amount {
 	return nil
 }
 
+func (x *FeeRule5GenesisState) GetUnreportedOrders() []*UnreportedOrderState {
+	if x != nil {
+		return x.UnreportedOrders
+	}
+	return nil
+}
+
 // EventImmediatePaid is emitted when a task is paid at finality instead of with
 // its batch.
 type EventImmediatePaid struct {
@@ -585,7 +744,7 @@ type EventImmediatePaid struct {
 
 func (x *EventImmediatePaid) Reset() {
 	*x = EventImmediatePaid{}
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[5]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -597,7 +756,7 @@ func (x *EventImmediatePaid) String() string {
 func (*EventImmediatePaid) ProtoMessage() {}
 
 func (x *EventImmediatePaid) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[5]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -610,7 +769,7 @@ func (x *EventImmediatePaid) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventImmediatePaid.ProtoReflect.Descriptor instead.
 func (*EventImmediatePaid) Descriptor() ([]byte, []int) {
-	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{5}
+	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *EventImmediatePaid) GetWorkerAddress() string {
@@ -663,7 +822,7 @@ type EventImmediateClawedBack struct {
 
 func (x *EventImmediateClawedBack) Reset() {
 	*x = EventImmediateClawedBack{}
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[6]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -675,7 +834,7 @@ func (x *EventImmediateClawedBack) String() string {
 func (*EventImmediateClawedBack) ProtoMessage() {}
 
 func (x *EventImmediateClawedBack) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[6]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -688,7 +847,7 @@ func (x *EventImmediateClawedBack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventImmediateClawedBack.ProtoReflect.Descriptor instead.
 func (*EventImmediateClawedBack) Descriptor() ([]byte, []int) {
-	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{6}
+	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *EventImmediateClawedBack) GetWorkerAddress() string {
@@ -736,7 +895,7 @@ type QueryTaskFeeBreakdownRequest struct {
 
 func (x *QueryTaskFeeBreakdownRequest) Reset() {
 	*x = QueryTaskFeeBreakdownRequest{}
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[7]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -748,7 +907,7 @@ func (x *QueryTaskFeeBreakdownRequest) String() string {
 func (*QueryTaskFeeBreakdownRequest) ProtoMessage() {}
 
 func (x *QueryTaskFeeBreakdownRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[7]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -761,7 +920,7 @@ func (x *QueryTaskFeeBreakdownRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryTaskFeeBreakdownRequest.ProtoReflect.Descriptor instead.
 func (*QueryTaskFeeBreakdownRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{7}
+	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *QueryTaskFeeBreakdownRequest) GetTaskId() []byte {
@@ -809,7 +968,7 @@ type QueryTaskFeeBreakdownResponse struct {
 
 func (x *QueryTaskFeeBreakdownResponse) Reset() {
 	*x = QueryTaskFeeBreakdownResponse{}
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[8]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -821,7 +980,7 @@ func (x *QueryTaskFeeBreakdownResponse) String() string {
 func (*QueryTaskFeeBreakdownResponse) ProtoMessage() {}
 
 func (x *QueryTaskFeeBreakdownResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_fee_rule_5_proto_msgTypes[8]
+	mi := &file_task_v1_fee_rule_5_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -834,7 +993,7 @@ func (x *QueryTaskFeeBreakdownResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryTaskFeeBreakdownResponse.ProtoReflect.Descriptor instead.
 func (*QueryTaskFeeBreakdownResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{8}
+	return file_task_v1_fee_rule_5_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *QueryTaskFeeBreakdownResponse) GetTaskId() []byte {
@@ -1022,12 +1181,24 @@ const file_task_v1_fee_rule_5_proto_rawDesc = "" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12/\n" +
 	"\x06amount\x18\x03 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\x128\n" +
 	"\vclawed_back\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\n" +
-	"clawedBack\"\xc8\x02\n" +
+	"clawedBack\"\xe9\x02\n" +
+	"\x14UnreportedOrderState\x12\x1d\n" +
+	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12>\n" +
+	"\x0ecompute_amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rcomputeAmount\x12#\n" +
+	"\routput_tokens\x18\x03 \x01(\x04R\foutputTokens\x12H\n" +
+	"\fchecker_fees\x18\x04 \x03(\v2\x1f.task.v1.UnreportedCheckerFeeV1B\x04\xc8\xde\x1f\x00R\vcheckerFees\x12.\n" +
+	"\x13next_attempt_height\x18\x05 \x01(\x04R\x11nextAttemptHeight\x12'\n" +
+	"\x0ffailed_attempts\x18\x06 \x01(\rR\x0efailedAttempts\x12*\n" +
+	"\x11first_failed_time\x18\a \x01(\x04R\x0ffirstFailedTime\"\x8c\x01\n" +
+	"\x16UnreportedCheckerFeeV1\x12A\n" +
+	"\x0fchecker_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echeckerAddress\x12/\n" +
+	"\x06amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\"\x9a\x03\n" +
 	"\x14FeeRule5GenesisState\x12L\n" +
 	"\x0edispatch_bases\x18\x01 \x03(\v2\x1f.task.v1.TaskDispatchBasisStateB\x04\xc8\xde\x1f\x00R\rdispatchBases\x12G\n" +
 	"\x0erenewal_groups\x18\x02 \x03(\v2\x1a.task.v1.RenewalGroupStateB\x04\xc8\xde\x1f\x00R\rrenewalGroups\x12H\n" +
 	"\x0eimmediate_paid\x18\x03 \x03(\v2\x1b.task.v1.ImmediatePaidStateB\x04\xc8\xde\x1f\x00R\rimmediatePaid\x12O\n" +
-	"\x17unbooked_validator_cash\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x15unbookedValidatorCash\"\xfe\x01\n" +
+	"\x17unbooked_validator_cash\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x15unbookedValidatorCash\x12P\n" +
+	"\x11unreported_orders\x18\x05 \x03(\v2\x1d.task.v1.UnreportedOrderStateB\x04\xc8\xde\x1f\x00R\x10unreportedOrders\"\xfe\x01\n" +
 	"\x12EventImmediatePaid\x12?\n" +
 	"\x0eworker_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rworkerAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1d\n" +
@@ -1094,7 +1265,7 @@ func file_task_v1_fee_rule_5_proto_rawDescGZIP() []byte {
 }
 
 var file_task_v1_fee_rule_5_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_task_v1_fee_rule_5_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_task_v1_fee_rule_5_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_task_v1_fee_rule_5_proto_goTypes = []any{
 	(DispatchBasisKindV1)(0),              // 0: task.v1.DispatchBasisKindV1
 	(EmissionExclusionReasonV1)(0),        // 1: task.v1.EmissionExclusionReasonV1
@@ -1102,43 +1273,49 @@ var file_task_v1_fee_rule_5_proto_goTypes = []any{
 	(*TaskDispatchBasisState)(nil),        // 3: task.v1.TaskDispatchBasisState
 	(*RenewalGroupState)(nil),             // 4: task.v1.RenewalGroupState
 	(*ImmediatePaidState)(nil),            // 5: task.v1.ImmediatePaidState
-	(*FeeRule5GenesisState)(nil),          // 6: task.v1.FeeRule5GenesisState
-	(*EventImmediatePaid)(nil),            // 7: task.v1.EventImmediatePaid
-	(*EventImmediateClawedBack)(nil),      // 8: task.v1.EventImmediateClawedBack
-	(*QueryTaskFeeBreakdownRequest)(nil),  // 9: task.v1.QueryTaskFeeBreakdownRequest
-	(*QueryTaskFeeBreakdownResponse)(nil), // 10: task.v1.QueryTaskFeeBreakdownResponse
-	(*v1.Amount)(nil),                     // 11: shared.v1.Amount
+	(*UnreportedOrderState)(nil),          // 6: task.v1.UnreportedOrderState
+	(*UnreportedCheckerFeeV1)(nil),        // 7: task.v1.UnreportedCheckerFeeV1
+	(*FeeRule5GenesisState)(nil),          // 8: task.v1.FeeRule5GenesisState
+	(*EventImmediatePaid)(nil),            // 9: task.v1.EventImmediatePaid
+	(*EventImmediateClawedBack)(nil),      // 10: task.v1.EventImmediateClawedBack
+	(*QueryTaskFeeBreakdownRequest)(nil),  // 11: task.v1.QueryTaskFeeBreakdownRequest
+	(*QueryTaskFeeBreakdownResponse)(nil), // 12: task.v1.QueryTaskFeeBreakdownResponse
+	(*v1.Amount)(nil),                     // 13: shared.v1.Amount
 }
 var file_task_v1_fee_rule_5_proto_depIdxs = []int32{
 	0,  // 0: task.v1.DispatchBasisV1.kind:type_name -> task.v1.DispatchBasisKindV1
 	0,  // 1: task.v1.TaskDispatchBasisState.kind:type_name -> task.v1.DispatchBasisKindV1
-	11, // 2: task.v1.RenewalGroupState.used:type_name -> shared.v1.Amount
-	11, // 3: task.v1.ImmediatePaidState.amount:type_name -> shared.v1.Amount
-	11, // 4: task.v1.ImmediatePaidState.clawed_back:type_name -> shared.v1.Amount
-	3,  // 5: task.v1.FeeRule5GenesisState.dispatch_bases:type_name -> task.v1.TaskDispatchBasisState
-	4,  // 6: task.v1.FeeRule5GenesisState.renewal_groups:type_name -> task.v1.RenewalGroupState
-	5,  // 7: task.v1.FeeRule5GenesisState.immediate_paid:type_name -> task.v1.ImmediatePaidState
-	11, // 8: task.v1.FeeRule5GenesisState.unbooked_validator_cash:type_name -> shared.v1.Amount
-	11, // 9: task.v1.EventImmediatePaid.amount:type_name -> shared.v1.Amount
-	11, // 10: task.v1.EventImmediateClawedBack.amount:type_name -> shared.v1.Amount
-	11, // 11: task.v1.QueryTaskFeeBreakdownResponse.compute_amount:type_name -> shared.v1.Amount
-	11, // 12: task.v1.QueryTaskFeeBreakdownResponse.in_quota_amount:type_name -> shared.v1.Amount
-	11, // 13: task.v1.QueryTaskFeeBreakdownResponse.over_quota_amount:type_name -> shared.v1.Amount
-	11, // 14: task.v1.QueryTaskFeeBreakdownResponse.inference_amount:type_name -> shared.v1.Amount
-	11, // 15: task.v1.QueryTaskFeeBreakdownResponse.verify_amount:type_name -> shared.v1.Amount
-	11, // 16: task.v1.QueryTaskFeeBreakdownResponse.protocol_fee:type_name -> shared.v1.Amount
-	11, // 17: task.v1.QueryTaskFeeBreakdownResponse.treasury_fee:type_name -> shared.v1.Amount
-	11, // 18: task.v1.QueryTaskFeeBreakdownResponse.gateway_fee:type_name -> shared.v1.Amount
-	11, // 19: task.v1.QueryTaskFeeBreakdownResponse.validator_fee:type_name -> shared.v1.Amount
-	11, // 20: task.v1.QueryTaskFeeBreakdownResponse.refund_amount:type_name -> shared.v1.Amount
-	0,  // 21: task.v1.QueryTaskFeeBreakdownResponse.dispatch_basis:type_name -> task.v1.DispatchBasisKindV1
-	11, // 22: task.v1.QueryTaskFeeBreakdownResponse.emission_amount:type_name -> shared.v1.Amount
-	1,  // 23: task.v1.QueryTaskFeeBreakdownResponse.emission_exclusion_reason:type_name -> task.v1.EmissionExclusionReasonV1
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	13, // 2: task.v1.RenewalGroupState.used:type_name -> shared.v1.Amount
+	13, // 3: task.v1.ImmediatePaidState.amount:type_name -> shared.v1.Amount
+	13, // 4: task.v1.ImmediatePaidState.clawed_back:type_name -> shared.v1.Amount
+	13, // 5: task.v1.UnreportedOrderState.compute_amount:type_name -> shared.v1.Amount
+	7,  // 6: task.v1.UnreportedOrderState.checker_fees:type_name -> task.v1.UnreportedCheckerFeeV1
+	13, // 7: task.v1.UnreportedCheckerFeeV1.amount:type_name -> shared.v1.Amount
+	3,  // 8: task.v1.FeeRule5GenesisState.dispatch_bases:type_name -> task.v1.TaskDispatchBasisState
+	4,  // 9: task.v1.FeeRule5GenesisState.renewal_groups:type_name -> task.v1.RenewalGroupState
+	5,  // 10: task.v1.FeeRule5GenesisState.immediate_paid:type_name -> task.v1.ImmediatePaidState
+	13, // 11: task.v1.FeeRule5GenesisState.unbooked_validator_cash:type_name -> shared.v1.Amount
+	6,  // 12: task.v1.FeeRule5GenesisState.unreported_orders:type_name -> task.v1.UnreportedOrderState
+	13, // 13: task.v1.EventImmediatePaid.amount:type_name -> shared.v1.Amount
+	13, // 14: task.v1.EventImmediateClawedBack.amount:type_name -> shared.v1.Amount
+	13, // 15: task.v1.QueryTaskFeeBreakdownResponse.compute_amount:type_name -> shared.v1.Amount
+	13, // 16: task.v1.QueryTaskFeeBreakdownResponse.in_quota_amount:type_name -> shared.v1.Amount
+	13, // 17: task.v1.QueryTaskFeeBreakdownResponse.over_quota_amount:type_name -> shared.v1.Amount
+	13, // 18: task.v1.QueryTaskFeeBreakdownResponse.inference_amount:type_name -> shared.v1.Amount
+	13, // 19: task.v1.QueryTaskFeeBreakdownResponse.verify_amount:type_name -> shared.v1.Amount
+	13, // 20: task.v1.QueryTaskFeeBreakdownResponse.protocol_fee:type_name -> shared.v1.Amount
+	13, // 21: task.v1.QueryTaskFeeBreakdownResponse.treasury_fee:type_name -> shared.v1.Amount
+	13, // 22: task.v1.QueryTaskFeeBreakdownResponse.gateway_fee:type_name -> shared.v1.Amount
+	13, // 23: task.v1.QueryTaskFeeBreakdownResponse.validator_fee:type_name -> shared.v1.Amount
+	13, // 24: task.v1.QueryTaskFeeBreakdownResponse.refund_amount:type_name -> shared.v1.Amount
+	0,  // 25: task.v1.QueryTaskFeeBreakdownResponse.dispatch_basis:type_name -> task.v1.DispatchBasisKindV1
+	13, // 26: task.v1.QueryTaskFeeBreakdownResponse.emission_amount:type_name -> shared.v1.Amount
+	1,  // 27: task.v1.QueryTaskFeeBreakdownResponse.emission_exclusion_reason:type_name -> task.v1.EmissionExclusionReasonV1
+	28, // [28:28] is the sub-list for method output_type
+	28, // [28:28] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_fee_rule_5_proto_init() }
@@ -1152,7 +1329,7 @@ func file_task_v1_fee_rule_5_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_fee_rule_5_proto_rawDesc), len(file_task_v1_fee_rule_5_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   9,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

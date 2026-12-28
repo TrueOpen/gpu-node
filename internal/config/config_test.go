@@ -1581,6 +1581,18 @@ func TestDeprecatedEvidenceYAMLBlockLoadedEndToEnd(t *testing.T) {
 	}
 }
 
+func TestArtifactsRetentionCoversTheLongestReceiptWait(t *testing.T) {
+	cfg := validConfig()
+	cfg.Artifacts.MinimumRetentionBlocks = MinEvidenceRetentionBlocks
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Artifacts.MinimumRetentionBlocks--
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "artifacts.minimum_retention_blocks") {
+		t.Fatalf("Validate() = %v", err)
+	}
+}
+
 func TestArtifactsTakesPrecedenceOverDeprecatedEvidenceYAML(t *testing.T) {
 	cfg, err := LoadFileWithOverrides("testdata/deprecated_artifacts.yaml", map[string]string{
 		"artifacts_root": "/yaml-wins",

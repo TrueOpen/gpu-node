@@ -29,6 +29,9 @@ type MaterialRoom interface {
 	// Release drops a task's reservation and reports whether it had one.
 	// Material already written is not affected.
 	Release(taskID layout.StoredHash) (bool, error)
+	// MarkReceiptMayWait keeps a task's reservation until the chain says how its
+	// receipt stands.
+	MarkReceiptMayWait(taskID layout.StoredHash) error
 	// Reserved lists the tasks that hold a reservation.
 	Reserved() []layout.StoredHash
 	// Holds reports whether a task holds a reservation. It is true as well
@@ -131,6 +134,18 @@ func (r *AuditMaterialRoom) Release(taskID layout.StoredHash) (bool, error) {
 		return false, nil
 	}
 	return keys.Unreserve([32]byte(taskID))
+}
+
+// MarkReceiptMayWait implements MaterialRoom.
+func (r *AuditMaterialRoom) MarkReceiptMayWait(taskID layout.StoredHash) error {
+	if r == nil {
+		return nil
+	}
+	keys := r.keys.Load()
+	if keys == nil {
+		return nil
+	}
+	return keys.MarkReceiptMayWait([32]byte(taskID))
 }
 
 // Reserved implements MaterialRoom.

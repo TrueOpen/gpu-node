@@ -815,7 +815,8 @@ type DispatchConfig struct {
 	ChainPauseRefreshMS uint64               `yaml:"chain_pause_refresh_ms"`
 	Stream              DispatchStreamConfig `yaml:"stream"`
 	// ReceiptRescueMarginBlocks: blocks before infer_deadline_height an
-	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11).
+	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11). The node uses
+	// at least 20 blocks and the blocks made in 10 seconds.
 	ReceiptRescueMarginBlocks uint64                 `yaml:"receipt_rescue_margin_blocks"`
 	Omission                  DispatchOmissionConfig `yaml:"omission"`
 	AnchorAdmission           AnchorAdmissionConfig  `yaml:"anchor_admission"`
@@ -1474,6 +1475,14 @@ func (t TxConfig) GasPriceRat() *big.Rat {
 // retention window is the span the node already keeps a task's data for, and
 // is the recommended value.
 const MinFastJoinLookbackBlocks = 7200
+
+// MinEvidenceRetentionBlocks is the smallest artifacts.minimum_retention_blocks:
+// the largest receipt_pending_blocks, the time a receipt may wait for the
+// recording Builder's check. The material of such a task is asked for only after
+// that wait. A chain halt during the wait adds its blocks to it, up to
+// outage_extension_max_blocks (14,400 recommended): 57,600 in all, which the
+// recommended retention covers.
+const MinEvidenceRetentionBlocks = 43200
 
 // DefaultSupportCheckIntervalMS is keeper.support_check_interval_ms when the
 // file leaves it out.
@@ -2452,6 +2461,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Artifacts.MinimumRetentionBlocks == 0 {
 		c.Artifacts.MinimumRetentionBlocks = 100800
+	}
+	if c.Artifacts.MinimumRetentionBlocks < MinEvidenceRetentionBlocks {
+		problems = append(problems, fmt.Sprintf("artifacts.minimum_retention_blocks must be at least %d", MinEvidenceRetentionBlocks))
 	}
 	if c.Keeper.SupportCheckIntervalMS > DefaultSupportCheckIntervalMS {
 		problems = append(problems, fmt.Sprintf("keeper.support_check_interval_ms must be at most %d", DefaultSupportCheckIntervalMS))

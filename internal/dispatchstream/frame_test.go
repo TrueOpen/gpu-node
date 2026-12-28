@@ -32,7 +32,7 @@ func TestVariantNumbersMatchGeneratedDescriptor(t *testing.T) {
 		if want[f.Name()] != variant(f.Number()) {
 			t.Fatalf("%s is field %d, pinned %d", f.Name(), f.Number(), want[f.Name()])
 		}
-		if v := variant(f.Number()); v != variantBinding && v != variantAck && v != variantKeepalive {
+		if v := variant(f.Number()); v != variantBinding && v != variantAck && v != variantKeepalive && v != variantDispatchRecord {
 			if variant(f.Number()).fromCortex() == variant(f.Number()).fromBuilder() {
 				t.Fatalf("%s must belong to exactly one direction", f.Name())
 			}

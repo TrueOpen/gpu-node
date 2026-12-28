@@ -49,13 +49,13 @@ func TestI6ProtocolTransactionsCarryNoFee(t *testing.T) {
 }
 
 // A zero-fee protocol transaction the chain refuses for its fee (insufficient fee, 13) is signed
-// again paying ceil(gas × price) — or what the node asked for — within the cap, and lands.
+// again paying ceil(gas × price) within the cap, whatever amount the refusal names, and lands.
 func TestI6RefusedZeroFeeFallsBackToPaying(t *testing.T) {
 	for _, tc := range []struct {
 		name, log string
 		want      func(gas uint64) uint64
 	}{
-		{"node names its fee", "insufficient fees; got:  required: 1500uusdc: insufficient fee", func(gas uint64) uint64 { return max((gas*5+999)/1000, 1500) }},
+		{"node names more than the price", "insufficient fees; got:  required: 1500uusdc: insufficient fee", func(gas uint64) uint64 { return (gas*5 + 999) / 1000 }},
 		{"no amount in the log", "insufficient fee", func(gas uint64) uint64 { return (gas*5 + 999) / 1000 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,5 +97,25 @@ func TestI6ProtocolTransactionOverTheExemptGasPays(t *testing.T) {
 	}
 	if want := (last.GasLimit*5 + 999) / 1000; last.Fee.Amount != want || obs.Fee.Amount != want {
 		t.Fatalf("fee %d, want %d", last.Fee.Amount, want)
+	}
+}
+
+// tx.gas_limit above the exempt bound does not make a protocol transaction pay: the copy that is
+// simulated carries no fee, so a signer without money learns the gas and sends it free.
+func TestI6ConfiguredGasAboveTheExemptBoundIsNotPaidFor(t *testing.T) {
+	for _, used := range []uint64{150_000, 0} { // 0: the node could not simulate it
+		signer := &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}
+		rpc := &pricedRPC{simulatingRPC: &simulatingRPC{scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
+			results: []BroadcastResult{{Code: CodeOK, TxHash: "0xfree"}}}, used: used}, price: big.NewRat(1, 200), known: true}
+		b := NewBroadcaster(BroadcasterConfig{ChainID: "trueopen-devnet-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000,
+			FeeDenom: "uusdc", GasLimit: 2 * ProtocolFeeExemptMaxGas, Signer: signer, RPC: rpc, Confirmer: confirmAlways()})
+		if obs, err := b.Submit(context.Background(), feeRequest(t, MsgSubmitVerifyCommit, 1_000_000)); err != nil || obs.Rejected {
+			t.Fatalf("Submit = %+v, %v", obs, err)
+		}
+		for i, r := range signer.requests {
+			if r.Fee.Amount != 0 || r.GasLimit > ProtocolFeeExemptMaxGas {
+				t.Fatalf("used %d: signature %d has fee %d and gas %d", used, i, r.Fee.Amount, r.GasLimit)
+			}
+		}
 	}
 }

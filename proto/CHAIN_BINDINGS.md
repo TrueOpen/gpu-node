@@ -3,10 +3,11 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`934d787c2ac30f2910c195ccc95efbda114f9ee5bcbe45f725548f4cbc46f7e6`) is the
+`2b048aa269875363f6a7251c0f24ed4a338bca4daf6e87f60eb585f24538e394`) is the
 `buf build` (buf v1.71.0) of TrueOpen/wire `integration/mainnet-economics` at
-`438758da74fb`, which has the input attestation fields (wire #109). go.mod pins
-the same commit; it is not a release tag.
+`c1f3bd7600a4`, which has the input attestation fields (wire #109) and the
+receipts that wait for the recording Builder (wire #113). go.mod pins the same
+commit; it is not a release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 

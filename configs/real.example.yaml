@@ -158,6 +158,8 @@ nexus:
   downgrade_descriptor_tls: false
 tx:
   enabled: true
+  # The most one transaction may pay, whatever the chain or a node asks: at least the chain's
+  # minimum gas price x 20,000,000 gas.
   max_fee_amount: 1000000
   # Must match the target chain's genesis business_denom.
   fee_denom: uusdc
@@ -321,7 +323,7 @@ dispatch:
     # missed probes: one Handler may hold the stream for handler_timeout_ms.
     keepalive_ms: 15000
     max_missed: 3
-  receipt_rescue_margin_blocks: 5
+  receipt_rescue_margin_blocks: 20
   omission:
     roster_grace_blocks: 20
     challenge_margin_blocks: 5

@@ -44,6 +44,7 @@ type AuditMaterialKeeper interface {
 	V1AuditMaterial(ctx context.Context, taskID []byte) (*taskv1.V1AuditMaterialViewV1, error)
 	CommittedCurrentServiceKey(ctx context.Context, participantType, operatorAddress string) (chainclient.ServiceKeySnapshot, uint64, error)
 	SelectedTaskBuilders(ctx context.Context, taskID string) ([]string, error)
+	TaskBillingAttestation(ctx context.Context, taskID []byte) (*taskv1.QueryTaskBillingAttestationResponse, error)
 }
 
 // auditMaterialChain adapts the Keeper client to auditmat.Chain.
@@ -286,7 +287,9 @@ func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, t
 		return err
 	}
 	digest := codec.HashWithDomain("TRUEOPEN_C4_MATERIAL_SELF_RESCUE_V1", append(append([]byte(nil), taskID[:]...), m.GetReceipt().GetAuditKeyFingerprint()...))
-	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest})
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest,
+		// The plane advances one task after another and reads the lock again before it sends again.
+		CallerRetries: true})
 	if err != nil {
 		return err
 	}
@@ -375,6 +378,10 @@ type AuditMaterialPlane struct {
 
 	watch *auditWatch
 	wake  chan struct{}
+	// roomAsked is when the chain was last asked about a held reservation, by
+	// pass; only decideWaitingRoom uses it and roomPass.
+	roomAsked map[[32]byte]uint64
+	roomPass  uint64
 
 	// unreachable: the Verifiers could not fetch from this Worker although the
 	// chain counts on it (checkMaterialEndpoint).
