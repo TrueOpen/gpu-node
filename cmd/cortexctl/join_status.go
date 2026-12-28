@@ -124,7 +124,7 @@ func (j *joinRun) status(ctx context.Context, models []string) error {
 	}
 
 	if len(models) == 0 {
-		return refused("CONFIG_INCOMPLETE", "节点配置里没有推理模型", "The node configuration has no inference model")
+		return refused("CONFIG_INCOMPLETE", "节点配置里没有模型", "The node configuration has no model")
 	}
 	missing := ""
 	var unread, end error

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -406,7 +407,7 @@ func newJoinCommand(stdout io.Writer) *cobra.Command {
 
 	var models []string
 	step("status", "Show how far the registration is; changes nothing", false, keyNone, func(c *cobra.Command) {
-		c.Flags().StringSliceVar(&models, "model", nil, "model ids on chain; default: the inference models of the configuration")
+		c.Flags().StringSliceVar(&models, "model", nil, "model ids on chain; default: the models of the configuration")
 	}, func(ctx context.Context, j *joinRun) error {
 		if len(models) == 0 {
 			profiles, err := j.cfg.LocalIdentity.ModelProfiles()
@@ -414,7 +415,7 @@ func newJoinCommand(stdout io.Writer) *cobra.Command {
 				return err
 			}
 			for _, p := range profiles {
-				if p.Capability == "inference" {
+				if !slices.Contains(models, p.ModelID) {
 					models = append(models, p.ModelID)
 				}
 			}
