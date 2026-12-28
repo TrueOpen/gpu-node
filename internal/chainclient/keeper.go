@@ -318,6 +318,9 @@ func (c *KeeperABCIClient) serviceBondAt(ctx context.Context, operatorAddress st
 		if err != nil {
 			return ServiceBondSnapshot{}, err
 		}
+		if available.Uint64() > effective.Uint64() {
+			return ServiceBondSnapshot{}, fmt.Errorf("Keeper service bond admission: available_bond %d is above effective_bond %d", available.Uint64(), effective.Uint64())
+		}
 		snapshot.Admission = &BondAdmissionSnapshot{EffectiveBond: effective, AvailableBond: available}
 	}
 	if snapshot.OperatorAddress != operatorAddress {

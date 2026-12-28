@@ -1320,8 +1320,13 @@ type ServiceBondAdmissionV1 struct {
 	// parameter, or the floor it joined under when that is lower. A tier without a
 	// floor has no row.
 	BondFloorByTier []*WorkerBondFloorV1 `protobuf:"bytes,3,rep,name=bond_floor_by_tier,json=bondFloorByTier,proto3" json:"bond_floor_by_tier,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The usable bootstrap funds in effective_bond; zero without any.
+	BootstrapBond *v1.Amount `protobuf:"bytes,4,opt,name=bootstrap_bond,json=bootstrapBond,proto3" json:"bootstrap_bond,omitempty"`
+	// The UNIX second of block time from which bootstrap_bond no longer counts; zero
+	// without any. A record made from then on is admitted on the rest alone.
+	BootstrapExpiryTime uint64 `protobuf:"varint,5,opt,name=bootstrap_expiry_time,json=bootstrapExpiryTime,proto3" json:"bootstrap_expiry_time,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ServiceBondAdmissionV1) Reset() {
@@ -1373,6 +1378,20 @@ func (x *ServiceBondAdmissionV1) GetBondFloorByTier() []*WorkerBondFloorV1 {
 		return x.BondFloorByTier
 	}
 	return nil
+}
+
+func (x *ServiceBondAdmissionV1) GetBootstrapBond() *v1.Amount {
+	if x != nil {
+		return x.BootstrapBond
+	}
+	return nil
+}
+
+func (x *ServiceBondAdmissionV1) GetBootstrapExpiryTime() uint64 {
+	if x != nil {
+		return x.BootstrapExpiryTime
+	}
+	return 0
 }
 
 // QueryWorkerQuotaRequest selects one Worker; period zero means the current
@@ -3806,11 +3825,13 @@ const file_hub_v1_query_registry_proto_rawDesc = "" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\"\x8c\x01\n" +
 	"\x18QueryServiceBondResponse\x122\n" +
 	"\x04bond\x18\x01 \x01(\v2\x18.hub.v1.ServiceBondStateB\x04\xc8\xde\x1f\x00R\x04bond\x12<\n" +
-	"\tadmission\x18\x02 \x01(\v2\x1e.hub.v1.ServiceBondAdmissionV1R\tadmission\"\xe6\x01\n" +
+	"\tadmission\x18\x02 \x01(\v2\x1e.hub.v1.ServiceBondAdmissionV1R\tadmission\"\xda\x02\n" +
 	"\x16ServiceBondAdmissionV1\x12>\n" +
 	"\x0eeffective_bond\x18\x01 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\reffectiveBond\x12>\n" +
 	"\x0eavailable_bond\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\ravailableBond\x12L\n" +
-	"\x12bond_floor_by_tier\x18\x03 \x03(\v2\x19.hub.v1.WorkerBondFloorV1B\x04\xc8\xde\x1f\x00R\x0fbondFloorByTier\"v\n" +
+	"\x12bond_floor_by_tier\x18\x03 \x03(\v2\x19.hub.v1.WorkerBondFloorV1B\x04\xc8\xde\x1f\x00R\x0fbondFloorByTier\x12>\n" +
+	"\x0ebootstrap_bond\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rbootstrapBond\x122\n" +
+	"\x15bootstrap_expiry_time\x18\x05 \x01(\x04R\x13bootstrapExpiryTime\"v\n" +
 	"\x17QueryWorkerQuotaRequest\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\"\x9c\x02\n" +
@@ -4103,48 +4124,49 @@ var file_hub_v1_query_registry_proto_depIdxs = []int32{
 	81, // 20: hub.v1.ServiceBondAdmissionV1.effective_bond:type_name -> shared.v1.Amount
 	81, // 21: hub.v1.ServiceBondAdmissionV1.available_bond:type_name -> shared.v1.Amount
 	82, // 22: hub.v1.ServiceBondAdmissionV1.bond_floor_by_tier:type_name -> hub.v1.WorkerBondFloorV1
-	83, // 23: hub.v1.QueryServiceUnbondingsRequest.status:type_name -> hub.v1.UnbondingStatus
-	72, // 24: hub.v1.QueryServiceUnbondingsRequest.page:type_name -> shared.v1.QueryPageRequestV1
-	84, // 25: hub.v1.QueryServiceUnbondingsResponse.entries:type_name -> hub.v1.UnbondingState
-	73, // 26: hub.v1.QueryServiceUnbondingsResponse.page:type_name -> shared.v1.QueryPageResponseV1
-	85, // 27: hub.v1.QueryCurrentServiceKeyRequest.participant_type:type_name -> shared.v1.ParticipantType
-	50, // 28: hub.v1.QueryCurrentServiceKeyResponse.binding:type_name -> hub.v1.CurrentServiceKeyViewV1
-	85, // 29: hub.v1.QueryServiceDescriptorRequest.participant_type:type_name -> shared.v1.ParticipantType
-	86, // 30: hub.v1.QueryServiceDescriptorResponse.descriptor:type_name -> hub.v1.ServiceDescriptorState
-	87, // 31: hub.v1.QueryModelCapabilityResponse.capability:type_name -> hub.v1.ModelCapabilityState
-	88, // 32: hub.v1.QueryModelSupportResponse.support:type_name -> hub.v1.ModelSupportState
-	89, // 33: hub.v1.QueryDailySupportResponse.support:type_name -> hub.v1.DailySupportState
-	51, // 34: hub.v1.QueryServiceLifecycleResponse.lifecycle:type_name -> hub.v1.ServiceLifecycleViewV1
-	90, // 35: hub.v1.QueryCurrentCandidatePoolResponse.snapshot:type_name -> hub.v1.CandidatePoolSnapshotViewV1
-	90, // 36: hub.v1.QueryCandidatePoolSnapshotResponse.snapshot:type_name -> hub.v1.CandidatePoolSnapshotViewV1
-	91, // 37: hub.v1.QueryCandidatePoolMemberResponse.member:type_name -> hub.v1.CandidatePoolMemberViewV1
-	72, // 38: hub.v1.QueryCandidatePoolMembersRequest.page:type_name -> shared.v1.QueryPageRequestV1
-	91, // 39: hub.v1.QueryCandidatePoolMembersResponse.members:type_name -> hub.v1.CandidatePoolMemberViewV1
-	73, // 40: hub.v1.QueryCandidatePoolMembersResponse.page:type_name -> shared.v1.QueryPageResponseV1
-	85, // 41: hub.v1.CurrentServiceKeyViewV1.participant_type:type_name -> shared.v1.ParticipantType
-	92, // 42: hub.v1.CurrentServiceKeyViewV1.cortex_service_key_status:type_name -> hub.v1.ServiceKeyStatus
-	92, // 43: hub.v1.CurrentServiceKeyViewV1.builder_service_key_status:type_name -> hub.v1.ServiceKeyStatus
-	93, // 44: hub.v1.CurrentServiceKeyViewV1.pending_rotation:type_name -> hub.v1.PendingServiceKeyRotationState
-	79, // 45: hub.v1.ServiceLifecycleViewV1.node:type_name -> hub.v1.CortexNodeState
-	80, // 46: hub.v1.ServiceLifecycleViewV1.bond:type_name -> hub.v1.ServiceBondState
-	94, // 47: hub.v1.QueryPerformanceCounterRequest.duty:type_name -> shared.v1.Duty
-	95, // 48: hub.v1.QueryPerformanceCounterResponse.counter:type_name -> hub.v1.PerformanceCounterState
-	94, // 49: hub.v1.QueryPerformanceScorePreviewRequest.duty:type_name -> shared.v1.Duty
-	72, // 50: hub.v1.QueryPerformanceScoresRequest.page:type_name -> shared.v1.QueryPageRequestV1
-	94, // 51: hub.v1.PerformanceScoreEntryV1.duty:type_name -> shared.v1.Duty
-	57, // 52: hub.v1.QueryPerformanceScoresResponse.entries:type_name -> hub.v1.PerformanceScoreEntryV1
-	73, // 53: hub.v1.QueryPerformanceScoresResponse.page:type_name -> shared.v1.QueryPageResponseV1
-	94, // 54: hub.v1.QueryPerformanceBucketTotalsRequest.duty:type_name -> shared.v1.Duty
-	96, // 55: hub.v1.QueryPerformanceBucketTotalsResponse.totals:type_name -> hub.v1.PerformanceBucketTotalsState
-	97, // 56: hub.v1.QueryPenaltyStateResponse.states:type_name -> hub.v1.PenaltyState
-	72, // 57: hub.v1.QueryCandidateSlotWaitlistRequest.page:type_name -> shared.v1.QueryPageRequestV1
-	98, // 58: hub.v1.QueryCandidateSlotWaitlistResponse.entries:type_name -> hub.v1.CandidateSlotWaitlistState
-	73, // 59: hub.v1.QueryCandidateSlotWaitlistResponse.page:type_name -> shared.v1.QueryPageResponseV1
-	60, // [60:60] is the sub-list for method output_type
-	60, // [60:60] is the sub-list for method input_type
-	60, // [60:60] is the sub-list for extension type_name
-	60, // [60:60] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	81, // 23: hub.v1.ServiceBondAdmissionV1.bootstrap_bond:type_name -> shared.v1.Amount
+	83, // 24: hub.v1.QueryServiceUnbondingsRequest.status:type_name -> hub.v1.UnbondingStatus
+	72, // 25: hub.v1.QueryServiceUnbondingsRequest.page:type_name -> shared.v1.QueryPageRequestV1
+	84, // 26: hub.v1.QueryServiceUnbondingsResponse.entries:type_name -> hub.v1.UnbondingState
+	73, // 27: hub.v1.QueryServiceUnbondingsResponse.page:type_name -> shared.v1.QueryPageResponseV1
+	85, // 28: hub.v1.QueryCurrentServiceKeyRequest.participant_type:type_name -> shared.v1.ParticipantType
+	50, // 29: hub.v1.QueryCurrentServiceKeyResponse.binding:type_name -> hub.v1.CurrentServiceKeyViewV1
+	85, // 30: hub.v1.QueryServiceDescriptorRequest.participant_type:type_name -> shared.v1.ParticipantType
+	86, // 31: hub.v1.QueryServiceDescriptorResponse.descriptor:type_name -> hub.v1.ServiceDescriptorState
+	87, // 32: hub.v1.QueryModelCapabilityResponse.capability:type_name -> hub.v1.ModelCapabilityState
+	88, // 33: hub.v1.QueryModelSupportResponse.support:type_name -> hub.v1.ModelSupportState
+	89, // 34: hub.v1.QueryDailySupportResponse.support:type_name -> hub.v1.DailySupportState
+	51, // 35: hub.v1.QueryServiceLifecycleResponse.lifecycle:type_name -> hub.v1.ServiceLifecycleViewV1
+	90, // 36: hub.v1.QueryCurrentCandidatePoolResponse.snapshot:type_name -> hub.v1.CandidatePoolSnapshotViewV1
+	90, // 37: hub.v1.QueryCandidatePoolSnapshotResponse.snapshot:type_name -> hub.v1.CandidatePoolSnapshotViewV1
+	91, // 38: hub.v1.QueryCandidatePoolMemberResponse.member:type_name -> hub.v1.CandidatePoolMemberViewV1
+	72, // 39: hub.v1.QueryCandidatePoolMembersRequest.page:type_name -> shared.v1.QueryPageRequestV1
+	91, // 40: hub.v1.QueryCandidatePoolMembersResponse.members:type_name -> hub.v1.CandidatePoolMemberViewV1
+	73, // 41: hub.v1.QueryCandidatePoolMembersResponse.page:type_name -> shared.v1.QueryPageResponseV1
+	85, // 42: hub.v1.CurrentServiceKeyViewV1.participant_type:type_name -> shared.v1.ParticipantType
+	92, // 43: hub.v1.CurrentServiceKeyViewV1.cortex_service_key_status:type_name -> hub.v1.ServiceKeyStatus
+	92, // 44: hub.v1.CurrentServiceKeyViewV1.builder_service_key_status:type_name -> hub.v1.ServiceKeyStatus
+	93, // 45: hub.v1.CurrentServiceKeyViewV1.pending_rotation:type_name -> hub.v1.PendingServiceKeyRotationState
+	79, // 46: hub.v1.ServiceLifecycleViewV1.node:type_name -> hub.v1.CortexNodeState
+	80, // 47: hub.v1.ServiceLifecycleViewV1.bond:type_name -> hub.v1.ServiceBondState
+	94, // 48: hub.v1.QueryPerformanceCounterRequest.duty:type_name -> shared.v1.Duty
+	95, // 49: hub.v1.QueryPerformanceCounterResponse.counter:type_name -> hub.v1.PerformanceCounterState
+	94, // 50: hub.v1.QueryPerformanceScorePreviewRequest.duty:type_name -> shared.v1.Duty
+	72, // 51: hub.v1.QueryPerformanceScoresRequest.page:type_name -> shared.v1.QueryPageRequestV1
+	94, // 52: hub.v1.PerformanceScoreEntryV1.duty:type_name -> shared.v1.Duty
+	57, // 53: hub.v1.QueryPerformanceScoresResponse.entries:type_name -> hub.v1.PerformanceScoreEntryV1
+	73, // 54: hub.v1.QueryPerformanceScoresResponse.page:type_name -> shared.v1.QueryPageResponseV1
+	94, // 55: hub.v1.QueryPerformanceBucketTotalsRequest.duty:type_name -> shared.v1.Duty
+	96, // 56: hub.v1.QueryPerformanceBucketTotalsResponse.totals:type_name -> hub.v1.PerformanceBucketTotalsState
+	97, // 57: hub.v1.QueryPenaltyStateResponse.states:type_name -> hub.v1.PenaltyState
+	72, // 58: hub.v1.QueryCandidateSlotWaitlistRequest.page:type_name -> shared.v1.QueryPageRequestV1
+	98, // 59: hub.v1.QueryCandidateSlotWaitlistResponse.entries:type_name -> hub.v1.CandidateSlotWaitlistState
+	73, // 60: hub.v1.QueryCandidateSlotWaitlistResponse.page:type_name -> shared.v1.QueryPageResponseV1
+	61, // [61:61] is the sub-list for method output_type
+	61, // [61:61] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_query_registry_proto_init() }

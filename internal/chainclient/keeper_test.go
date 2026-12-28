@@ -417,7 +417,7 @@ func TestKeeperABCIClientReadsServiceBondAdmission(t *testing.T) {
 	for _, c := range []struct {
 		effective, available string
 		ok                   bool
-	}{{"1200", "0", true}, {"18446744073709551615", "7", true}, {"", "1", false}, {"1", "", false}, {"01", "1", false}, {"1", "18446744073709551616", false}} {
+	}{{"1200", "0", true}, {"18446744073709551615", "7", true}, {"", "1", false}, {"1", "", false}, {"01", "1", false}, {"1", "18446744073709551616", false}, {"1", "2", false}} {
 		server := newABCITestServer(t, func(_ string, _ string, _ []byte) (proto.Message, uint32, string) {
 			return &hubv1.QueryServiceBondResponse{
 				Bond: &hubv1.ServiceBondState{OperatorAddress: "trueopen1operator", ActiveBond: 1_000, BondVersion: 1,
