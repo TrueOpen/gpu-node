@@ -141,6 +141,68 @@ func TestSweepTrashDeletesInBatches(t *testing.T) {
 	}
 }
 
+// The grace period runs from the retirement, however old the directory is.
+func TestSweepTrashCountsFromTheRetirement(t *testing.T) {
+	ctx := context.Background()
+	s := namespaceStore(t)
+	key := codec.Hash{1}
+	putInput(t, s, key)
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(s.root, taskRelDir(key)), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.DropInput(ctx, key); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if n, err := s.SweepTrash(ctx, time.Hour); err != nil || n != 0 {
+		t.Fatalf("deleted %d right after the retirement: %v", n, err)
+	}
+	trashed := filepath.Join(s.root, trashRelDir(key))
+	past := time.Now().Add(-61 * time.Minute)
+	if err := os.Chtimes(trashed, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SweepTrash(ctx, time.Hour); err != nil || n != 1 {
+		t.Fatalf("deleted %d after the grace period: %v", n, err)
+	}
+}
+
+// A directory that was in the trash before retirements were marked waits a whole
+// grace period from the first sweep that sees it, however old it is.
+func TestSweepTrashWaitsForUnmarkedDirectories(t *testing.T) {
+	ctx := context.Background()
+	s := namespaceStore(t)
+	key := codec.Hash{1}
+	putInput(t, s, key)
+	trashed := filepath.Join(s.root, trashRelDir(key))
+	if err := os.MkdirAll(filepath.Dir(trashed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(s.root, taskRelDir(key)), trashed); err != nil {
+		t.Fatal(err)
+	}
+	age := func(by time.Duration) {
+		t.Helper()
+		at := time.Now().Add(-by)
+		if err := os.Chtimes(trashed, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := func(want int) {
+		t.Helper()
+		if n, err := s.SweepTrash(ctx, time.Hour); err != nil || n != want {
+			t.Fatalf("deleted %d, want %d: %v", n, want, err)
+		}
+	}
+	age(48 * time.Hour)
+	sweep(0)
+	sweep(0) // also not by the sweep after the one that marked it
+	age(59 * time.Minute)
+	sweep(0)
+	age(61 * time.Minute)
+	sweep(1)
+}
+
 // Publications of different tasks run side by side; retiring waits for them.
 func TestPublicationsShareTheArtifactLock(t *testing.T) {
 	ctx := context.Background()

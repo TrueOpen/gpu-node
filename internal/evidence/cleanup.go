@@ -284,6 +284,17 @@ func sweepLocked(ctx context.Context, cfg CleanupConfig) (SweepResult, error) {
 				return result, err
 			}
 			result.Scanned++
+			// Retired by a version that did not set the mark, or just before a
+			// crash: when is not known, so the grace period starts now.
+			if _, err := os.Lstat(filepath.Join(taskPath, retiredName)); errors.Is(err, os.ErrNotExist) && cfg.SweepGracePeriod > 0 {
+				if err := markRetired(taskPath); err != nil {
+					return result, err
+				}
+				result.Pending++
+				continue
+			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return result, err
+			}
 			if info.ModTime().After(cutoff) {
 				result.Pending++
 				continue
@@ -342,7 +353,31 @@ func trashTaskDirectory(root string, taskHash codec.Hash) (bool, error) {
 	if err := fsyncDir(filepath.Dir(destination)); err != nil {
 		return false, err
 	}
+	// A crash or a failure before this leaves a directory without the mark; the
+	// next sweep sets it, and the grace period starts then.
+	if err := markRetired(destination); err != nil {
+		return false, err
+	}
 	return true, nil
+}
+
+// markRetired starts the grace period of a trashed task directory: it sets the
+// directory's time to now and leaves retiredName in it. A rename keeps the old
+// time, so without the mark the time says when the directory was last written,
+// not when it was retired.
+func markRetired(dir string) error {
+	f, err := os.OpenFile(filepath.Join(dir, retiredName), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	now := time.Now()
+	if err := os.Chtimes(dir, now, now); err != nil {
+		return err
+	}
+	return fsyncDir(dir)
 }
 
 // resolveTrustedRoot resolves the configured root and re-applies the ownership

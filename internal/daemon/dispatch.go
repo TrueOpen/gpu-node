@@ -286,13 +286,16 @@ type Dispatcher struct {
 	// pass; recoveryDue holds the Builders whose once-per-process gap
 	// recovery is still owed (nil: not planned yet); conflictAlerted the tickets whose winner conflict was
 	// alerted; claimTxWarned the one warning for claims without a Tx client;
-	// gcAt and gcCursor pace and resume the GC.
+	// gcAt and gcCursor pace and resume the GC; gcReads and gcReadTime are the
+	// chain reads of the running pass (work lock).
 	settledAt       uint64
 	recoveryDue     map[string]bool
 	conflictAlerted map[layout.StoredHash]bool
 	claimTxWarned   bool
 	gcAt            uint64
 	gcCursor        layout.StoredHash
+	gcReads         int
+	gcReadTime      time.Duration
 	// liab holds the task liability of accepted tickets the chain has not recorded yet (D9).
 	liab *acceptedLiabilities
 	// unrecorded bounds the output delivered ahead of the record; nil when off.

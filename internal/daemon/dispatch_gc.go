@@ -16,6 +16,17 @@ import (
 // gcBatch bounds the tickets one GC pass looks at.
 const gcBatch = 256
 
+// A GC pass reads the chain for the inputs it retires, under the work lock: at
+// most gcChainReads times, none after gcChainReadTime of reading, each no longer
+// than gcChainReadTimeout. The tickets left are taken at the next height.
+const (
+	gcChainReads       = 4
+	gcChainReadTime    = 250 * time.Millisecond
+	gcChainReadTimeout = time.Second
+)
+
+var errGCReadLimit = errors.New("the chain reads of this GC pass are used up")
+
 // trashSweepTimeout bounds one trash sweep.
 const trashSweepTimeout = time.Minute
 
@@ -59,17 +70,29 @@ func (d *Dispatcher) collectGarbage(ctx context.Context, height uint64) error {
 		}
 	}
 	var errs []error
+	next, at := layout.StoredHash{}, height
+	if len(tickets) == gcBatch {
+		next = tickets[len(tickets)-1]
+	}
+	d.gcReads, d.gcReadTime = 0, 0
 	for _, t := range tickets {
-		if err := d.collectTicket(ctx, t, height, span); err != nil {
+		err := d.collectTicket(ctx, t, height, span)
+		if errors.Is(err, errGCReadLimit) {
+			// From this ticket on at the next height, or at the usual pace
+			// when something failed.
+			next = cursor
+			if len(errs) == 0 {
+				at = height - min(height, d.cfg.GCEveryBlocks-1)
+			}
+			break
+		}
+		cursor = t
+		if err != nil {
 			errs = append(errs, fmt.Errorf("gc ticket %s: %w", t, err))
 		}
 	}
 	d.mu.Lock()
-	d.gcAt = height
-	d.gcCursor = layout.StoredHash{}
-	if len(tickets) == gcBatch {
-		d.gcCursor = tickets[len(tickets)-1]
-	}
+	d.gcAt, d.gcCursor = at, next
 	d.mu.Unlock()
 	d.sweepTrash()
 	return errors.Join(errs...)
@@ -116,7 +139,15 @@ func (d *Dispatcher) dropUnusedInput(ctx context.Context, rec layout.DispatchRec
 	if _, err := layout.GetVerifyRecord(ctx, d.cfg.Store, rec.TaskHash); !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	switch r, err := d.cfg.Chain.DispatchRecord(ctx, rec.SessionID[:], rec.OrderSequence); {
+	if d.gcReads >= gcChainReads || d.gcReadTime >= gcChainReadTime {
+		return errGCReadLimit
+	}
+	start := time.Now()
+	rctx, cancel := context.WithTimeout(ctx, gcChainReadTimeout)
+	r, err := d.cfg.Chain.DispatchRecord(rctx, rec.SessionID[:], rec.OrderSequence)
+	cancel()
+	d.gcReads, d.gcReadTime = d.gcReads+1, d.gcReadTime+time.Since(start)
+	switch {
 	case err != nil && !errors.Is(err, chainclient.ErrNotFound):
 		return fmt.Errorf("read the record before dropping the input: %w", err)
 	case err == nil && r.Winner == d.cfg.Operator:

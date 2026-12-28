@@ -185,3 +185,44 @@ func TestUnusedInputWaitsForTheLastTicketAndTheChain(t *testing.T) {
 		t.Fatalf("the input is still there: %v", err)
 	}
 }
+
+// One pass reads the chain for a few tickets only; the next height goes on
+// where it stopped, until all are collected.
+func TestUnusedInputsAreCollectedAFewAtATime(t *testing.T) {
+	ctx := context.Background()
+	x, _ := claimHarness(t)
+	x.d.cfg.GCEveryBlocks = 10
+	if err := x.handle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.d.HandleRevoke(ctx, hrBuilderA, dpRevoke(t, x, nexusv1.DispatchRevokeReasonV1_DISPATCH_REVOKE_REASON_V1_RBF)); err != nil {
+		t.Fatal(err)
+	}
+	rec := x.record(t)
+	if err := layout.DeleteDispatchRecord(ctx, x.st, rec.TicketHash); err != nil {
+		t.Fatal(err)
+	}
+	total := 2*gcChainReads + 1
+	for i := range total {
+		c := rec
+		c.TicketHash, c.TaskID, c.TaskHash = layout.StoredHash{1, byte(i)}, layout.StoredHash{2, byte(i)}, layout.StoredHash{3, byte(i)}
+		c.Revoke = nil
+		if _, _, err := layout.PutDispatchOffer(ctx, x.st, c); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := layout.PutDispatchRevoke(ctx, x.st, c.TicketHash, c.TaskID, c.Builder, rec.Revoke); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.ev.Write(ctx, evidence.WriteRequest{TaskHash: codec.Hash(c.TaskHash), TaskID: c.TaskID.String(), Kind: string(layout.ArtifactTaskInput), Data: []byte("input")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until := rec.ClaimFromHeight + 75
+	for pass, want := range []int{total - gcChainReads, total - 2*gcChainReads, 0} {
+		x.atHeight(t, until+uint64(pass))
+		left, err := layout.CollectableDispatchTickets(ctx, x.st, layout.StoredHash{}, total)
+		if err != nil || len(left) != want {
+			t.Fatalf("after pass %d %d tickets are left, want %d: %v", pass+1, len(left), want, err)
+		}
+	}
+}
