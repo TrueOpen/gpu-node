@@ -149,6 +149,86 @@ func TestARefusedRescueIsTriedAgain(t *testing.T) {
 	}
 }
 
+// recordingTx takes every receipt at the chain's height without the chain
+// accepting it, except that accept makes the next one accepted.
+type recordingTx struct {
+	x              *dispatchHarness
+	sent           int
+	accept, reject bool
+}
+
+func (f *recordingTx) Submit(_ context.Context, r txclient.Request) (txclient.Observation, error) {
+	f.sent++
+	obs := txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, TxHash: "AB12"}
+	if f.reject {
+		obs.Rejected, obs.RejectReason = true, "over the quota"
+		return obs, nil
+	}
+	f.x.chain.with(func(c *fakeDispatchChain) {
+		c.assignment.Height, c.assignment.ReceiptAccepted = c.height, f.accept
+		obs.IncludedHeight = c.height
+	})
+	return obs, nil
+}
+
+// A receipt the chain recorded as refused is sent again after some blocks, until
+// the chain accepts it.
+func TestARecordedRefusalIsSentAgain(t *testing.T) {
+	ctx := context.Background()
+	tx := &recordingTx{}
+	x, _, _ := seedDispatchedInferWith(t, func(c *DispatcherConfig) { c.Tx, c.ServiceAddress, c.ReceiptRescueMarginBlocks = tx, hrCortex, 40 })
+	tx.x = x
+	rec := x.record(t)
+	if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(rec.TicketHash), dpSignedReceipt(t, rec)); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func(height uint64, sent int, refusedAt uint64, hash string) {
+		t.Helper()
+		x.chain.with(func(f *fakeDispatchChain) { f.height = height })
+		_ = x.d.Sweep(ctx)
+		if got := x.record(t); tx.sent != sent || got.RescueRefusedHeight != refusedAt || got.RescueTxHash != hash {
+			t.Fatalf("height %d: %d sent, refused at %d, tx %q; want %d, %d, %q", height, tx.sent, got.RescueRefusedHeight, got.RescueTxHash, sent, refusedAt, hash)
+		}
+	}
+	sweep(121, 1, 121, "")
+	sweep(130, 1, 121, "")
+	tx.reject = true // still no room: the chain refuses it without a second record
+	sweep(131, 2, 131, "")
+	sweep(140, 2, 131, "")
+	tx.reject, tx.accept = false, true
+	sweep(141, 3, 131, "AB12")
+	sweep(149, 3, 131, "AB12")
+}
+
+// The receipt of an image or video order is not sent again after such a record.
+func TestARecordedRefusalOfAFileIsNotSentAgain(t *testing.T) {
+	ctx := context.Background()
+	tx := &recordingTx{}
+	x, _, _ := seedDispatchedInferWith(t, func(c *DispatcherConfig) { c.Tx, c.ServiceAddress, c.ReceiptRescueMarginBlocks = tx, hrCortex, 40 })
+	tx.x = x
+	rec := x.record(t)
+	receipt := dpSignedReceipt(t, rec)
+	receipt.RequiredEvidenceCommitments = []builderclient.EvidenceCommitment{
+		{EvidenceKind: nodewire.EvidenceKindWorkerAnchorOpening, EvidenceHashOrRoot: codec.HashBytes([]byte("a")), EncodedSizeBytes: 9},
+	}
+	if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(rec.TicketHash), receipt); err != nil {
+		t.Fatal(err)
+	}
+	// Refused altogether, it is sent again, but not by every sweep.
+	for _, c := range []struct {
+		height, refusedAt uint64
+		sent              int
+		hash              string
+	}{{121, 121, 1, ""}, {122, 121, 1, ""}, {131, 131, 2, "AB12"}, {145, 131, 2, "AB12"}} {
+		tx.reject = c.height < 131
+		x.chain.with(func(f *fakeDispatchChain) { f.height = c.height })
+		_ = x.d.Sweep(ctx)
+		if got := x.record(t); tx.sent != c.sent || got.RescueRefusedHeight != c.refusedAt || got.RescueTxHash != c.hash || len(got.Receipt) == 0 || got.ReceiptAccepted {
+			t.Fatalf("height %d: %d sent, record %+v", c.height, tx.sent, got)
+		}
+	}
+}
+
 // payloadCarriesHex reports whether the base64 ProtoJSON payload carries the
 // bytes of a hex field.
 func payloadCarriesHex(t *testing.T, payload []byte, hexValue string) bool {
