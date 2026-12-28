@@ -34,6 +34,10 @@ import (
 // verify, which must stay fail-closed.
 var ErrNoCurrentDescriptor = errors.New("Builder has no current service descriptor")
 
+// ErrServiceKeyRevoked reports a Builder whose current service key the chain
+// records as revoked: it signs nothing until it registers another one.
+var ErrServiceKeyRevoked = errors.New("current service key is revoked")
+
 // ErrPlaintextEndpoint reports a refused plaintext endpoint. It is a policy
 // rejection, not a transport failure, so it must never be reported as
 // retryable, and it is the one refusal nexus.allow_insecure_descriptor relaxes.
@@ -275,9 +279,12 @@ func validateServiceKey(key chainclient.ServiceKeySnapshot, operator string, hei
 	// simply not ACTIVE, with no cutoff recorded, is refused outright.
 	if revoked := key.RevokedHeight.Uint64(); revoked != 0 {
 		if revoked <= height {
-			return fmt.Errorf("Builder %s current service key was revoked at height %d", operator, revoked)
+			return fmt.Errorf("Builder %s: %w at height %d", operator, ErrServiceKeyRevoked, revoked)
 		}
 		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(key.Status), "REVOKED") {
+		return fmt.Errorf("Builder %s service key status is REVOKED: %w", operator, ErrServiceKeyRevoked)
 	}
 	if !strings.EqualFold(strings.TrimSpace(key.Status), "ACTIVE") {
 		return fmt.Errorf("Builder %s current service key status is %q", operator, key.Status)

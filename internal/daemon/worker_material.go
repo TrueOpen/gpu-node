@@ -45,24 +45,29 @@ var errNoMaterialEndpoint = errors.New("the Worker publishes no usable material 
 // workerMaterialEndpoint is the published endpoint and public-key pin of a
 // Worker's WorkerMaterialService.
 func workerMaterialEndpoint(ctx context.Context, r ServiceDescriptorReader, worker string) (*url.URL, [32]byte, error) {
+	u, pin, _, err := workerMaterialEndpointVersion(ctx, r, worker)
+	return u, pin, err
+}
+
+func workerMaterialEndpointVersion(ctx context.Context, r ServiceDescriptorReader, worker string) (*url.URL, [32]byte, string, error) {
 	var pin [32]byte
 	d, err := r.ServiceDescriptor(ctx, chainclient.ParticipantTypeCortexNode, worker, 0)
 	if errors.Is(err, chainclient.ErrNotFound) {
-		return nil, pin, fmt.Errorf("%w: no service descriptor", errNoMaterialEndpoint)
+		return nil, pin, "", fmt.Errorf("%w: no service descriptor", errNoMaterialEndpoint)
 	}
 	if err != nil {
-		return nil, pin, fmt.Errorf("%w: %v", errEndpointUnread, err)
+		return nil, pin, "", fmt.Errorf("%w: %v", errEndpointUnread, err)
 	}
 	ep, err := d.Endpoint(chainclient.EndpointKindWorkerMaterial)
 	if err != nil {
-		return nil, pin, fmt.Errorf("%w: %v", errNoMaterialEndpoint, err)
+		return nil, pin, "", fmt.Errorf("%w: %v", errNoMaterialEndpoint, err)
 	}
 	u, err := url.Parse(ep.URI)
 	hash, pinned := ep.TLSPubkeyHash.Hash()
 	if err != nil || u.Scheme != "https" || !pinned {
-		return nil, pin, fmt.Errorf("%w: it must be https with a tls_pubkey_hash", errNoMaterialEndpoint)
+		return nil, pin, "", fmt.Errorf("%w: it must be https with a tls_pubkey_hash", errNoMaterialEndpoint)
 	}
-	return u, [32]byte(hash), nil
+	return u, [32]byte(hash), ep.ProtocolVersion, nil
 }
 
 // pinnedTLS accepts exactly the server certificate with the public key pin.
@@ -205,9 +210,26 @@ const (
 	materialEndpointWarnEvery  = time.Hour
 )
 
-// materialRuleReader is the chain's current material_lock_rule.
+// What the published endpoint says of the node behind it: one of version 2 keeps the
+// material of an order until no audit can ask for it.
+const (
+	materialProtocolV1 = "v1"
+	materialProtocolV2 = "v2"
+)
+
+var errEndpointVersion = errors.New("another protocol_version is published")
+
+func (p *AuditMaterialPlane) materialProtocolVersion() string {
+	if p.keepsUnsampled() {
+		return materialProtocolV2
+	}
+	return materialProtocolV1
+}
+
+// materialRuleReader is the chain's current material_lock_rule and
+// recheck_unpaid_orders.
 type materialRuleReader interface {
-	MaterialLockRule(ctx context.Context) (uint32, error)
+	MaterialRules(ctx context.Context) (lockRule, recheckOrders uint32, err error)
 }
 
 // CheckMaterialEndpoint compares this Worker's published material endpoint with
@@ -234,7 +256,7 @@ func (p *AuditMaterialPlane) CheckMaterialEndpoint(ctx context.Context) error {
 		err := p.checkMaterialEndpoint(ctx, reader)
 		switch now := p.unreachable.Load(); {
 		case now && !stopped:
-			p.log.Error("ALARM: no new orders are taken: the material endpoint is not published and material_lock_rule is 1")
+			p.log.Error("ALARM: no new orders are taken: the material endpoint is not published as it should be and material_lock_rule is 1")
 			warned = time.Time{}
 		case stopped && !now:
 			p.log.Info("material endpoint: new orders are taken again")
@@ -242,7 +264,7 @@ func (p *AuditMaterialPlane) CheckMaterialEndpoint(ctx context.Context) error {
 		if err != nil && ctx.Err() == nil && time.Since(warned) >= materialEndpointWarnEvery {
 			warned = time.Now()
 			p.log.Warn("material endpoint: publish it in this Worker's service descriptor (MsgUpdateServiceDescriptor)", "error", err,
-				"endpoint_kind", "SERVICE_ENDPOINT_KIND_WORKER_MATERIAL", "uri", p.cfg.KeyEndpoint,
+				"endpoint_kind", "SERVICE_ENDPOINT_KIND_WORKER_MATERIAL", "uri", p.cfg.KeyEndpoint, "protocol_version", p.materialProtocolVersion(),
 				"tls_pubkey_hash", hex.EncodeToString(p.tls.SPKISHA256[:]))
 		}
 		timer.Reset(materialEndpointCheckEvery)
@@ -261,8 +283,9 @@ func (p *AuditMaterialPlane) checkMaterialEndpoint(ctx context.Context, reader S
 		return problem
 	}
 	if rules, ok := reader.(materialRuleReader); ok {
-		if rule, err := rules.MaterialLockRule(ctx); err == nil {
-			p.unreachable.Store(rule != 0)
+		if rule, recheck, err := rules.MaterialRules(ctx); err == nil {
+			// The version matters only while orders are rechecked.
+			p.unreachable.Store(rule != 0 && (recheck != 0 || !errors.Is(problem, errEndpointVersion)))
 		}
 	}
 	return problem
@@ -291,7 +314,7 @@ func publiclyDialable(ctx context.Context, host string) error {
 }
 
 func (p *AuditMaterialPlane) materialEndpointProblem(ctx context.Context, reader ServiceDescriptorReader) error {
-	u, pin, err := workerMaterialEndpoint(ctx, reader, p.cfg.Operator)
+	u, pin, version, err := workerMaterialEndpointVersion(ctx, reader, p.cfg.Operator)
 	if err != nil {
 		return err
 	}
@@ -305,6 +328,9 @@ func (p *AuditMaterialPlane) materialEndpointProblem(ctx context.Context, reader
 		if err := publiclyDialable(ctx, u.Hostname()); err != nil {
 			return err
 		}
+	}
+	if own := p.materialProtocolVersion(); version != own {
+		return fmt.Errorf("%w: the descriptor says %q, this node's is %q", errEndpointVersion, version, own)
 	}
 	port := u.Port()
 	if port == "" {

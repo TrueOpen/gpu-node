@@ -84,6 +84,10 @@ type Request struct {
 	// the one measured for V1 panel commits, not the D9 commit reserve (I5 item 3). It is never
 	// signed or sent.
 	V1Panel bool
+	// CallerRetries: a refusal that may pass by itself (the signer cannot pay, the price just
+	// changed, the message is not due) is returned at once instead of waited out. For a caller
+	// that looks at the chain again and sends again, and that must not be held up meanwhile.
+	CallerRetries bool
 }
 
 type Observation struct {

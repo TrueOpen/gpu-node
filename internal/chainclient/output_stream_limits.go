@@ -103,19 +103,31 @@ const taskParamsSchemaVersionV3 = 3
 // TaskV1ProtocolEnabled reads the task's frozen parameters at the committed height and applies the
 // chain's rule: schema_version >= 3 and verification.v1_protocol_enabled.
 func (c *KeeperABCIClient) TaskV1ProtocolEnabled(ctx context.Context, taskID string) (bool, error) {
+	params, err := c.taskFrozenParams(ctx, taskID)
+	return err == nil && taskV1Enabled(params), err
+}
+
+func (c *KeeperABCIClient) taskFrozenParams(ctx context.Context, taskID string) (*taskv1.TaskParamsV1, error) {
 	id, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(taskID)), "0x"))
 	if err != nil || len(id) != 32 {
-		return false, fmt.Errorf("task id %q is not 32 bytes of hex", taskID)
+		return nil, fmt.Errorf("task id %q is not 32 bytes of hex", taskID)
 	}
 	height, err := c.CommittedHeight(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	var response taskv1.QueryTaskFrozenParamsResponse
 	if err := c.query(ctx, taskQuery+"TaskFrozenParams", height, &taskv1.QueryTaskFrozenParamsRequest{TaskId: id}, &response); err != nil {
-		return false, err
+		return nil, err
 	}
-	return taskV1Enabled(response.GetParams()), nil
+	return response.GetParams(), nil
+}
+
+// TaskReceiptWaits reports whether the parameters frozen for the task set
+// receipt_pending_blocks.
+func (c *KeeperABCIClient) TaskReceiptWaits(ctx context.Context, taskID string) (bool, error) {
+	params, err := c.taskFrozenParams(ctx, taskID)
+	return params.GetVerification().GetReceiptPendingBlocks() != 0, err
 }
 
 func taskV1Enabled(params *taskv1.TaskParamsV1) bool {

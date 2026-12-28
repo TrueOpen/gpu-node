@@ -482,7 +482,9 @@ func (f V1VerifyFetcher) checkDownloadHost(raw string) error {
 
 // V1VerifyTx submits this node's own V1 transactions: commit, reveal and
 // report under the current service address (never relayed by a Task
-// Builder), the reference verdict under the reference operator key.
+// Builder), the reference verdict under the reference operator key. The engine
+// sends a refused one again after a few blocks, so none waits here with the
+// signer's lock held (CallerRetries).
 type V1VerifyTx struct {
 	Runtime *Runtime
 	// Reference / ReferenceAddress sign MsgSubmitReferenceVerdict; nil when
@@ -555,7 +557,7 @@ func (t V1VerifyTx) SubmitCommit(ctx context.Context, c nodewire.VerifyCommitV1,
 	}
 	unlock := t.serial(t.WorkloadSerial)
 	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(c.TaskID), Kind: txclient.MsgSubmitVerifyCommit, Payload: payload,
-		DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_COMMIT_SELF_SUBMIT_V1", c.CommitHash),
+		DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_COMMIT_SELF_SUBMIT_V1", c.CommitHash),
 		V1Panel: true})
 	unlock()
 	if err != nil {
@@ -613,7 +615,7 @@ func (t V1VerifyTx) SubmitResult(ctx context.Context, r nodewire.ResultReceiptV3
 	}
 	unlock := t.serial(t.WorkloadSerial)
 	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(r.TaskID), Kind: txclient.MsgSubmitVerifyResult, Payload: payload,
-		DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_REVEAL_SELF_SUBMIT_V1", r.VerifierValueRoot)})
+		DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_REVEAL_SELF_SUBMIT_V1", r.VerifierValueRoot)})
 	unlock()
 	if err != nil {
 		return v1verify.TxOutcome{}, err
@@ -642,7 +644,7 @@ func (t V1VerifyTx) SubmitReport(ctx context.Context, taskID [32]byte, reason ui
 	}
 	unlock := t.serial(t.WorkloadSerial)
 	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgReportDataUnavailable, Payload: payload,
-		DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REPORT_V1", append(taskID[:], byte(reason)))})
+		DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REPORT_V1", append(taskID[:], byte(reason)))})
 	unlock()
 	if err != nil {
 		return v1verify.TxOutcome{}, err
@@ -672,7 +674,7 @@ func (t V1VerifyTx) SubmitReferenceVerdict(ctx context.Context, msg *taskv1.MsgS
 		}
 	}
 	obs, err := t.Reference.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(m.GetTaskId()), Kind: txclient.MsgSubmitReferenceVerdict,
-		Payload: payload, DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_REFERENCE_VERDICT_V1", payload)})
+		Payload: payload, DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_REFERENCE_VERDICT_V1", payload)})
 	unlock()
 	if err != nil {
 		return v1verify.TxOutcome{}, err

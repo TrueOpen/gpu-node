@@ -102,6 +102,7 @@ var _ DispatchEnqueuer = (*dispatchstream.Session)(nil)
 // §5.1). *evidence.Store satisfies it.
 type DispatchInputSink interface {
 	Write(context.Context, evidence.WriteRequest) (evidence.Ref, error)
+	ReadTaskKind(ctx context.Context, taskHash codec.Hash, kind string) ([]byte, error)
 }
 
 var _ DispatchInputSink = (*evidence.Store)(nil)
@@ -110,6 +111,9 @@ var _ DispatchInputSink = (*evidence.Store)(nil)
 // *evidence.Store satisfies it.
 type DispatchEvidenceDropper interface {
 	DropNamespace(context.Context, codec.Hash) error
+	HasNamespace(codec.Hash) (bool, error)
+	DropInput(context.Context, codec.Hash) (bool, error)
+	SweepTrash(ctx context.Context, grace time.Duration) (int, error)
 }
 
 var _ DispatchEvidenceDropper = (*evidence.Store)(nil)
@@ -178,12 +182,24 @@ type DispatcherConfig struct {
 	Retiring map[string]bool
 	// ReceiptRescueMarginBlocks is how many blocks before
 	// infer_deadline_height an unaccepted receipt is self-submitted (CD §8.5).
-	// Required with Tx; there is no built-in default (CD §15.3).
+	// Required with Tx (CD §15.3). A value below the least margin is raised
+	// (rescueMargin).
 	ReceiptRescueMarginBlocks uint64
+	// ConcurrentRescue sends the receipts that are due at once instead of one
+	// after another (rescueReceipts). Set it only with tx.shared_sequences.
+	ConcurrentRescue bool
+
+	// OutputConfirmation returns the dispatching Builder's stored confirmation
+	// of a ticket's output, nil when there is none. Nil: receipts are
+	// self-submitted without it.
+	OutputConfirmation func(ctx context.Context, rec layout.DispatchRecord) (*builderclient.StorageConfirmation, error)
 
 	// Evidence retires the evidence scope of a never-recorded ticket at GC
 	// (S6). Nil: store rows only.
 	Evidence DispatchEvidenceDropper
+	// TrashGrace is how long a retired evidence directory stays on disk before
+	// GC deletes it (artifacts.sweep_grace_period).
+	TrashGrace time.Duration
 	// ClaimRetryBlocks spaces compensation claim re-submissions (default 5),
 	// ClaimRecheckBlocks re-reads of a pending claim past its rebuttal
 	// deadline (default 10), GCEveryBlocks GC passes (default 10). Local
@@ -243,6 +259,18 @@ type DispatcherConfig struct {
 	// check: the check is given up (and the offer accepted as before) when
 	// it has not finished by then. Default 300 ms.
 	OfferInputAnswerMargin time.Duration
+	// StoreInputBeforeAccept stores the order input before an accept that says
+	// input_held. Off, the accept goes once the input is checked, and the input
+	// is stored behind it, before the inference starts.
+	StoreInputBeforeAccept bool
+	// AttestationAnswerMargin is how long before a ticket's answer_by_ms, and
+	// before the accept deadline, an accept under input attestation is
+	// answered with what is stored by then: the time to sign, store and send
+	// it. Default 400 ms.
+	AttestationAnswerMargin time.Duration
+	// IssueHeightTolerance is how many blocks a ticket's issue_height may be
+	// from the height the offer is evaluated at. Default 50.
+	IssueHeightTolerance uint64
 }
 
 // Dispatcher answers DispatchOfferV1, DispatchRevokeV1 and
@@ -257,6 +285,8 @@ type Dispatcher struct {
 	// head is the newest committed height RunWarm read; it judges whether the
 	// held read-ahead height is fresh enough to answer an offer at.
 	head atomic.Uint64
+	// attestation is the input attestation schedule last read.
+	attestation atomic.Pointer[attestationSchedule]
 
 	// work serialises the store-side state machine: offer answers, revokes,
 	// input responses and sweeps. It is a semaphore so a waiter gives up with
@@ -280,13 +310,25 @@ type Dispatcher struct {
 	// pass; recoveryDue holds the Builders whose once-per-process gap
 	// recovery is still owed (nil: not planned yet); conflictAlerted the tickets whose winner conflict was
 	// alerted; claimTxWarned the one warning for claims without a Tx client;
-	// gcAt and gcCursor pace and resume the GC.
+	// gcAt and gcCursor pace and resume the GC; gcReads and gcReadTime are the
+	// chain reads of the running pass (work lock).
 	settledAt       uint64
 	recoveryDue     map[string]bool
 	conflictAlerted map[layout.StoredHash]bool
 	claimTxWarned   bool
 	gcAt            uint64
 	gcCursor        layout.StoredHash
+	// blocks measures the block interval from the heights Sweep reads, and
+	// rescueMarginLogged is the last margin logged; both guarded by the work
+	// lock.
+	blocks             blockClock
+	rescueMarginLogged uint64
+	// rescuing are the tickets whose receipt is being sent on a goroutine of
+	// rescueWG (ConcurrentRescue), guarded by mu.
+	rescuing   map[layout.StoredHash]bool
+	rescueWG   sync.WaitGroup
+	gcReads    int
+	gcReadTime time.Duration
 	// liab holds the task liability of accepted tickets the chain has not recorded yet (D9).
 	liab *acceptedLiabilities
 	// unrecorded bounds the output delivered ahead of the record; nil when off.
@@ -316,6 +358,9 @@ type Dispatcher struct {
 	// and a redelivered offer leave them alone. inputCommitWG counts them.
 	inputCommits  map[layout.StoredHash]struct{}
 	inputCommitWG sync.WaitGroup
+	// trashSweeping is set while a trash sweep of GC runs; trashWG counts it.
+	trashSweeping atomic.Bool
+	trashWG       sync.WaitGroup
 	// beforeInputCommitLock, when set (tests), runs in commitInlineInputAsync
 	// after the input is published and before the work lock is taken.
 	beforeInputCommitLock func()
@@ -346,6 +391,9 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if (cfg.Tx != nil || cfg.Submitter != nil) && cfg.ReceiptRescueMarginBlocks == 0 {
 		return nil, errors.New("dispatcher: receipt self-rescue needs ReceiptRescueMarginBlocks")
+	}
+	if (cfg.Tx != nil || cfg.Submitter != nil) && cfg.ReceiptRescueMarginBlocks < minRescueMarginBlocks && cfg.Logger != nil {
+		cfg.Logger.Warn("dispatch.receipt_rescue_margin_blocks is too small and is raised", "configured", cfg.ReceiptRescueMarginBlocks, "least", minRescueMarginBlocks)
 	}
 	if cfg.Tx != nil && cfg.Submitter == nil && cfg.ServiceAddress == "" {
 		return nil, errors.New("dispatcher: a Tx client needs its ServiceAddress")
@@ -380,6 +428,12 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	if cfg.OfferInputAnswerMargin <= 0 {
 		cfg.OfferInputAnswerMargin = defaultOfferInputAnswerMargin
 	}
+	if cfg.AttestationAnswerMargin <= 0 {
+		cfg.AttestationAnswerMargin = defaultAttestationAnswerMargin
+	}
+	if cfg.IssueHeightTolerance == 0 {
+		cfg.IssueHeightTolerance = defaultIssueHeightTolerance
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -399,7 +453,7 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 		cfg: cfg, chain: newDispatchFacts(cfg.Chain), work: make(chan struct{}, 1),
 		profiles: profiles, deadline: map[layout.StoredHash]time.Time{}, received: map[layout.StoredHash]time.Time{},
 		rebound: map[string]bool{}, wake: make(chan struct{}, 1),
-		conflictAlerted: map[layout.StoredHash]bool{}, offerChecks: map[layout.StoredHash]*offerInputCheck{}, reasking: map[layout.StoredHash]bool{},
+		conflictAlerted: map[layout.StoredHash]bool{}, offerChecks: map[layout.StoredHash]*offerInputCheck{}, reasking: map[layout.StoredHash]bool{}, rescuing: map[layout.StoredHash]bool{},
 		inlineInputs: map[layout.StoredHash][]byte{},
 		inputCommits: map[layout.StoredHash]struct{}{},
 		afterFunc:    func(after time.Duration, f func()) func() bool { return time.AfterFunc(after, f).Stop },

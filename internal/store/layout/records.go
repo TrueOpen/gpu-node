@@ -255,6 +255,19 @@ type Evidence struct {
 	RetentionStartHeight uint64 `json:"retention_start_height"`
 	CleanupHeight        uint64 `json:"cleanup_height"`
 	TerminalOrSettled    bool   `json:"terminal_or_settled"`
+
+	// Worked is set for a task this node worked: what of its infer and task
+	// records finds the material again after both are deleted.
+	Worked *WorkedTask `json:"worked,omitempty"`
+}
+
+// WorkedTask is the part of a settled task's records its audit bundle is built
+// with (an order that is not sampled can be audited later).
+type WorkedTask struct {
+	DispatchTicketHash     StoredHash `json:"dispatch_ticket_hash"`
+	AcceptedInputHash      StoredHash `json:"accepted_input_hash"`
+	OutputDigest           StoredHash `json:"output_digest"`
+	BuilderOperatorAddress string     `json:"builder_operator_address"`
 }
 
 // EvidenceEntry pairs a task hash with its evidence record.

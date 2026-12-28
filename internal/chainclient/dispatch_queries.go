@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TrueOpen/wire/dispatch"
+
 	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
@@ -169,6 +171,9 @@ type DispatchParamsSnapshot struct {
 	// FullWalkHeight is the earliest_submit_height from which every round of an
 	// order starts at rank 0; zero when the chain has not set one.
 	FullWalkHeight uint64
+	// InputAttestation is input_attestation_schedule. Only the current
+	// parameters' list counts, never the one in a Session's frozen parameters.
+	InputAttestation []dispatch.InputAttestationRow
 }
 
 // DispatchParams is DispatchParamsAt the latest committed height.
@@ -200,8 +205,18 @@ func dispatchParamsSnapshot(height uint64, params *taskv1.TaskParamsV1) (Dispatc
 	if params.GetSchemaVersion() < 1 || d == nil || d.GetRecordDeadlineBlocks() == 0 {
 		return DispatchParamsSnapshot{}, fmt.Errorf("Keeper Task params carry no dispatch record_deadline_blocks")
 	}
+	var rows []dispatch.InputAttestationRow
+	for _, r := range d.GetInputAttestationSchedule() {
+		if n := len(rows); r.GetEffectiveHeight() == 0 || n > 0 && r.GetEffectiveHeight() <= rows[n-1].EffectiveHeight {
+			return DispatchParamsSnapshot{}, fmt.Errorf("Keeper input_attestation_schedule is not in order")
+		}
+		rows = append(rows, dispatch.InputAttestationRow{
+			EffectiveHeight: r.GetEffectiveHeight(), Mode: r.GetMode(), MaxUnwitnessedSkips: r.GetMaxUnwitnessedSkips(),
+			AttestedRecordLagBlocks: r.GetAttestedRecordLagBlocks(), DispatchWalkMaxBlocks: r.GetDispatchWalkMaxBlocks(),
+		})
+	}
 	return DispatchParamsSnapshot{
-		Height: height, RecordDeadlineBlocks: d.GetRecordDeadlineBlocks(),
+		Height: height, RecordDeadlineBlocks: d.GetRecordDeadlineBlocks(), InputAttestation: rows,
 		CompensationClaimWindowBlocks: d.GetDispatchCompensationClaimWindowBlocks(),
 		CompensationRebuttalBlocks:    d.GetDispatchCompensationRebuttalBlocks(),
 		ChallengeWindowBlocks:         d.GetDispatchChallengeWindowBlocks(),

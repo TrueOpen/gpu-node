@@ -3,11 +3,12 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`a704b95a21b169826a11d6e4b27ff0c677a5daf60ec436152d61151096eb70e9`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire `feat/dispatch-walk-rule` at
-`35256252b6a3` (wire #104): wire main with `DispatchParamsV1.full_walk_height`
-and `DispatchRecordV1.walk_rule`. go.mod pins the same commit; it is not a
-release tag. Move both to wire main once #104 is merged.
+`1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire `pin/recheck` at
+`a6ccffc09026`, which has the input attestation fields (wire #109), the
+receipts that wait for the recording Builder (wire #113) and the audits of
+unpaid orders (wire #114). go.mod pins the same
+commit; it is not a release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 
@@ -255,14 +256,7 @@ URLs and decode their payloads as ProtoJSON of the generated `task.v1` types
 `/task.v1.MsgClaimDispatchCompensation`, `/task.v1.MsgChallengeDispatchOmission`,
 `/task.v1.MsgReportDispatchRosterUnavailable`. Each is submitted with the
 current service address as submitter, the same address the broadcaster signs as.
-A node without `tx.enabled` submits none of them. With
-`dispatch.draw_challenge.enabled` it also needs
-`/task.v1.MsgChallengeDispatchDraw`, and the node reads
-`/task.v1.Query/TaskFrozenParams` and `/hub.v1.Query/{CandidatePoolSnapshot,
-CandidatePoolMembers,CandidatePoolSnapshotMember}`. A roster a Builder answers
-a report with is not kept in state: the node reads it from the
-`/task.v1.MsgRespondDispatchChallenge` of the block that dismissed the report,
-through the RPC method `block`.
+A node without `tx.enabled` submits none of them.
 
 The signing service must decode them at b30fba8 too:
 `MsgChallengeDispatchOmission` gained `bound_handraise_root` (field 9).

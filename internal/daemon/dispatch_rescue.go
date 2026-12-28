@@ -1,77 +1,184 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
+	"github.com/TrueOpen/cortex/internal/evidence"
 	"github.com/TrueOpen/cortex/internal/nodewire"
+	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	"github.com/TrueOpen/cortex/internal/txclient"
 )
 
+const (
+	// minRescueMarginBlocks and minRescueMarginTime are the least a receipt is
+	// sent before its deadline, whatever is configured: it waits for the blocks
+	// filled before it, and the receipts of one node go out one after another.
+	minRescueMarginBlocks = 20
+	minRescueMarginTime   = 10 * time.Second
+	// maxRescueMarginTimeBlocks bounds what minRescueMarginTime becomes in
+	// blocks: a node that catches up reads heights much faster than the chain
+	// makes blocks.
+	maxRescueMarginTimeBlocks = 100
+	// maxConcurrentRescues bounds the receipts sent at once with
+	// ConcurrentRescue; the next ones follow at the next sweep. The broadcaster
+	// has as many transactions of one account in flight, and the chain takes as
+	// many free ones of one signer per block.
+	maxConcurrentRescues = 16
+)
+
+// rescueMargin is how many blocks before its deadline a receipt is
+// self-submitted: the largest of the configured margin, 20 blocks, and the blocks
+// made in 10 seconds. An interval of 0 is not known. The chain's
+// self_rescue_margin_blocks is not part of it: that one is the handraise window
+// after a receipt.
+func rescueMargin(configured uint64, interval time.Duration) uint64 {
+	margin := max(configured, minRescueMarginBlocks)
+	if interval > 0 {
+		margin = max(margin, min(uint64((minRescueMarginTime+interval-1)/interval), maxRescueMarginTimeBlocks))
+	}
+	return margin
+}
+
+// receiptRescueMargin is rescueMargin with the block interval as this node sees
+// it. It logs a change. The caller holds the work lock.
+func (d *Dispatcher) receiptRescueMargin() uint64 {
+	interval, _ := d.blocks.interval()
+	margin := rescueMargin(d.cfg.ReceiptRescueMarginBlocks, interval)
+	if margin != d.rescueMarginLogged {
+		d.rescueMarginLogged = margin
+		d.cfg.Logger.Info("receipt self-rescue margin", "blocks", margin, "configured", d.cfg.ReceiptRescueMarginBlocks,
+			"block_interval", interval)
+	}
+	return margin
+}
+
 // rescueReceipts self-submits MsgSubmitInferReceipt for a recorded ticket
 // whose signed receipt the chain has not accepted once infer_deadline_height
-// is within ReceiptRescueMarginBlocks (CD §5.2 W13, §8.2). The receipt goes
+// is within receiptRescueMargin (CD §5.2 W13, §8.2). The receipt goes
 // out exactly as signed; only the outer Tx signer differs (CD §8.3). One
 // rescue per receipt; one the chain or the node refused is tried again by the
 // next sweep until the deadline. The caller holds the work lock.
+//
+// With ConcurrentRescue each receipt is sent on its own goroutine, without the
+// work lock, so neither the next receipt nor an offer waits for the block that
+// takes it. The transactions then need different account sequences
+// (tx.shared_sequences).
 func (d *Dispatcher) rescueReceipts(ctx context.Context, height uint64) error {
 	tx, addr := d.submitter()
 	if tx == nil || addr == "" {
 		return nil
 	}
+	// Read before the records: a rescue that ends in between is still in here,
+	// and its record may have been read before its hash was written.
+	sending := d.rescuesInFlight()
 	recs, err := layout.ReceiptRescueCandidates(ctx, d.cfg.Store)
 	if err != nil {
 		return fmt.Errorf("dispatcher: rescue candidates: %w", err)
 	}
+	if len(recs) == 0 {
+		return nil
+	}
+	margin := d.receiptRescueMargin()
+	if d.cfg.ConcurrentRescue {
+		slices.SortStableFunc(recs, func(a, b layout.DispatchRecord) int {
+			return cmp.Compare(a.InferDeadlineHeight, b.InferDeadlineHeight)
+		})
+	}
 	var errs []error
 	for _, rec := range recs {
-		if rec.RescueTxHash != "" || height > rec.InferDeadlineHeight || height+d.cfg.ReceiptRescueMarginBlocks < rec.InferDeadlineHeight {
+		if rec.RescueTxHash != "" || height > rec.InferDeadlineHeight || height+margin < rec.InferDeadlineHeight {
 			continue
 		}
-		a, err := d.cfg.Chain.DispatchAssignment(ctx, rec.TaskID[:])
-		if err != nil {
-			errs = append(errs, fmt.Errorf("ticket %s: %w", rec.TicketHash, err))
-			continue
-		}
-		if a.ReceiptAccepted {
-			if _, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
-				r.ReceiptAccepted = true
-				return nil
-			}); err != nil {
+		if !d.cfg.ConcurrentRescue {
+			if err := d.rescueReceipt(ctx, rec, height, tx, addr); err != nil {
 				errs = append(errs, err)
 			}
 			continue
 		}
-		obs, err := d.submitRescue(ctx, rec, tx, addr)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("ticket %s rescue: %w", rec.TicketHash, err))
+		if sending[rec.TicketHash] {
 			continue
 		}
-		if obs.Rejected {
-			errs = append(errs, fmt.Errorf("ticket %s rescue refused: %s", rec.TicketHash, strings.TrimSpace(obs.RejectReason)))
-			continue
+		if len(sending) >= maxConcurrentRescues {
+			break
 		}
-		hash := obs.TxHash
-		if hash == "" {
-			hash = "submitted"
-		}
-		if _, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
-			r.RescueTxHash = hash
-			return nil
-		}); err != nil {
-			errs = append(errs, err)
-		}
-		d.cfg.Logger.Warn("infer receipt self-rescued", "alert", "infer_receipt_self_rescue", "ticket", rec.TicketHash.String(),
-			"height", height, "infer_deadline_height", rec.InferDeadlineHeight, "tx", hash)
+		sending[rec.TicketHash] = true
+		d.startRescue(ctx, rec, height, tx, addr)
 	}
 	return errors.Join(errs...)
+}
+
+// startRescue runs rescueReceipt on its own goroutine. A failure is logged; the
+// next sweep starts it again.
+func (d *Dispatcher) startRescue(ctx context.Context, rec layout.DispatchRecord, height uint64, tx txclient.Client, addr string) {
+	d.mu.Lock()
+	d.rescuing[rec.TicketHash] = true
+	d.mu.Unlock()
+	d.rescueWG.Add(1)
+	go func() {
+		defer d.rescueWG.Done()
+		defer func() {
+			d.mu.Lock()
+			delete(d.rescuing, rec.TicketHash)
+			d.mu.Unlock()
+		}()
+		if err := d.rescueReceipt(ctx, rec, height, tx, addr); err != nil && ctx.Err() == nil {
+			d.cfg.Logger.Warn("infer receipt self-rescue failed; the next sweep tries again", "err", err)
+		}
+	}()
+}
+
+// rescuesInFlight is a copy of the tickets whose receipt startRescue is sending.
+func (d *Dispatcher) rescuesInFlight() map[layout.StoredHash]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.rescuing)
+}
+
+// rescueReceipt sends one receipt unless the chain has it already, waits for the
+// block that takes it, and records the result.
+func (d *Dispatcher) rescueReceipt(ctx context.Context, rec layout.DispatchRecord, height uint64, tx txclient.Client, addr string) error {
+	a, err := d.cfg.Chain.DispatchAssignment(ctx, rec.TaskID[:])
+	if err != nil {
+		return fmt.Errorf("ticket %s: %w", rec.TicketHash, err)
+	}
+	if a.ReceiptAccepted {
+		_, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
+			r.ReceiptAccepted = true
+			return nil
+		})
+		return err
+	}
+	obs, err := d.submitRescue(ctx, rec, tx, addr)
+	if err != nil {
+		return fmt.Errorf("ticket %s rescue: %w", rec.TicketHash, err)
+	}
+	if obs.Rejected {
+		return fmt.Errorf("ticket %s rescue refused: %s", rec.TicketHash, strings.TrimSpace(obs.RejectReason))
+	}
+	hash := obs.TxHash
+	if hash == "" {
+		hash = "submitted"
+	}
+	_, err = layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
+		r.RescueTxHash = hash
+		return nil
+	})
+	d.cfg.Logger.Warn("infer receipt self-rescued", "alert", "infer_receipt_self_rescue", "ticket", rec.TicketHash.String(),
+		"height", height, "infer_deadline_height", rec.InferDeadlineHeight, "tx", hash)
+	return err
 }
 
 func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord, tx txclient.Client, addr string) (txclient.Observation, error) {
@@ -83,6 +190,17 @@ func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord
 	if err != nil {
 		return txclient.Observation{}, err
 	}
+	if mayWait, confirm := d.receiptMayWait(ctx, rec); mayWait {
+		// Marked before the receipt leaves, so that a stop in between loses nothing.
+		if d.cfg.AuditMaterial && d.cfg.MaterialRoom != nil {
+			if err := d.cfg.MaterialRoom.MarkReceiptMayWait(rec.TaskID); err != nil {
+				d.cfg.Logger.Warn("audit material room of a self-rescued receipt not marked; it ends at its height", "ticket", rec.TicketHash.String(), "error", err)
+			}
+		}
+		if confirm {
+			msg.OutputConfirmation = d.rescueConfirmation(ctx, rec, receipt)
+		}
+	}
 	payload, err := txclient.MarshalMessage(txclient.MsgSubmitInferReceipt, msg)
 	if err != nil {
 		return txclient.Observation{}, err
@@ -91,8 +209,81 @@ func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord
 	return tx.Submit(ctx, txclient.Request{
 		TaskID: taskID, SessionID: hex.EncodeToString(rec.SessionID[:]), Kind: txclient.MsgSubmitInferReceipt, Payload: payload,
 		DeadlineHeight: rec.InferDeadlineHeight,
+		// The next sweep reads the assignment again before it sends the receipt again.
+		CallerRetries:  true,
 		MaterialDigest: codec.HashWithDomain("TRUEOPEN_INFER_RECEIPT_SELF_RESCUE_V1", []byte(taskID), payload),
 	})
+}
+
+// ReceiptWaitReader reports whether a self-submitted receipt of the task waits
+// for the recording Builder's check (receipt_pending_blocks in the parameters
+// frozen for it).
+type ReceiptWaitReader interface {
+	TaskReceiptWaits(ctx context.Context, taskID string) (bool, error)
+}
+
+var _ ReceiptWaitReader = (*chainclient.KeeperABCIClient)(nil)
+
+// receiptMayWait reports whether the chain may have a self-submitted receipt of
+// this task wait, and whether the receipt carries the output confirmation: only
+// when the task's parameters say that it waits. Unreadable parameters count as
+// a receipt that may wait.
+func (d *Dispatcher) receiptMayWait(ctx context.Context, rec layout.DispatchRecord) (mayWait, confirm bool) {
+	reader, ok := d.cfg.Chain.(ReceiptWaitReader)
+	if !ok {
+		return false, false
+	}
+	waits, err := reader.TaskReceiptWaits(ctx, hex.EncodeToString(rec.TaskID[:]))
+	if err != nil {
+		d.cfg.Logger.Warn("receipt self-rescue: the task's parameters are not readable", "ticket", rec.TicketHash.String(), "error", err)
+		return true, false
+	}
+	return waits, waits
+}
+
+// rescueConfirmation is the dispatching Builder's confirmation that it stored
+// the output, for a receipt that may wait for that Builder's check. It is only
+// an addition: whatever keeps it from being read, the receipt goes out without it.
+func (d *Dispatcher) rescueConfirmation(ctx context.Context, rec layout.DispatchRecord, receipt builderclient.SignedInferReceipt) *txclient.OutputStorageConfirmationMessage {
+	if d.cfg.OutputConfirmation == nil {
+		return nil
+	}
+	c, err := d.cfg.OutputConfirmation(ctx, rec)
+	if err != nil {
+		d.cfg.Logger.Warn("receipt self-rescue without the output confirmation", "ticket", rec.TicketHash.String(), "error", err)
+		return nil
+	}
+	if c == nil || c.SizeBytes != receipt.OutputSizeBytes || c.Key.ContentHash != receipt.OutputHash ||
+		c.ServiceAuthorizationNonce == 0 || c.RetentionUntilHeight == 0 || len(c.Signature) != 64 {
+		return nil
+	}
+	return &txclient.OutputStorageConfirmationMessage{ServiceAuthorizationNonce: txclient.ProtoUint64(c.ServiceAuthorizationNonce),
+		RetentionUntilHeight: txclient.ProtoUint64(c.RetentionUntilHeight), ServiceSignature: txclient.ProtoBytes(hex.EncodeToString(c.Signature))}
+}
+
+// storedOutputConfirmation reads the confirmation the infer executor checked
+// and kept in the ticket's evidence scope.
+func storedOutputConfirmation(ev *evidence.Store) func(context.Context, layout.DispatchRecord) (*builderclient.StorageConfirmation, error) {
+	if ev == nil {
+		return nil
+	}
+	return func(ctx context.Context, rec layout.DispatchRecord) (*builderclient.StorageConfirmation, error) {
+		p := &evidenceWorkerPersistence{evidence: ev, taskHash: codec.Hash(rec.TaskHash),
+			evidenceKey: codec.Hash(layout.DispatchEvidenceScope(rec.TaskHash, rec.TicketHash))}
+		records, err := p.StorageConfirmations(ctx, hex.EncodeToString(rec.TaskID[:]))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range records {
+			if c := r.Confirmation; c != nil && c.Key.Kind == builderclient.DataKindOutput && c.BuilderOperator == rec.Builder {
+				return c, nil
+			}
+		}
+		return nil, nil
+	}
 }
 
 // inferReceiptRescueMessage maps the signed receipt onto task.v1

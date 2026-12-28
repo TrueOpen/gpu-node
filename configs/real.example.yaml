@@ -158,6 +158,8 @@ nexus:
   downgrade_descriptor_tls: false
 tx:
   enabled: true
+  # The most one transaction may pay, whatever the chain or a node asks: at least the chain's
+  # minimum gas price x 20,000,000 gas.
   max_fee_amount: 1000000
   # Must match the target chain's genesis business_denom.
   fee_denom: uusdc
@@ -276,6 +278,17 @@ dispatch:
   # Builder sends inline input only to nodes that set it. Frames stay within
   # the stream's 1 MiB bound either way.
   # inline_input_max_bytes: 262144
+  # How many blocks the issue_height of a dispatch ticket may be from this
+  # node's own height. 0 means the default, 50.
+  # issue_height_tolerance_blocks: 50
+  # true stores the order input before an accept that says the input has arrived;
+  # false (default) sends the accept first and stores the input behind it, before
+  # the inference starts.
+  # input_store_before_accept: false
+  # How long before a ticket's answer_by_ms an accept under input attestation is
+  # answered (milliseconds): the time to sign, store and send it. Raise it on a
+  # slow disk. 0 means the default, 400.
+  # attestation_answer_margin_ms: 400
   # For Profiles that require the anchor commitment only: the longest
   # sequence (prompt plus generated tokens) of an order this node takes. An
   # audit opening grows with the sequence and is bounded by the chain and the
@@ -310,7 +323,7 @@ dispatch:
     # missed probes: one Handler may hold the stream for handler_timeout_ms.
     keepalive_ms: 15000
     max_missed: 3
-  receipt_rescue_margin_blocks: 5
+  receipt_rescue_margin_blocks: 20
   omission:
     roster_grace_blocks: 20
     challenge_margin_blocks: 5

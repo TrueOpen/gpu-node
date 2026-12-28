@@ -319,6 +319,9 @@ const (
 	// The verify share that no payout of this task used, sent to the audit pool.
 	// No beneficiary.
 	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL SettlementItemKindV1 = 13
+	// The gateway fee of a plan with gateway_fee_to_security_fund, in place of
+	// kind 10. Fee rule 5 only. No beneficiary.
+	SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND SettlementItemKindV1 = 14
 )
 
 // Enum value maps for SettlementItemKindV1.
@@ -338,6 +341,7 @@ var (
 		11: "SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE",
 		12: "SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE",
 		13: "SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL",
+		14: "SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND",
 	}
 	SettlementItemKindV1_value = map[string]int32{
 		"SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED":         0,
@@ -354,6 +358,7 @@ var (
 		"SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE":       11,
 		"SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE":        12,
 		"SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL":         13,
+		"SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND":       14,
 	}
 )
 
@@ -979,10 +984,10 @@ func (x *TaskGasReimbursementV1) GetAcceptedHeight() uint64 {
 // A fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,
 // and fields 20-28 must be zero or empty. A fee rule 3 plan commits under
 // TRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and
-// both payees must be present. Fields 29-42 must be zero or empty in both.
+// both payees must be present. Fields 29-43 must be zero or empty in both.
 //
 // A fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19
-// followed by fields 29-42, and fields 20-28 must be zero or empty. There,
+// followed by fields 29-43, and fields 20-28 must be zero or empty. There,
 // compute_amount is G, the net compute amount the buyer owes, and in_quota_amount
 // is q, its part inside the channel quota:
 //
@@ -999,7 +1004,9 @@ func (x *TaskGasReimbursementV1) GetAcceptedHeight() uint64 {
 // worker_maintenance, maintenance_fee and every payout maintenance are zero, and
 // G + protocol_fee + the reimbursed gas + refund_amount equals
 // original_reserved_amount. A task that is refunded in full has G = 0 and pays
-// no protocol fee.
+// no protocol fee. With gateway_fee_to_security_fund the gateway fee is the same
+// amount but goes to the security fund; the field is framed after field 42, and
+// only when it is true.
 // SettlementPlanV1 defines the SettlementPlanV1 wire type.
 type SettlementPlanV1 struct {
 	state                  protoimpl.MessageState    `protogen:"open.v1"`
@@ -1045,7 +1052,7 @@ type SettlementPlanV1 struct {
 	ModelRevenueBps   uint32     `protobuf:"varint,26,opt,name=model_revenue_bps,json=modelRevenueBps,proto3" json:"model_revenue_bps,omitempty"`
 	ModelRevenuePayee string     `protobuf:"bytes,27,opt,name=model_revenue_payee,json=modelRevenuePayee,proto3" json:"model_revenue_payee,omitempty"`
 	ModelRevenue      *v1.Amount `protobuf:"bytes,28,opt,name=model_revenue,json=modelRevenue,proto3" json:"model_revenue,omitempty"`
-	// Fields 29-42 belong to fee rule 5. The rates, the gateway, the channel and
+	// Fields 29-43 belong to fee rule 5. The rates, the gateway, the channel and
 	// the day are the admission snapshots.
 	ComputeAmount    *v1.Amount `protobuf:"bytes,29,opt,name=compute_amount,json=computeAmount,proto3" json:"compute_amount,omitempty"`
 	InQuotaAmount    *v1.Amount `protobuf:"bytes,30,opt,name=in_quota_amount,json=inQuotaAmount,proto3" json:"in_quota_amount,omitempty"`
@@ -1062,8 +1069,13 @@ type SettlementPlanV1 struct {
 	VerifyPoolAmount *v1.Amount `protobuf:"bytes,41,opt,name=verify_pool_amount,json=verifyPoolAmount,proto3" json:"verify_pool_amount,omitempty"`
 	// Channel whose quota was used; empty when the payer has none.
 	ChannelAddress string `protobuf:"bytes,42,opt,name=channel_address,json=channelAddress,proto3" json:"channel_address,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The Worker submitted what the Task Builders did not: gateway_fee goes to the
+	// security fund. gateway_fee_payee stays the admission snapshot. It follows
+	// TaskAuditMetaState.gateway_share_rule whatever the amount is, also when the
+	// task is refunded and gateway_fee is zero. Always false under another fee rule.
+	GatewayFeeToSecurityFund bool `protobuf:"varint,43,opt,name=gateway_fee_to_security_fund,json=gatewayFeeToSecurityFund,proto3" json:"gateway_fee_to_security_fund,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *SettlementPlanV1) Reset() {
@@ -1390,13 +1402,20 @@ func (x *SettlementPlanV1) GetChannelAddress() string {
 	return ""
 }
 
+func (x *SettlementPlanV1) GetGatewayFeeToSecurityFund() bool {
+	if x != nil {
+		return x.GatewayFeeToSecurityFund
+	}
+	return false
+}
+
 // SettlementItemV1 is one amount of a settled task. The list is a pure function
 // of the SettlementPlanV1, the Worker and session owner addresses and
 // TaskSettlementState.worker_net_held_for_batch; it is not committed by any
 // hash. Items with a zero amount are omitted, and the amounts sum to
 // original_reserved_amount. Under fee rule 2 only kinds 1, 3, 6, 7 and 9
 // appear: worker_net and maintenance_fee are not split. Under fee rule 5 only
-// kinds 1, 3, 6 and 9-13 appear, and kind 1 is the whole worker_net.
+// kinds 1, 3, 6 and 9-14 appear, and kind 1 is the whole worker_net.
 //
 // QuerySettlement serves the list while the task's settlement row exists. Once
 // the task is compacted, EventTaskSettled.items is the record; an indexer that
@@ -1642,9 +1661,11 @@ type TaskSettlementState struct {
 	EmissionExclusionReason EmissionExclusionReasonV1 `protobuf:"varint,54,opt,name=emission_exclusion_reason,json=emissionExclusionReason,proto3,enum=task.v1.EmissionExclusionReasonV1" json:"emission_exclusion_reason,omitempty"`
 	// UTC day (floor(unix seconds / 86400)) the order was reported to emission.v1
 	// on; zero when it was not reported. No hash covers it either.
-	EmissionDay   uint64 `protobuf:"varint,55,opt,name=emission_day,json=emissionDay,proto3" json:"emission_day,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EmissionDay uint64 `protobuf:"varint,55,opt,name=emission_day,json=emissionDay,proto3" json:"emission_day,omitempty"`
+	// Copy of SettlementPlanV1.gateway_fee_to_security_fund.
+	GatewayFeeToSecurityFund bool `protobuf:"varint,56,opt,name=gateway_fee_to_security_fund,json=gatewayFeeToSecurityFund,proto3" json:"gateway_fee_to_security_fund,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TaskSettlementState) Reset() {
@@ -2060,6 +2081,13 @@ func (x *TaskSettlementState) GetEmissionDay() uint64 {
 		return x.EmissionDay
 	}
 	return 0
+}
+
+func (x *TaskSettlementState) GetGatewayFeeToSecurityFund() bool {
+	if x != nil {
+		return x.GatewayFeeToSecurityFund
+	}
+	return false
 }
 
 // SettlementFactsRetainedState keeps the fixed audit inputs needed after
@@ -2568,7 +2596,7 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\x11reimbursed_amount\x18\t \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10reimbursedAmount\x12,\n" +
 	"\x12fee_policy_version\x18\n" +
 	" \x01(\x04R\x10feePolicyVersion\x12'\n" +
-	"\x0faccepted_height\x18\v \x01(\x04R\x0eacceptedHeight\"\xde\x13\n" +
+	"\x0faccepted_height\x18\v \x01(\x04R\x0eacceptedHeight\"\x9e\x14\n" +
 	"\x10SettlementPlanV1\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12)\n" +
 	"\rsettlement_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\fsettlementId\x12(\n" +
@@ -2615,7 +2643,8 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\ftreasury_fee\x18' \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vtreasuryFee\x12(\n" +
 	"\x10verify_share_bps\x18( \x01(\rR\x0everifyShareBps\x12E\n" +
 	"\x12verify_pool_amount\x18) \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10verifyPoolAmount\x12A\n" +
-	"\x0fchannel_address\x18* \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echannelAddress\"\xd8\x01\n" +
+	"\x0fchannel_address\x18* \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echannelAddress\x12>\n" +
+	"\x1cgateway_fee_to_security_fund\x18+ \x01(\bR\x18gatewayFeeToSecurityFund\"\xd8\x01\n" +
 	"\x10SettlementItemV1\x121\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1d.task.v1.SettlementItemKindV1R\x04kind\x12:\n" +
 	"\vbeneficiary\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\vbeneficiary\x12/\n" +
@@ -2628,7 +2657,7 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\x17selected_verifier_index\x18\x04 \x01(\rR\x15selectedVerifierIndex\x12-\n" +
 	"\x05gross\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x05gross\x129\n" +
 	"\vmaintenance\x18\x06 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vmaintenance\x12)\n" +
-	"\x03net\x18\a \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x03net\"\x8a\x1a\n" +
+	"\x03net\x18\a \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x03net\"\xca\x1a\n" +
 	"\x13TaskSettlementState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12)\n" +
 	"\rsettlement_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\fsettlementId\x12(\n" +
@@ -2688,7 +2717,8 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\x0fchannel_address\x184 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echannelAddress\x12@\n" +
 	"\x0femission_amount\x185 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x0eemissionAmount\x12^\n" +
 	"\x19emission_exclusion_reason\x186 \x01(\x0e2\".task.v1.EmissionExclusionReasonV1R\x17emissionExclusionReason\x12!\n" +
-	"\femission_day\x187 \x01(\x04R\vemissionDayB\x1a\n" +
+	"\femission_day\x187 \x01(\x04R\vemissionDay\x12>\n" +
+	"\x1cgateway_fee_to_security_fund\x188 \x01(\bR\x18gatewayFeeToSecurityFundB\x1a\n" +
 	"\x18_worker_operator_address\"\xda\f\n" +
 	"\x1cSettlementFactsRetainedState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12!\n" +
@@ -2770,7 +2800,7 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"(TASK_REIMBURSEMENT_KIND_V1_VERIFY_COMMIT\x10\x05\x12,\n" +
 	"(TASK_REIMBURSEMENT_KIND_V1_VERIFY_RESULT\x10\x06\x123\n" +
 	"/TASK_REIMBURSEMENT_KIND_V1_MATERIAL_SELF_RESCUE\x10\b\x12.\n" +
-	"*TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST\x10\t\"\x04\b\x01\x10\x01*+TASK_REIMBURSEMENT_KIND_V1_WORKER_HANDRAISE*\xe8\x04\n" +
+	"*TASK_REIMBURSEMENT_KIND_V1_MATERIAL_ATTEST\x10\t\"\x04\b\x01\x10\x01*+TASK_REIMBURSEMENT_KIND_V1_WORKER_HANDRAISE*\x93\x05\n" +
 	"\x14SettlementItemKindV1\x12'\n" +
 	"#SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED\x10\x00\x12,\n" +
 	"(SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE\x10\x01\x12/\n" +
@@ -2786,7 +2816,8 @@ const file_task_v1_settlement_proto_rawDesc = "" +
 	"\x12)\n" +
 	"%SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE\x10\v\x12(\n" +
 	"$SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE\x10\f\x12'\n" +
-	"#SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL\x10\rB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"#SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL\x10\r\x12)\n" +
+	"%SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND\x10\x0eB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_settlement_proto_rawDescOnce sync.Once
