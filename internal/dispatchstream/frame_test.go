@@ -22,12 +22,21 @@ func TestVariantNumbersMatchGeneratedDescriptor(t *testing.T) {
 		"verifier_handraise": variantVerifierHandraise, "verifier_assignment": variantVerifierAssignment,
 		"verify_result_submitted": variantVerifyResultSubmitted, "ack": variantAck, "keepalive": variantKeepalive,
 	}
+	// A Builder sends dispatch_record only on a stream whose request declared
+	// it. This side does not declare it, so it has no variant here.
+	undeclared := map[protoreflect.Name]protoreflect.FieldNumber{"dispatch_record": 23}
 	fields := frameOneof.Fields()
-	if fields.Len() != len(want) {
-		t.Fatalf("oneof has %d variants, pinned %d", fields.Len(), len(want))
+	if fields.Len() != len(want)+len(undeclared) {
+		t.Fatalf("oneof has %d variants, pinned %d", fields.Len(), len(want)+len(undeclared))
 	}
 	for i := 0; i < fields.Len(); i++ {
 		f := fields.Get(i)
+		if number, ok := undeclared[f.Name()]; ok {
+			if f.Number() != number {
+				t.Fatalf("%s is field %d, pinned %d", f.Name(), f.Number(), number)
+			}
+			continue
+		}
 		if want[f.Name()] != variant(f.Number()) {
 			t.Fatalf("%s is field %d, pinned %d", f.Name(), f.Number(), want[f.Name()])
 		}

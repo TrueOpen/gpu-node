@@ -57,6 +57,23 @@ type ServiceBondSnapshot struct {
 	EffectiveBondEpoch    Uint64String `json:"effective_bond_epoch"`
 	Status                string       `json:"status"`
 	NodeJailCount         Uint64String `json:"node_jail_count"`
+	// Admission is what the chain counts for this node when it admits a
+	// dispatch record; nil on a chain that does not report it.
+	Admission *BondAdmissionSnapshot `json:"admission,omitempty"`
+}
+
+// BondAdmissionSnapshot is hub.v1 ServiceBondAdmissionV1 at the height of the
+// read. The bond row alone does not show these amounts: bootstrap funds can
+// stand behind a node too.
+type BondAdmissionSnapshot struct {
+	EffectiveBond Uint64String `json:"effective_bond"`
+	AvailableBond Uint64String `json:"available_bond"`
+}
+
+// HasBond reports whether anything stands behind the node: its own bond, in
+// force or not yet, or the bond the chain counts for it.
+func (s ServiceBondSnapshot) HasBond() bool {
+	return s.ActiveBond.Uint64() != 0 || s.Admission != nil && s.Admission.EffectiveBond.Uint64() != 0
 }
 
 func (s ServiceBondSnapshot) Validate() error {
@@ -69,7 +86,9 @@ func (s ServiceBondSnapshot) Validate() error {
 	return nil
 }
 
-// EffectiveBond is the bond the chain counts at height: the chain's
+// EffectiveBond is the bond the chain counts at height. A chain that reports it
+// (Admission) is followed as it is, at the height of the read. For one that does
+// not it is worked out from the row: the chain's
 // EffectiveActiveBond (node x/hub/types bond_exposure.go and bond_epoch.go).
 // From effective_bond_epoch on it is active_bond; before it, the stored
 // effective_active_bond, never above active_bond. The chain uses this figure,
@@ -83,6 +102,9 @@ func (s ServiceBondSnapshot) Validate() error {
 // effective_active_bond reads as 0, so an answer without it refuses rather
 // than admits.
 func (s ServiceBondSnapshot) EffectiveBond(height, epochLength uint64) uint64 {
+	if s.Admission != nil {
+		return s.Admission.EffectiveBond.Uint64()
+	}
 	active, stored := s.ActiveBond.Uint64(), s.EffectiveActiveBond.Uint64()
 	if epochLength > 0 && height/epochLength >= s.EffectiveBondEpoch.Uint64() {
 		return active
@@ -91,8 +113,11 @@ func (s ServiceBondSnapshot) EffectiveBond(height, epochLength uint64) uint64 {
 }
 
 // AvailableBond is EffectiveBond less the reserved task liability, at least 0:
-// the chain's available_bond.
+// the chain's available_bond, taken from Admission when the chain reports it.
 func (s ServiceBondSnapshot) AvailableBond(height, epochLength uint64) uint64 {
+	if s.Admission != nil {
+		return s.Admission.AvailableBond.Uint64()
+	}
 	effective, reserved := s.EffectiveBond(height, epochLength), s.ReservedLiability.Uint64()
 	if reserved >= effective {
 		return 0

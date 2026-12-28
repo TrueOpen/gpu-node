@@ -1068,8 +1068,20 @@ type VerificationParamsV1 struct {
 	// Rule 1: distinct reference Verifiers that must agree before a bundle that
 	// matches its commitment but fails bundle checks 1-4 is a hard reject.
 	MaterialFaultMinReferences uint32 `protobuf:"varint,215,opt,name=material_fault_min_references,json=materialFaultMinReferences,proto3" json:"material_fault_min_references,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// V1 protocol: receipts that the winner Worker submits itself. Each of 230
+	// and 231 set to 0 keeps the earlier rule. They are framed in the params hash
+	// only when at least one of them is set, and frozen per task.
+	// The Task Builders' receipt window ends this many blocks before
+	// infer_deadline_height, that height included. After it the Worker may submit
+	// the receipt of every task class; a Task Builder still may as well. 0: no
+	// such window.
+	ReceiptWorkerWindowBlocks uint64 `protobuf:"varint,230,opt,name=receipt_worker_window_blocks,json=receiptWorkerWindowBlocks,proto3" json:"receipt_worker_window_blocks,omitempty"`
+	// Where the gateway share of the fee goes when the Worker submitted the
+	// receipt after the Task Builders' window, or recorded the order itself.
+	// 0: to the recording Task Builder, as before. 1: to the security fund.
+	UnsubmittedGatewayShareRule uint32 `protobuf:"varint,231,opt,name=unsubmitted_gateway_share_rule,json=unsubmittedGatewayShareRule,proto3" json:"unsubmitted_gateway_share_rule,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *VerificationParamsV1) Reset() {
@@ -1948,6 +1960,20 @@ func (x *VerificationParamsV1) GetMaterialFaultMinReferences() uint32 {
 	return 0
 }
 
+func (x *VerificationParamsV1) GetReceiptWorkerWindowBlocks() uint64 {
+	if x != nil {
+		return x.ReceiptWorkerWindowBlocks
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetUnsubmittedGatewayShareRule() uint32 {
+	if x != nil {
+		return x.UnsubmittedGatewayShareRule
+	}
+	return 0
+}
+
 // EvidenceLimitParamsV1 bounds evidence payloads and supported version catalogs.
 type EvidenceLimitParamsV1 struct {
 	state                                 protoimpl.MessageState `protogen:"open.v1"`
@@ -2775,8 +2801,21 @@ type DispatchParamsV1 struct {
 	// including takeover registration. Positive and at most 10800 blocks in V1;
 	// the Session freezes this policy. Compensation does not reauthorize orders.
 	MaxOrderLifetimeBlocks uint64 `protobuf:"varint,23,opt,name=max_order_lifetime_blocks,json=maxOrderLifetimeBlocks,proto3" json:"max_order_lifetime_blocks,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// How long an accept is good for, and how long after that the Worker may put
+	// the order on chain itself. Both are zero (the earlier rule: an accept is
+	// good until the record deadline and only Task Builders record it) or both
+	// positive; the Session freezes them. They are framed in the params hash only
+	// when at least one of them is set.
+	// An accept without accept_height keeps the earlier rule. One that carries it
+	// expires at min(accept_height + accept_expiry_blocks, record deadline).
+	AcceptExpiryBlocks uint64 `protobuf:"varint,24,opt,name=accept_expiry_blocks,json=acceptExpiryBlocks,proto3" json:"accept_expiry_blocks,omitempty"`
+	// The Worker may record the order after its accept expired and up to
+	// min(accept expiry + worker_record_window_blocks, record deadline,
+	// order_expire_height). The sum of both parameters is at most
+	// record_deadline_blocks.
+	WorkerRecordWindowBlocks uint64 `protobuf:"varint,25,opt,name=worker_record_window_blocks,json=workerRecordWindowBlocks,proto3" json:"worker_record_window_blocks,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *DispatchParamsV1) Reset() {
@@ -2966,6 +3005,20 @@ func (x *DispatchParamsV1) GetWorkerDispatchContradictionSlashBps() uint32 {
 func (x *DispatchParamsV1) GetMaxOrderLifetimeBlocks() uint64 {
 	if x != nil {
 		return x.MaxOrderLifetimeBlocks
+	}
+	return 0
+}
+
+func (x *DispatchParamsV1) GetAcceptExpiryBlocks() uint64 {
+	if x != nil {
+		return x.AcceptExpiryBlocks
+	}
+	return 0
+}
+
+func (x *DispatchParamsV1) GetWorkerRecordWindowBlocks() uint64 {
+	if x != nil {
+		return x.WorkerRecordWindowBlocks
 	}
 	return 0
 }
@@ -3204,7 +3257,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\ak_stake\x18\t \x01(\rR\x06kStake\x127\n" +
 	"\x18candidate_weight_ppm_max\x18\n" +
 	" \x01(\rR\x15candidateWeightPpmMax\x12U\n" +
-	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xe3=\n" +
+	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xeb>\n" +
 	"\x14VerificationParamsV1\x12B\n" +
 	"\x1eworker_infer_timeout_slash_bps\x18\x01 \x01(\rR\x1aworkerInferTimeoutSlashBps\x12D\n" +
 	"\x1fresult_reveal_missing_slash_bps\x18\x04 \x01(\rR\x1bresultRevealMissingSlashBps\x125\n" +
@@ -3326,7 +3379,9 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x12material_lock_rule\x18\xc7\x01 \x01(\rR\x10materialLockRule\x12>\n" +
 	"\x1bmaterial_no_progress_blocks\x18\xc8\x01 \x01(\x04R\x18materialNoProgressBlocks\x12;\n" +
 	"\x19escalation_extensions_max\x18\xd6\x01 \x01(\rR\x17escalationExtensionsMax\x12B\n" +
-	"\x1dmaterial_fault_min_references\x18\xd7\x01 \x01(\rR\x1amaterialFaultMinReferences:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
+	"\x1dmaterial_fault_min_references\x18\xd7\x01 \x01(\rR\x1amaterialFaultMinReferences\x12@\n" +
+	"\x1creceipt_worker_window_blocks\x18\xe6\x01 \x01(\x04R\x19receiptWorkerWindowBlocks\x12D\n" +
+	"\x1eunsubmitted_gateway_share_rule\x18\xe7\x01 \x01(\rR\x1bunsubmittedGatewayShareRule:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
 	"\x15EvidenceLimitParamsV1\x12A\n" +
 	"\x1dmax_evidence_retention_blocks\x18\x02 \x01(\x04R\x1amaxEvidenceRetentionBlocks\x12Y\n" +
 	"*max_infer_evidence_commitments_per_receipt\x18\x03 \x01(\rR%maxInferEvidenceCommitmentsPerReceipt\x12J\n" +
@@ -3401,7 +3456,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x14commit_window_blocks\x18\n" +
 	" \x01(\x04R\x12commitWindowBlocks\x120\n" +
 	"\x14reveal_window_blocks\x18\v \x01(\x04R\x12revealWindowBlocks\x12E\n" +
-	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\xa1\r\n" +
+	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\x92\x0e\n" +
 	"\x10DispatchParamsV1\x124\n" +
 	"\x16record_deadline_blocks\x18\x01 \x01(\x04R\x14recordDeadlineBlocks\x12D\n" +
 	"\x1fmax_dispatch_entries_per_record\x18\x02 \x01(\rR\x1bmaxDispatchEntriesPerRecord\x129\n" +
@@ -3426,7 +3481,9 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"(builder_compensation_account_min_balance\x18\x14 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R$builderCompensationAccountMinBalance\x12K\n" +
 	"\"dispatch_evidence_retention_blocks\x18\x15 \x01(\x04R\x1fdispatchEvidenceRetentionBlocks\x12T\n" +
 	"'worker_dispatch_contradiction_slash_bps\x18\x16 \x01(\rR#workerDispatchContradictionSlashBps\x129\n" +
-	"\x19max_order_lifetime_blocks\x18\x17 \x01(\x04R\x16maxOrderLifetimeBlocks:\x04\xe8\xa0\x1f\x01\"s\n" +
+	"\x19max_order_lifetime_blocks\x18\x17 \x01(\x04R\x16maxOrderLifetimeBlocks\x120\n" +
+	"\x14accept_expiry_blocks\x18\x18 \x01(\x04R\x12acceptExpiryBlocks\x12=\n" +
+	"\x1bworker_record_window_blocks\x18\x19 \x01(\x04R\x18workerRecordWindowBlocks:\x04\xe8\xa0\x1f\x01\"s\n" +
 	"\x15PrefillCompensationV1\x12#\n" +
 	"\rresource_tier\x18\x01 \x01(\rR\fresourceTier\x12/\n" +
 	"\x06amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount:\x04\xe8\xa0\x1f\x01\"\x87\x01\n" +

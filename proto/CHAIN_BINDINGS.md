@@ -3,9 +3,9 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`43e9a6eeffd1bead5ffc6f29917b999f809f379a70e7bb7e1c2633cb91cdea9b`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire main at `ff745bd3b5d3`, which has the
-audit material commitment (wire #94). go.mod pins the same commit; it is not a
+`d622ca44b472b52b8bb86e80a75265767bd855ddabf3337cf3dea2662a874410`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire at `c7ddc471c622`, which has the
+admission amounts of the service bond query (wire #115). go.mod pins the same commit; it is not a
 release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
@@ -31,8 +31,8 @@ overlay (`applyCandidateDescriptorOverlay`) and the C4 candidate overlay
 (`wire-c4-candidate.binpb`, `wiregen -c4-candidate` and the two
 `TestC4Candidate*` guards) are gone, because the unified descriptor carries
 both. `TestChainBindingsMatchReleasedDescriptor` now compares every hub, task,
-shared and nexus binding against this descriptor; `nexus/v1/builder_sync.proto`
-and `nexus/v1/shield_relay.proto` are Builder-side and not generated.
+shared and nexus binding against this descriptor; `nexus/v1/builder_sync.proto`,
+`nexus/v1/audit_replica.proto` and `nexus/v1/shield_relay.proto` are Builder-side and not generated.
 
 **Development state, not mergeable as is.** `go.mod` carries
 `replace github.com/TrueOpen/wire => ../v1-OFF-wire`. Before this is merged:
