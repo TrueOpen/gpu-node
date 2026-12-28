@@ -32,6 +32,8 @@ type fakeAdmissionChain struct {
 	rule       uint32
 	views      map[string]chainclient.AdmissionCheckView // by model hex
 	awaited    bool
+	refusal    string
+	refusalErr error
 	err        error
 	reads      int
 	poolReads  int
@@ -47,6 +49,12 @@ func (f *fakeAdmissionChain) AdmissionCheck(_ context.Context, operator string, 
 	v := f.views[hex.EncodeToString(model)]
 	v.Rule = f.rule
 	return v, f.err
+}
+
+func (f *fakeAdmissionChain) AdmissionCheckRefusal(context.Context, string, []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refusal, f.refusalErr
 }
 
 func (f *fakeAdmissionChain) AwaitedAdmission(_ context.Context, _ []byte, _ string, model []byte, _ uint32) (bool, error) {
@@ -151,6 +159,35 @@ func TestARefusedAdmissionRequestIsSpaced(t *testing.T) {
 	}
 	if n := len(tx.requests()); n < 8 || n > 12 {
 		t.Fatalf("%d requests in an hour", n)
+	}
+}
+
+// Whatever the chain would refuse is not sent: a reference node never asks, and a node that is
+// being set up asks as soon as the chain would take it.
+func TestNoRequestThatTheChainWouldRefuse(t *testing.T) {
+	ctx := context.Background()
+	chain, tx, now := &fakeAdmissionChain{rule: 1}, &omTx{}, time.Unix(1_800_000_000, 0)
+	a := admissionChecks(t, chain, func(c *AdmissionConfig) {
+		c.Profiles = hrProfileRefs()[:1]
+		c.Now = func() time.Time { return now }
+		c.Submitter = func() (txclient.Client, string) { return tx, omService }
+	})
+	day := func() {
+		for range int(24 * time.Hour / admissionIdlePoll) {
+			a.sweep(ctx)
+			now = now.Add(admissionIdlePoll)
+		}
+	}
+	chain.refusal = "the operator is locked to the Verifier role and takes no order"
+	day()
+	chain.refusal, chain.refusalErr = "", errors.New("rpc down")
+	day()
+	if n := len(tx.requests()); n != 0 {
+		t.Fatalf("%d requests that the chain would refuse", n)
+	}
+	chain.refusalErr = nil
+	if a.sweep(ctx); len(tx.requests()) != 1 {
+		t.Fatalf("%d requests once the chain would take one", len(tx.requests()))
 	}
 }
 

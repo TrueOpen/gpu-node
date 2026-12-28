@@ -3,11 +3,13 @@ package chainclient
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/cosmos/gogoproto/proto"
 
 	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
+	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
 
 func TestAdmissionCheck(t *testing.T) {
@@ -107,6 +109,68 @@ func TestAwaitedAdmission(t *testing.T) {
 			awaited, err := NewKeeperABCIClient(server.URL).AwaitedAdmission(context.Background(), snap, operator, model, 2)
 			if awaited != tc.awaited || (err != nil) != tc.fails {
 				t.Fatalf("%v, %v", awaited, err)
+			}
+		})
+	}
+}
+
+func TestAdmissionCheckRefusal(t *testing.T) {
+	const operator = "trueopen1op"
+	const (
+		registered = hubv1.ServiceBondStatus_SERVICE_BOND_STATUS_REGISTERED
+		jailed     = hubv1.ServiceBondStatus_SERVICE_BOND_STATUS_JAILED
+		exited     = hubv1.ServiceBondStatus_SERVICE_BOND_STATUS_EXITED
+		worker     = hubv1.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
+		verifier   = hubv1.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+	)
+	model := bytes.Repeat([]byte{0xab}, 32)
+	for name, tc := range map[string]struct {
+		status            hubv1.ServiceBondStatus
+		role              hubv1.ServiceRoleLockV1
+		serves            bool
+		declared, allowed bool
+		missing, unread   string // the query that finds nothing, and the one that fails
+		reason            string
+	}{
+		"a Worker":                   {status: registered, role: worker, serves: true, declared: true, allowed: true},
+		"a jailed Worker":            {status: jailed, role: worker, serves: true, declared: true, allowed: true},
+		"without a role":             {status: registered, serves: true, declared: true, allowed: true},
+		"a reference node":           {status: registered, role: verifier, serves: true, declared: true, allowed: true, reason: "Verifier role"},
+		"exited":                     {status: exited, role: worker, serves: true, declared: true, allowed: true, reason: "not in service"},
+		"not registered":             {missing: "ServiceBond", reason: "not in service"},
+		"verifies only":              {status: registered, role: worker, declared: true, allowed: true, reason: "does not serve"},
+		"declared no model":          {status: registered, role: worker, missing: "ModelCapability", reason: "does not serve"},
+		"declared no class":          {status: registered, role: worker, serves: true, missing: "OperatorEnvClass", reason: "environment class"},
+		"a class not allowed":        {status: registered, role: worker, serves: true, declared: true, reason: "environment class"},
+		"the bond is not read":       {unread: "ServiceBond"},
+		"the capability is not read": {status: registered, role: worker, unread: "ModelCapability"},
+		"the class is not read":      {status: registered, role: worker, serves: true, unread: "OperatorEnvClass"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newABCITestServer(t, func(path, _ string, _ []byte) (proto.Message, uint32, string) {
+				if tc.missing != "" && strings.HasSuffix(path, tc.missing) {
+					return nil, 22, "rpc error: code = NotFound desc = no such row: key not found"
+				}
+				if tc.unread != "" && strings.HasSuffix(path, tc.unread) {
+					return nil, 1, "internal"
+				}
+				switch path {
+				case hubQuery + "ServiceBond":
+					return &hubv1.QueryServiceBondResponse{Bond: &hubv1.ServiceBondState{OperatorAddress: operator, Status: tc.status, RoleLock: tc.role}}, 0, ""
+				case hubQuery + "ModelCapability":
+					return &hubv1.QueryModelCapabilityResponse{Capability: &hubv1.ModelCapabilityState{OperatorAddress: operator, ModelId: model,
+						InferenceCapability: tc.serves, VerificationCapability: true, CapabilityVersion: 1}}, 0, ""
+				default:
+					return &taskv1.QueryOperatorEnvClassResponse{Declared: tc.declared, AllowedForModel: tc.allowed}, 0, ""
+				}
+			})
+			defer server.Close()
+			reason, err := NewKeeperABCIClient(server.URL).AdmissionCheckRefusal(context.Background(), operator, model)
+			if (err != nil) != (tc.unread != "") {
+				t.Fatalf("error %v", err)
+			}
+			if (reason == "") != (tc.reason == "") || !strings.Contains(reason, tc.reason) {
+				t.Fatalf("reason %q, want %q", reason, tc.reason)
 			}
 		})
 	}

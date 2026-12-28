@@ -22,6 +22,7 @@ import (
 type AdmissionChain interface {
 	CommittedHeight(context.Context) (uint64, error)
 	AdmissionCheck(ctx context.Context, operator string, modelID []byte) (chainclient.AdmissionCheckView, error)
+	AdmissionCheckRefusal(ctx context.Context, operator string, modelID []byte) (string, error)
 	AwaitedAdmission(ctx context.Context, snapshotID []byte, operator string, modelID []byte, profileVersion uint32) (bool, error)
 }
 
@@ -64,7 +65,9 @@ type AdmissionChecks struct {
 	open map[string]bool
 	// awaited keeps AwaitedAdmission's answers, which are frozen.
 	awaited map[string]bool
-	tries   map[string]admissionTry // Run's goroutine only
+	// Run's goroutine only.
+	tries   map[string]admissionTry
+	refused map[string]string // the last reason logged for not asking
 }
 
 type admissionTry struct {
@@ -82,7 +85,7 @@ func NewAdmissionChecks(cfg AdmissionConfig) (*AdmissionChecks, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &AdmissionChecks{cfg: cfg, open: map[string]bool{}, awaited: map[string]bool{}, tries: map[string]admissionTry{}}, nil
+	return &AdmissionChecks{cfg: cfg, open: map[string]bool{}, awaited: map[string]bool{}, tries: map[string]admissionTry{}, refused: map[string]string{}}, nil
 }
 
 // Run asks for the checks until ctx ends. A failure is logged and tried again: it never
@@ -130,7 +133,22 @@ func (a *AdmissionChecks) sweep(ctx context.Context) bool {
 			delete(a.tries, p.ModelID) // waiting, running, or failed and not due
 			continue
 		}
-		a.ask(ctx, p.ModelID, model)
+		// A request that the chain would refuse is a failed transaction in a block: a reference
+		// node takes no order, and one that is being set up does not serve the model yet.
+		reason, err := a.cfg.Chain.AdmissionCheckRefusal(ctx, a.cfg.Operator, model)
+		if err != nil {
+			a.cfg.Logger.Warn("admission check: the state on the chain is not known", "model", p.ModelID, "err", err)
+			continue
+		}
+		if a.refused[p.ModelID] != reason {
+			a.refused[p.ModelID] = reason
+			if reason != "" {
+				a.cfg.Logger.Info("admission check not asked for; the node goes on looking", "model", p.ModelID, "reason", reason)
+			}
+		}
+		if reason == "" {
+			a.ask(ctx, p.ModelID, model)
+		}
 	}
 	return settled
 }

@@ -3,6 +3,8 @@ package chainclient
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
+	"errors"
 	"fmt"
 
 	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
@@ -64,6 +66,41 @@ func (c *KeeperABCIClient) AdmissionCheck(ctx context.Context, operator string, 
 	view.InForce = state.GetStatus() == hubv1.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_PASSED && height/length > state.GetUpdatedHeight()/length
 	view.Retry = state.GetStatus() == hubv1.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_FAILED && height >= state.GetRetryHeight()
 	return view, nil
+}
+
+// AdmissionCheckRefusal is why the chain would refuse a request for the check, or "": it takes
+// one only of an operator in service that takes orders, serves the model and declared an
+// environment class the model allows. A row that is not there is a reason; a read that fails
+// is an error.
+func (c *KeeperABCIClient) AdmissionCheckRefusal(ctx context.Context, operator string, modelID []byte) (string, error) {
+	var bond hubv1.QueryServiceBondResponse
+	err := c.query(ctx, hubQuery+"ServiceBond", 0, &hubv1.QueryServiceBondRequest{OperatorAddress: operator}, &bond)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	switch bond.GetBond().GetStatus() {
+	case hubv1.ServiceBondStatus_SERVICE_BOND_STATUS_REGISTERED, hubv1.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE, hubv1.ServiceBondStatus_SERVICE_BOND_STATUS_JAILED:
+	default:
+		return "the operator is not in service", nil
+	}
+	if bond.GetBond().GetRoleLock() == hubv1.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
+		return "the operator is locked to the Verifier role and takes no order", nil
+	}
+	capability, err := c.ModelCapability(ctx, operator, hex.EncodeToString(modelID))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	if err != nil || !capability.InferenceCapability {
+		return "the operator does not serve the model", nil
+	}
+	class, err := c.OperatorEnvClass(ctx, operator, modelID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	if err != nil || !class.GetDeclared() || !class.GetAllowedForModel() {
+		return "the operator declared no environment class that the model allows", nil
+	}
+	return "", nil
 }
 
 // AwaitedAdmission reports whether the admission check kept operator out of the draw
