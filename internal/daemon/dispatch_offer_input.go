@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TrueOpen/wire/dispatch"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
@@ -96,11 +97,12 @@ type offerInputCheck struct {
 
 // offerInputResult is how one check ended.
 type offerInputResult struct {
-	refusal string // non-empty: reject INVALID_TICKET
-	why     string // why the offer is accepted unchecked, for the log
-	input   []byte // the verified input
-	held    bool   // the accept may say input_held
-	stored  bool   // the input is in the evidence store (holdInput)
+	refusal string   // non-empty: reject INVALID_TICKET
+	media   *verdict // the refusal of a text order whose input is not text
+	why     string   // why the offer is accepted unchecked, for the log
+	input   []byte   // the verified input
+	held    bool     // the accept may say input_held
+	stored  bool     // the input is in the evidence store (holdInput)
 }
 
 // putInlineInput stages verified inline_input bytes for sendAccept, which
@@ -287,6 +289,12 @@ func (d *Dispatcher) runOfferInputCheck(c *offerInputCheck, input []byte) {
 		d.finishOfferInputCheck(c, offerInputResult{refusal: "the input the Builder served does not match the order's input_hash and input_size_bytes"})
 		return
 	}
+	if !c.diffusion && dispatch.InlineInputTaskType(c.taskType) {
+		if v := mediaInputRefusal(input); v != nil {
+			d.finishOfferInputCheck(c, offerInputResult{refusal: v.detail, media: v})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), max(c.answerBy.Sub(d.cfg.Now()), 0))
 	var err error
 	if c.diffusion {
@@ -378,7 +386,11 @@ func (d *Dispatcher) answerOfferInputCheck(ctx context.Context, c *offerInputChe
 	if res.refusal != "" {
 		d.cfg.Logger.Info("offer-stage input check refused the order input", "builder", rec.Builder, "ticket", rec.TicketHash.String(),
 			"reason", res.refusal, "elapsed_ms", elapsed)
-		err := d.reject(ctx, enq, rec, c.ticket, c.nonce, refuse(reasonInvalid, classDiffusionInputRefused, "%s", res.refusal))
+		v := res.media
+		if v == nil {
+			v = refuse(reasonInvalid, classDiffusionInputRefused, "%s", res.refusal)
+		}
+		err := d.reject(ctx, enq, rec, c.ticket, c.nonce, v)
 		if errors.Is(err, ErrOfferDropped) {
 			return nil
 		}
