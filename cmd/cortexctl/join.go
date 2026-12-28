@@ -269,6 +269,10 @@ func openJoinRun(f joinFlags, res *joinResult, key joinKey) (*joinRun, error) {
 		if ref == "" && key == keyEither {
 			ref, address = account.ServiceKeyRef, account.ServiceAddress
 		}
+		if ref == "" && key == keyTransfer {
+			return nil, refused("NO_LOCAL_OPERATOR_KEY", "操作者密钥不在本机，无法在这里领取和转出；到保管密钥的电脑上用 noded tx hub claim-earnings <操作者地址> all 领取",
+				"The operator key is not on this machine, so nothing can be claimed or sent here; claim where the key is kept, with noded tx hub claim-earnings <operator address> all")
+		}
 		if ref == "" {
 			return nil, refused("NO_LOCAL_OPERATOR_KEY", "操作者密钥不在本机，请加 --unsigned-out，再到保管密钥的电脑上签名",
 				"The operator key is not on this machine; pass --unsigned-out and sign where the key is kept")
