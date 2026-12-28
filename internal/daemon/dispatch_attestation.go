@@ -203,11 +203,6 @@ func (d *Dispatcher) storeInputAsync(rec layout.DispatchRecord, input []byte) {
 	d.inputCommitWG.Add(1)
 	go func() {
 		defer d.inputCommitWG.Done()
-		defer func() {
-			d.offerMu.Lock()
-			delete(d.inputCommits, rec.TicketHash)
-			d.offerMu.Unlock()
-		}()
 		ctx, cancel := context.WithTimeout(context.Background(), inlineInputCommitTimeout)
 		defer cancel()
 		defer d.syncInputCommit(rec.TicketHash)

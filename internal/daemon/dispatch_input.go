@@ -241,11 +241,6 @@ func (d *Dispatcher) commitInlineInputAsync(ctx context.Context, enq DispatchEnq
 	d.inputCommitWG.Add(1)
 	commit := func() {
 		defer d.inputCommitWG.Done()
-		defer func() {
-			d.offerMu.Lock()
-			delete(d.inputCommits, ticket)
-			d.offerMu.Unlock()
-		}()
 		ctx, cancel := context.WithTimeout(context.Background(), inlineInputCommitTimeout)
 		defer cancel()
 		// As in HandleOffer, the store writes share one WAL sync:
@@ -293,9 +288,13 @@ func (d *Dispatcher) commitInlineInputAsync(ctx context.Context, enq DispatchEnq
 	}
 }
 
-// syncInputCommit makes the writes of a commit, and those HandleOffer left to
-// it, durable.
+// syncInputCommit ends a commit: it makes its writes, and those HandleOffer left
+// to it, durable. The ticket leaves inputCommits first, so that a HandleOffer
+// that writes from then on makes its own sync.
 func (d *Dispatcher) syncInputCommit(ticket layout.StoredHash) {
+	d.offerMu.Lock()
+	delete(d.inputCommits, ticket)
+	d.offerMu.Unlock()
 	if err := d.cfg.Store.SyncWAL(context.Background()); err != nil {
 		d.cfg.Logger.Error("inline input commit: WAL sync failed", "ticket", ticket.String(), "err", err)
 	}
