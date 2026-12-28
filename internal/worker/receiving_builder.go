@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 )
 
@@ -43,9 +44,8 @@ func receivingBuilderRef(event chainclient.AssignmentFinalized) ReceivingBuilder
 type ReceivingBuilderProvider interface {
 	ResolveReceivingBuilder(ctx context.Context, task ReceivingBuilderRef) (BuilderEndpoint, error)
 	// ResolveReceivingBuilders returns every Task Builder of this task in the
-	// order the chain froze, which is also the order
-	// MsgReportDataUnavailable's bitmap is defined against. Callers must not
-	// reorder it.
+	// order the chain froze, without those whose service key is revoked.
+	// Callers must not reorder it.
 	ResolveReceivingBuilders(ctx context.Context, task ReceivingBuilderRef) ([]BuilderEndpoint, error)
 }
 
@@ -121,7 +121,8 @@ func (w *Worker) receivingBuilder(ctx context.Context, ref ReceivingBuilderRef) 
 // receivingBuilders resolves every Task Builder for one task. Each is checked
 // the same way the single receiving Builder is, and an unusable member fails the
 // whole resolution rather than being skipped: relaying to a subset while
-// believing it is the whole set is the failure this read exists to remove.
+// believing it is the whole set is the failure this read exists to remove. A
+// member whose service key is revoked is not in the list to begin with.
 func (w *Worker) receivingBuilders(ctx context.Context, ref ReceivingBuilderRef) ([]BuilderEndpoint, error) {
 	if w.cfg.ReceivingBuilder == nil {
 		return nil, fmt.Errorf("receiving Builder provider is required")
@@ -156,7 +157,13 @@ func (w *Worker) currentReceivingBuilder(ctx context.Context, ref ReceivingBuild
 	if err != nil {
 		return BuilderEndpoint{}, err
 	}
-	return builderByOperator(builders, operator)
+	builder, err := builderByOperator(builders, operator)
+	if err != nil {
+		// It was in the list the upload began with, so its key was revoked since:
+		// the next attempt works with the list as it is then.
+		return BuilderEndpoint{}, builderclient.Retryable(err)
+	}
+	return builder, nil
 }
 
 // refreshReceivingBuilderFor re-reads one Task Builder's descriptor past the
@@ -193,7 +200,7 @@ func builderByOperator(builders []BuilderEndpoint, operator string) (BuilderEndp
 			return builder, nil
 		}
 	}
-	return BuilderEndpoint{}, fmt.Errorf("Task Builder %s is not in this task's frozen selection", operator)
+	return BuilderEndpoint{}, fmt.Errorf("Task Builder %s is not in this task's frozen selection or its service key is revoked", operator)
 }
 
 // refreshReceivingBuilder re-reads past the cache; a provider without refresh support

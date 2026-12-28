@@ -14,6 +14,7 @@ import (
 	"github.com/TrueOpen/wire/dispatch"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/builderdirectory"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/evidencebundle"
@@ -504,9 +505,14 @@ func (w *Worker) handleAssignmentFinalized(ctx context.Context, event chainclien
 		}
 	}
 	// Frames and the Fin are pre-chain delivery to the dispatching Builder
-	// (W7-W11); only the receipt and the evidence wait for the record.
+	// (W7-W11); only the receipt and the evidence wait for the record. A
+	// dispatching Builder whose service key is revoked takes no Fin, and that
+	// does not hold the receipt of a recorded order.
 	if err := w.ensureFinDelivered(ctx, event); err != nil {
-		return InferResult{}, err
+		if !errors.Is(err, builderdirectory.ErrServiceKeyRevoked) {
+			return InferResult{}, err
+		}
+		w.cfg.Trace.Event("fin_delivery_skipped", tasktrace.Str("task", event.TaskID), tasktrace.Err("error", err))
 	}
 	if state.InferDeadlineHeight == 0 {
 		return InferResult{}, ErrAwaitingDispatchRecord
@@ -1162,19 +1168,28 @@ func (w *Worker) relayReceiptAndUpload(ctx context.Context, event chainclient.As
 	if err != nil {
 		return err
 	}
-	if err := w.ensureOutputStreamStored(ctx, event, commit); err != nil {
-		return err
+	// A dispatching Builder whose service key is revoked takes neither the Fin
+	// nor the receipt. The other Task Builders still need the evidence, and the
+	// node records the receipt on chain itself.
+	streamErr := w.ensureOutputStreamStored(ctx, event, commit)
+	if streamErr != nil && !errors.Is(streamErr, builderdirectory.ErrServiceKeyRevoked) {
+		return streamErr
 	}
 	// The relay target is the seam's single-Builder answer, not a member picked
 	// out of the list: which Builder relays a receipt onward is exactly the
 	// question ResolveReceivingBuilder exists to answer, and a provider that
 	// redirects it has to keep being obeyed.
 	relay, err := w.receivingBuilder(ctx, ref)
-	if err != nil {
+	switch {
+	case streamErr != nil || errors.Is(err, builderdirectory.ErrServiceKeyRevoked):
+		w.cfg.Trace.Event("receipt_relay_skipped", tasktrace.Str("task", event.TaskID), tasktrace.Str("builder", ref.AssignedBuilderOperator),
+			tasktrace.Str("error", errors.Join(streamErr, err).Error()))
+	case err != nil:
 		return err
-	}
-	if err := w.submitInferReceipt(ctx, ref, receipt, relay); err != nil {
-		return err
+	default:
+		if err := w.submitInferReceipt(ctx, ref, receipt, relay); err != nil {
+			return err
+		}
 	}
 	// Resolved after the relay, not before: a relay that hit a stale fingerprint
 	// has just re-read the descriptor, and resolving earlier would send every
