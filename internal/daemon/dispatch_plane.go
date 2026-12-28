@@ -52,6 +52,7 @@ type DispatchPlaneConfig struct {
 	DispatchChain  DispatchChainView
 	VerifierChain  VerifierStreamChain
 	OmissionChain  OmissionChainView    // nil: no omission challenges
+	DrawChain      DrawChainView        // nil: no draw challenges
 	Rosters        DispatchRosterSource // nil: no omission challenges
 
 	Now    func() time.Time
@@ -95,6 +96,7 @@ type DispatchPlane struct {
 	dispatcher *Dispatcher
 	verifier   *VerifierStream
 	omission   *OmissionWatcher
+	draw       *DrawWatcher
 	records    DispatchRecordObservers
 	events     DispatchEventObservers
 }
@@ -173,6 +175,19 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 	} else {
 		cfg.Logger.Warn("omission challenges are off: no submitter (tx.enabled), roster source, chain view or omission pacing")
 	}
+	if d.DrawChallenge.Enabled && cfg.Submitter != nil && cfg.DrawChain != nil && cfg.Rosters != nil {
+		dw, err := NewDrawWatcher(DrawConfig{ChainID: cfg.ChainID, Operator: cfg.Operator, Builders: s.order, Chain: cfg.DrawChain, Rosters: cfg.Rosters,
+			Sign: cfg.Sign, Store: cfg.Store, Submitter: cfg.Submitter, RosterGraceBlocks: d.Omission.RosterGraceBlocks, ChallengeMarginBlocks: d.Omission.ChallengeMarginBlocks,
+			MaxPerDay: d.DrawChallenge.PerDay(), SweepEvery: cfg.SweepEvery, Now: cfg.Now, Logger: cfg.Logger})
+		if err != nil {
+			return nil, err
+		}
+		p.draw = dw
+		p.records = append(p.records, dw)
+		p.events = append(p.events, dw)
+	} else if d.DrawChallenge.Enabled {
+		cfg.Logger.Warn("dispatch.draw_challenge is enabled but off: no submitter (tx.enabled), roster source or chain view")
+	}
 	s.router.handraise.Store(hr)
 	s.router.dispatch.Store(disp)
 	s.router.verifier.Store(vs)
@@ -195,6 +210,9 @@ func (p *DispatchPlane) Runners() []func(context.Context) error {
 	out := []func(context.Context) error{p.runStreams, p.handraiser.Run, p.dispatcher.Run, p.dispatcher.RunWarm}
 	if p.omission != nil {
 		out = append(out, p.omission.Run)
+	}
+	if p.draw != nil {
+		out = append(out, p.draw.Run)
 	}
 	if p.cfg.Panel != nil {
 		out = append(out, p.cfg.Panel.Run)
