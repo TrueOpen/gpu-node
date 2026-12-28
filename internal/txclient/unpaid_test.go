@@ -216,7 +216,8 @@ func TestExecutionFailsReadsTheNodesAnswer(t *testing.T) {
 func TestZeroFeeMessageNotDueYetIsNotPaidFor(t *testing.T) {
 	signer := &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}
 	refusal := BroadcastResult{Code: CodeInsufficientFee, Log: "insufficient fee"}
-	rpc := &failingSimulationRPC{first: 3, pricedRPC: &pricedRPC{price: big.NewRat(1, 200), known: true,
+	// Two refused attempts, each simulated for its gas and again after the refusal.
+	rpc := &failingSimulationRPC{first: 4, pricedRPC: &pricedRPC{price: big.NewRat(1, 200), known: true,
 		simulatingRPC: &simulatingRPC{used: 150_000, scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
 			results: []BroadcastResult{refusal, refusal, {Code: CodeOK, TxHash: "0xfree"}}}}}}
 	b := NewBroadcaster(BroadcasterConfig{ChainID: "trueopen-devnet-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000,
