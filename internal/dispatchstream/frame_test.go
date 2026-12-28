@@ -22,9 +22,10 @@ func TestVariantNumbersMatchGeneratedDescriptor(t *testing.T) {
 		"verifier_handraise": variantVerifierHandraise, "verifier_assignment": variantVerifierAssignment,
 		"verify_result_submitted": variantVerifyResultSubmitted, "ack": variantAck, "keepalive": variantKeepalive,
 	}
-	// A Builder sends dispatch_record only on a stream whose request declared
-	// it. This side does not declare it, so it has no variant here.
-	undeclared := map[protoreflect.Name]protoreflect.FieldNumber{"dispatch_record": 23}
+	// dispatch_record comes only on a stream whose request declared it, and
+	// input_pending goes only on one whose response declared it. This side uses
+	// neither, so they have no variant here.
+	undeclared := map[protoreflect.Name]protoreflect.FieldNumber{"dispatch_record": 23, "input_pending": 24}
 	fields := frameOneof.Fields()
 	if fields.Len() != len(want)+len(undeclared) {
 		t.Fatalf("oneof has %d variants, pinned %d", fields.Len(), len(want)+len(undeclared))
