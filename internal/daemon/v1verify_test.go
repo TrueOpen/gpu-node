@@ -202,6 +202,8 @@ func TestV1TransactionsCarryTheFeeCap(t *testing.T) {
 	}
 	if last := work.reqs[len(work.reqs)-1]; last.FeeCap.Amount != 1000 {
 		t.Fatalf("self-rescue without a fee cap: %+v", last)
+	} else if !last.CallerRetries {
+		t.Fatal("a refused self-rescue must not hold up the next task")
 	}
 }
 

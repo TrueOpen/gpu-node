@@ -749,7 +749,10 @@ func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height
 			if err != nil {
 				return evidence.TaskCleanupStatus{}, err
 			}
-			openChallenge := false
+			openChallenge, err := daemon.AuditMaterialNeeded(ctx, runtime.Dependencies.Keeper, metadata)
+			if err != nil {
+				return evidence.TaskCleanupStatus{}, err
+			}
 			if reader, ok := runtime.Dependencies.Keeper.(interface {
 				TaskChallengeSummary(context.Context, string, string) (chainclient.TaskChallengeSummarySnapshot, error)
 			}); ok && metadata.SessionID != "" && metadata.TaskID != "" {
@@ -757,7 +760,7 @@ func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height
 				if err != nil {
 					return evidence.TaskCleanupStatus{}, err
 				}
-				openChallenge = summary.OpenChallengeCount > 0
+				openChallenge = openChallenge || summary.OpenChallengeCount > 0
 			}
 			return evidence.TaskCleanupStatus{TerminalOrSettled: metadata.TerminalOrSettled, OpenChallenge: openChallenge}, nil
 		},

@@ -111,14 +111,14 @@ func newDispatchPlane(cfg config.Config, rt *daemon.Runtime, runner *daemon.Task
 		return nil, err
 	}
 	return daemon.NewDispatchPlane(context.Background(), daemon.DispatchPlaneConfig{
-		Streams: rt.Dispatch, Runner: runner, Evidence: ev, Store: rt.Store,
+		Streams: rt.Dispatch, Runner: runner, Evidence: ev, Store: rt.Store, TrashGrace: cfg.Artifacts.SweepGracePeriod,
 		ChainID: cfg.ChainID, Operator: cfg.LocalIdentity.OperatorAddress, FeeDenom: cfg.Tx.FeeDenom,
 		Profiles: profiles, Dispatch: cfg.Dispatch, Capacity: capacity, FinishingCapacity: finishingCapacity(cfg),
 		Local: rt.HandraiseLocal(), Anchor: daemon.AnchorProberOf(rt.Dependencies.Model), AnchorAdmission: rt.AnchorAdmission(), ChainPause: pause,
 		Panel: panel, AuditOnly: cfg.AuditOnly(), Diffusion: diffusion,
 		CapabilityGate: rt.CapabilityGate, ProfileSpecs: rt.ProfileGates, AuditMaterial: cfg.AuditMaterial.Enabled,
 		MaterialRoom: rt.AuditMaterialRoom(), MaterialReservationGraceBlocks: cfg.AuditMaterial.WithDefaults().ReservationGraceBlocks,
-		Sign: rt.DispatchSigner(), Submitter: submitter,
+		Sign: rt.DispatchSigner(), Submitter: submitter, ConcurrentRescue: cfg.Tx.SharedSequences,
 		HandraiseChain: chain, DispatchChain: chain, VerifierChain: chain, OmissionChain: chain,
 		Rosters: rt.DispatchRosters(),
 	})

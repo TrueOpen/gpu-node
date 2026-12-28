@@ -245,12 +245,8 @@ type CortexNodeState struct {
 	// Only explicit emergency revoke sets this cutoff; terminal-state revocation
 	// alone does not. Rotation folds it into previous_retired_height and clears it.
 	RevokedHeight *uint64 `protobuf:"varint,16,opt,name=revoked_height,json=revokedHeight,proto3,oneof" json:"revoked_height,omitempty"`
-	// How the previous generation ended: true when its key was REVOKED as the
-	// current one replaced it, false when an ordinary rotation retired it. Only
-	// set together with the previous fields.
-	PreviousKeyRevoked bool `protobuf:"varint,17,opt,name=previous_key_revoked,json=previousKeyRevoked,proto3" json:"previous_key_revoked,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CortexNodeState) Reset() {
@@ -393,13 +389,6 @@ func (x *CortexNodeState) GetRevokedHeight() uint64 {
 		return *x.RevokedHeight
 	}
 	return 0
-}
-
-func (x *CortexNodeState) GetPreviousKeyRevoked() bool {
-	if x != nil {
-		return x.PreviousKeyRevoked
-	}
-	return false
 }
 
 // CurrentServiceAddressIndexState is the rebuildable reverse-index value for
@@ -774,7 +763,7 @@ const file_hub_v1_participant_identity_proto_rawDesc = "" +
 	"\x0ftls_pubkey_hash\x18\x04 \x01(\fB\x04\xc8\xf3\x18\x02H\x00R\rtlsPubkeyHash\x88\x01\x01B\x12\n" +
 	"\x10_tls_pubkey_hash\"T\n" +
 	"\x13ServiceDescriptorV1\x12=\n" +
-	"\tendpoints\x18\x01 \x03(\v2\x19.hub.v1.ServiceEndpointV1B\x04\xc8\xde\x1f\x00R\tendpoints\"\x90\t\n" +
+	"\tendpoints\x18\x01 \x03(\v2\x19.hub.v1.ServiceEndpointV1B\x04\xc8\xde\x1f\x00R\tendpoints\"\xde\b\n" +
 	"\x0fCortexNodeState\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12C\n" +
 	"\x10operator_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12P\n" +
@@ -792,8 +781,7 @@ const file_hub_v1_participant_identity_proto_rawDesc = "" +
 	"\x17previous_service_pubkey\x18\r \x01(\fB\x04\xc8\xf3\x18\x01H\x00R\x15previousServicePubkey\x88\x01\x01\x12T\n" +
 	"$previous_service_authorization_nonce\x18\x0e \x01(\x04H\x01R!previousServiceAuthorizationNonce\x88\x01\x01\x12;\n" +
 	"\x17previous_retired_height\x18\x0f \x01(\x04H\x02R\x15previousRetiredHeight\x88\x01\x01\x12*\n" +
-	"\x0erevoked_height\x18\x10 \x01(\x04H\x03R\rrevokedHeight\x88\x01\x01\x120\n" +
-	"\x14previous_key_revoked\x18\x11 \x01(\bR\x12previousKeyRevokedB\x1a\n" +
+	"\x0erevoked_height\x18\x10 \x01(\x04H\x03R\rrevokedHeight\x88\x01\x01B\x1a\n" +
 	"\x18_previous_service_pubkeyB'\n" +
 	"%_previous_service_authorization_nonceB\x1a\n" +
 	"\x18_previous_retired_heightB\x11\n" +

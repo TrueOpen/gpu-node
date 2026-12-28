@@ -259,9 +259,19 @@ type WorkerBatchState struct {
 	// V1 protocol: height the batch's settlement period closes at, fixed when
 	// the batch is created from the settlement period schedule. Zero on a batch
 	// created before the schedule existed, whose close is period * length + length.
-	CloseHeight   uint64 `protobuf:"varint,18,opt,name=close_height,json=closeHeight,proto3" json:"close_height,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CloseHeight uint64 `protobuf:"varint,18,opt,name=close_height,json=closeHeight,proto3" json:"close_height,omitempty"`
+	// V1 protocol: Worker net of member tasks that a recheck holds (not part of
+	// worker_due), how many tasks that is, and what rechecks refunded to users.
+	// Unset until a recheck holds a member. worker_due (paid_amount once paid),
+	// held, refunded and forfeited amounts add up to the worker_net of the members.
+	RecheckHeldAmount     *v1.Amount `protobuf:"bytes,19,opt,name=recheck_held_amount,json=recheckHeldAmount,proto3" json:"recheck_held_amount,omitempty"`
+	RecheckHeldCount      uint32     `protobuf:"varint,20,opt,name=recheck_held_count,json=recheckHeldCount,proto3" json:"recheck_held_count,omitempty"`
+	RecheckRefundedAmount *v1.Amount `protobuf:"bytes,21,opt,name=recheck_refunded_amount,json=recheckRefundedAmount,proto3" json:"recheck_refunded_amount,omitempty"`
+	// Rechecks that still pick orders of this batch; while non-zero the batch is
+	// not paid.
+	RecheckSelectingCount uint32 `protobuf:"varint,22,opt,name=recheck_selecting_count,json=recheckSelectingCount,proto3" json:"recheck_selecting_count,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *WorkerBatchState) Reset() {
@@ -409,6 +419,34 @@ func (x *WorkerBatchState) GetPendingCheatHoldCount() uint32 {
 func (x *WorkerBatchState) GetCloseHeight() uint64 {
 	if x != nil {
 		return x.CloseHeight
+	}
+	return 0
+}
+
+func (x *WorkerBatchState) GetRecheckHeldAmount() *v1.Amount {
+	if x != nil {
+		return x.RecheckHeldAmount
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetRecheckHeldCount() uint32 {
+	if x != nil {
+		return x.RecheckHeldCount
+	}
+	return 0
+}
+
+func (x *WorkerBatchState) GetRecheckRefundedAmount() *v1.Amount {
+	if x != nil {
+		return x.RecheckRefundedAmount
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetRecheckSelectingCount() uint32 {
+	if x != nil {
+		return x.RecheckSelectingCount
 	}
 	return 0
 }
@@ -3020,7 +3058,7 @@ const file_task_v1_anchor_panel_proto_rawDesc = "" +
 	"\x05audit\x18\x06 \x01(\v2\x19.task.v1.AnchorAuditStateB\x04\xc8\xde\x1f\x00R\x05audit\x12\x1f\n" +
 	"\bmodel_id\x18\a \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12'\n" +
 	"\x0fprofile_version\x18\b \x01(\rR\x0eprofileVersion\x121\n" +
-	"\x11registration_hash\x18\t \x01(\fB\x04\xc8\xf3\x18\x02R\x10registrationHash\"\xbf\x06\n" +
+	"\x11registration_hash\x18\t \x01(\fB\x04\xc8\xf3\x18\x02R\x10registrationHash\"\xb3\b\n" +
 	"\x10WorkerBatchState\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1d\n" +
@@ -3042,7 +3080,11 @@ const file_task_v1_anchor_panel_proto_rawDesc = "" +
 	"\x16publication_end_height\x18\x0e \x01(\x04R\x14publicationEndHeight\x12:\n" +
 	"\x0fclawback_amount\x18\x0f \x01(\v2\x11.shared.v1.AmountR\x0eclawbackAmount\x127\n" +
 	"\x18pending_cheat_hold_count\x18\x11 \x01(\rR\x15pendingCheatHoldCount\x12!\n" +
-	"\fclose_height\x18\x12 \x01(\x04R\vcloseHeight\"\xe0\x01\n" +
+	"\fclose_height\x18\x12 \x01(\x04R\vcloseHeight\x12A\n" +
+	"\x13recheck_held_amount\x18\x13 \x01(\v2\x11.shared.v1.AmountR\x11recheckHeldAmount\x12,\n" +
+	"\x12recheck_held_count\x18\x14 \x01(\rR\x10recheckHeldCount\x12I\n" +
+	"\x17recheck_refunded_amount\x18\x15 \x01(\v2\x11.shared.v1.AmountR\x15recheckRefundedAmount\x126\n" +
+	"\x17recheck_selecting_count\x18\x16 \x01(\rR\x15recheckSelectingCount\"\xe0\x01\n" +
 	"\x14WorkerBatchTaskState\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1d\n" +
@@ -3318,34 +3360,36 @@ var file_task_v1_anchor_panel_proto_depIdxs = []int32{
 	44, // 4: task.v1.WorkerBatchState.forfeited_amount:type_name -> shared.v1.Amount
 	44, // 5: task.v1.WorkerBatchState.paid_amount:type_name -> shared.v1.Amount
 	44, // 6: task.v1.WorkerBatchState.clawback_amount:type_name -> shared.v1.Amount
-	44, // 7: task.v1.WorkerBatchTaskState.worker_net:type_name -> shared.v1.Amount
-	44, // 8: task.v1.VerifierAuditStandingState.audited_value:type_name -> shared.v1.Amount
-	45, // 9: task.v1.MsgReleaseAnchorBrakeResponse.status:type_name -> shared.v1.MutationStatusV1
-	1,  // 10: task.v1.QueryAnchorPanelAssignmentsResponse.assignments:type_name -> task.v1.AnchorPanelAssignmentV1
-	43, // 11: task.v1.QueryAnchorAuditsUnderReviewResponse.audits:type_name -> task.v1.AnchorAuditState
-	46, // 12: task.v1.WorkerLateSubmissionV1.timeout_reason:type_name -> task.v1.AnchorTimeoutReasonV1
-	47, // 13: task.v1.WorkerLateSubmissionV1.late_state:type_name -> task.v1.AnchorLateStateV1
-	14, // 14: task.v1.QueryWorkerLateSubmissionsResponse.submissions:type_name -> task.v1.WorkerLateSubmissionV1
-	2,  // 15: task.v1.QueryWorkerBatchResponse.batch:type_name -> task.v1.WorkerBatchState
-	2,  // 16: task.v1.QueryWorkerBatchesResponse.batches:type_name -> task.v1.WorkerBatchState
-	3,  // 17: task.v1.QueryWorkerBatchTasksResponse.tasks:type_name -> task.v1.WorkerBatchTaskState
-	5,  // 18: task.v1.QueryVerifierAuditStandingResponse.standing:type_name -> task.v1.VerifierAuditStandingState
-	44, // 19: task.v1.QueryVerifierAuditStandingResponse.allowance_limit:type_name -> shared.v1.Amount
-	6,  // 20: task.v1.QueryAnchorBrakeResponse.brake:type_name -> task.v1.AnchorBrakeState
-	42, // 21: task.v1.EventAnchorPanelRoundOpened.kind:type_name -> task.v1.AnchorPanelRoundKindV1
-	48, // 22: task.v1.EventAnchorPanelVote.verdict:type_name -> task.v1.AnchorVerdictV1
-	49, // 23: task.v1.EventAnchorPanelVote.abstain_reason:type_name -> task.v1.AnchorAbstainReasonV1
-	48, // 24: task.v1.EventAnchorPanelRoundClosed.result:type_name -> task.v1.AnchorVerdictV1
-	48, // 25: task.v1.EventAnchorProvisionalVerdict.verdict:type_name -> task.v1.AnchorVerdictV1
-	46, // 26: task.v1.EventAnchorWorkerTimeout.reason:type_name -> task.v1.AnchorTimeoutReasonV1
-	44, // 27: task.v1.EventWorkerBatchQueued.worker_due:type_name -> shared.v1.Amount
-	44, // 28: task.v1.EventWorkerBatchSettled.paid:type_name -> shared.v1.Amount
-	0,  // 29: task.v1.EventWorkerBatchForfeited.status:type_name -> task.v1.WorkerBatchStatusV1
-	30, // [30:30] is the sub-list for method output_type
-	30, // [30:30] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	44, // 7: task.v1.WorkerBatchState.recheck_held_amount:type_name -> shared.v1.Amount
+	44, // 8: task.v1.WorkerBatchState.recheck_refunded_amount:type_name -> shared.v1.Amount
+	44, // 9: task.v1.WorkerBatchTaskState.worker_net:type_name -> shared.v1.Amount
+	44, // 10: task.v1.VerifierAuditStandingState.audited_value:type_name -> shared.v1.Amount
+	45, // 11: task.v1.MsgReleaseAnchorBrakeResponse.status:type_name -> shared.v1.MutationStatusV1
+	1,  // 12: task.v1.QueryAnchorPanelAssignmentsResponse.assignments:type_name -> task.v1.AnchorPanelAssignmentV1
+	43, // 13: task.v1.QueryAnchorAuditsUnderReviewResponse.audits:type_name -> task.v1.AnchorAuditState
+	46, // 14: task.v1.WorkerLateSubmissionV1.timeout_reason:type_name -> task.v1.AnchorTimeoutReasonV1
+	47, // 15: task.v1.WorkerLateSubmissionV1.late_state:type_name -> task.v1.AnchorLateStateV1
+	14, // 16: task.v1.QueryWorkerLateSubmissionsResponse.submissions:type_name -> task.v1.WorkerLateSubmissionV1
+	2,  // 17: task.v1.QueryWorkerBatchResponse.batch:type_name -> task.v1.WorkerBatchState
+	2,  // 18: task.v1.QueryWorkerBatchesResponse.batches:type_name -> task.v1.WorkerBatchState
+	3,  // 19: task.v1.QueryWorkerBatchTasksResponse.tasks:type_name -> task.v1.WorkerBatchTaskState
+	5,  // 20: task.v1.QueryVerifierAuditStandingResponse.standing:type_name -> task.v1.VerifierAuditStandingState
+	44, // 21: task.v1.QueryVerifierAuditStandingResponse.allowance_limit:type_name -> shared.v1.Amount
+	6,  // 22: task.v1.QueryAnchorBrakeResponse.brake:type_name -> task.v1.AnchorBrakeState
+	42, // 23: task.v1.EventAnchorPanelRoundOpened.kind:type_name -> task.v1.AnchorPanelRoundKindV1
+	48, // 24: task.v1.EventAnchorPanelVote.verdict:type_name -> task.v1.AnchorVerdictV1
+	49, // 25: task.v1.EventAnchorPanelVote.abstain_reason:type_name -> task.v1.AnchorAbstainReasonV1
+	48, // 26: task.v1.EventAnchorPanelRoundClosed.result:type_name -> task.v1.AnchorVerdictV1
+	48, // 27: task.v1.EventAnchorProvisionalVerdict.verdict:type_name -> task.v1.AnchorVerdictV1
+	46, // 28: task.v1.EventAnchorWorkerTimeout.reason:type_name -> task.v1.AnchorTimeoutReasonV1
+	44, // 29: task.v1.EventWorkerBatchQueued.worker_due:type_name -> shared.v1.Amount
+	44, // 30: task.v1.EventWorkerBatchSettled.paid:type_name -> shared.v1.Amount
+	0,  // 31: task.v1.EventWorkerBatchForfeited.status:type_name -> task.v1.WorkerBatchStatusV1
+	32, // [32:32] is the sub-list for method output_type
+	32, // [32:32] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_anchor_panel_proto_init() }

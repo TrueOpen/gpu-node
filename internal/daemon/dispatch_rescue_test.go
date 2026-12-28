@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/nodewire"
 	"github.com/TrueOpen/cortex/internal/signer"
+	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	"github.com/TrueOpen/cortex/internal/txclient"
 )
@@ -74,17 +77,20 @@ func TestRecordedReceiptIsSelfRescuedNearTheInferDeadline(t *testing.T) {
 	if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(rec.TicketHash), receipt); err != nil {
 		t.Fatal(err)
 	}
-	x.chain.with(func(f *fakeDispatchChain) { f.height = 140 })
+	x.chain.with(func(f *fakeDispatchChain) { f.height = 129 })
 	if err := x.d.Sweep(ctx); err != nil || len(tx.requests()) != 0 {
-		t.Fatalf("140 + 5 < 150: not yet (%v, %d)", err, len(tx.requests()))
+		t.Fatalf("129 + 20 < 150: not yet (%v, %d)", err, len(tx.requests()))
 	}
-	x.chain.with(func(f *fakeDispatchChain) { f.height = 145 })
+	x.chain.with(func(f *fakeDispatchChain) { f.height = 130 })
 	if err := x.d.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	reqs := tx.requests()
 	if len(reqs) != 1 || reqs[0].Kind != txclient.MsgSubmitInferReceipt || reqs[0].DeadlineHeight != 150 {
 		t.Fatalf("requests = %+v", reqs)
+	}
+	if !reqs[0].CallerRetries {
+		t.Fatal("a refused rescue must not hold up the next one")
 	}
 	if err := txclient.ValidateMessagePayload(txclient.MsgSubmitInferReceipt, reqs[0].Payload); err != nil {
 		t.Fatalf("the rescue payload is the frozen message: %v", err)
@@ -164,5 +170,169 @@ func TestRescueNeedsAMargin(t *testing.T) {
 	cfg.ReceiptRescueMarginBlocks, cfg.ServiceAddress = 5, ""
 	if _, err := NewDispatcher(context.Background(), cfg); err == nil {
 		t.Fatal("a Tx without the submitter's ServiceAddress is refused")
+	}
+}
+
+func TestRescueMarginIsNeverTooSmall(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		configured uint64
+		interval   time.Duration
+		want       uint64
+	}{
+		{"an old config", 5, time.Second, 20},
+		{"interval not known", 5, 0, 20},
+		{"the config asks for more", 40, time.Second, 40},
+		{"ten seconds of fast blocks", 20, 200 * time.Millisecond, 50},
+		{"rounded up", 20, 300 * time.Millisecond, 34},
+		{"a node that catches up", 20, time.Millisecond, 100},
+		{"a config above the bound of the time", 200, time.Millisecond, 200},
+	} {
+		if got := rescueMargin(c.configured, c.interval); got != c.want {
+			t.Errorf("%s: margin = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// slowBlockTx takes every Submit at once and answers each when the test lets it: the wait for
+// the block.
+type slowBlockTx struct {
+	arrived chan txclient.Request
+	block   chan txclient.Observation
+}
+
+func (s *slowBlockTx) Submit(ctx context.Context, r txclient.Request) (txclient.Observation, error) {
+	s.arrived <- r
+	select {
+	case obs := <-s.block:
+		return obs, nil
+	case <-ctx.Done():
+		return txclient.Observation{}, ctx.Err()
+	}
+}
+
+// Receipts due together are all sent before any of them is in a block, no more than 16 at once
+// and the nearest deadline first; offers are answered meanwhile; a receipt that is being sent is
+// not sent again, and one that was refused is.
+func TestReceiptsDueTogetherAreSentWithoutWaitingForEachOther(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tx := &slowBlockTx{arrived: make(chan txclient.Request, 64), block: make(chan txclient.Observation)}
+	x, _, _ := seedDispatchedInferWith(t, func(c *DispatcherConfig) {
+		c.Tx, c.ServiceAddress, c.ReceiptRescueMarginBlocks, c.ConcurrentRescue = tx, hrCortex, 20, true
+	})
+	first := x.record(t)
+	if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(first.TicketHash), dpSignedReceipt(t, first)); err != nil {
+		t.Fatal(err)
+	}
+	first = x.record(t)
+	// 17 more, one block later each.
+	for i := range 17 {
+		rec := first
+		rec.TicketHash[0], rec.TaskID[0] = byte(i+1), byte(i+1)
+		rec.TicketHash[1], rec.TaskID[1] = 0xee, 0xee
+		rec.WinnerTicketHash, rec.InferDeadlineHeight = rec.TicketHash, rec.InferDeadlineHeight+uint64(i+1)
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := x.st.ApplyBatch(ctx, func(b *store.Batch) error {
+			if err := b.Set(layout.DispatchTicketKey(rec.TicketHash), raw); err != nil {
+				return err
+			}
+			return b.Set(layout.DispatchReceiptKey(rec.TicketHash), []byte{})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := func() {
+		t.Helper()
+		if err := x.d.lock(ctx); err != nil {
+			t.Fatalf("the work lock is held while a receipt waits for its block: %v", err)
+		}
+		defer x.d.unlock()
+		if err := x.d.rescueReceipts(ctx, 149); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take := func(n int) []uint64 {
+		t.Helper()
+		var deadlines []uint64
+		for range n {
+			select {
+			case r := <-tx.arrived:
+				deadlines = append(deadlines, r.DeadlineHeight)
+			case <-ctx.Done():
+				t.Fatalf("%d of %d receipts sent before any is in a block", len(deadlines), n)
+			}
+		}
+		select {
+		case r := <-tx.arrived:
+			t.Fatalf("one receipt too many: deadline %d", r.DeadlineHeight)
+		case <-time.After(50 * time.Millisecond):
+		}
+		return deadlines
+	}
+	settled := func(left int) {
+		t.Helper()
+		for len(x.d.rescuesInFlight()) != left {
+			if ctx.Err() != nil {
+				t.Fatalf("%d receipts still being sent, want %d", len(x.d.rescuesInFlight()), left)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	sweep()
+	for _, d := range take(16) {
+		if d > 165 {
+			t.Fatalf("deadline %d is sent before a nearer one", d)
+		}
+	}
+	sweep()
+	take(0)
+
+	tx.block <- txclient.Observation{Rejected: true, RejectReason: "refused"}
+	tx.block <- txclient.Observation{TxHash: "AB12"}
+	settled(14)
+	sweep()
+	take(2) // the refused one, and one of the last two
+
+	for range 16 {
+		tx.block <- txclient.Observation{TxHash: "AB12"}
+	}
+	settled(0)
+	sweep()
+	take(1)
+	tx.block <- txclient.Observation{TxHash: "AB12"}
+	settled(0)
+	sweep()
+	take(0)
+	recs, err := layout.ReceiptRescueCandidates(ctx, x.st)
+	if err != nil || len(recs) != 18 {
+		t.Fatalf("%d records, %v", len(recs), err)
+	}
+	for _, r := range recs {
+		if r.RescueTxHash != "AB12" {
+			t.Fatalf("deadline %d has no transaction recorded", r.InferDeadlineHeight)
+		}
+	}
+
+	// Stopping: the wait ends with the context, and nothing is recorded as sent.
+	stop, end := context.WithCancel(ctx)
+	if _, err := layout.UpdateDispatch(ctx, x.st, first.TicketHash, func(r *layout.DispatchRecord) error {
+		r.RescueTxHash = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.d.rescueReceipts(stop, 149); err != nil {
+		t.Fatal(err)
+	}
+	take(1)
+	end()
+	x.d.rescueWG.Wait()
+	if got := x.record(t); got.RescueTxHash != "" {
+		t.Fatalf("recorded as sent: %s", got.RescueTxHash)
 	}
 }

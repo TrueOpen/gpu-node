@@ -136,8 +136,13 @@ type GenesisState struct {
 	FeeRule_5 *FeeRule5GenesisState `protobuf:"bytes,121,opt,name=fee_rule_5,json=feeRule5,proto3" json:"fee_rule_5,omitempty"`
 	// Empty unless worker_record_window_blocks was ever set.
 	GatewayStandings []*GatewayStandingState `protobuf:"bytes,122,rep,name=gateway_standings,json=gatewayStandings,proto3" json:"gateway_standings,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Receipt counts by (builder_address, period), kept as long as the period's
+	// other counters.
+	GatewayReceiptCounts []*GatewayReceiptCountState `protobuf:"bytes,126,rep,name=gateway_receipt_counts,json=gatewayReceiptCounts,proto3" json:"gateway_receipt_counts,omitempty"`
+	// Unset on a chain that never held an order for a recheck.
+	Recheck       *RecheckGenesisState `protobuf:"bytes,127,opt,name=recheck,proto3" json:"recheck,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GenesisState) Reset() {
@@ -716,6 +721,20 @@ func (x *GenesisState) GetGatewayStandings() []*GatewayStandingState {
 	return nil
 }
 
+func (x *GenesisState) GetGatewayReceiptCounts() []*GatewayReceiptCountState {
+	if x != nil {
+		return x.GatewayReceiptCounts
+	}
+	return nil
+}
+
+func (x *GenesisState) GetRecheck() *RecheckGenesisState {
+	if x != nil {
+		return x.Recheck
+	}
+	return nil
+}
+
 // TaskParamsHistoryState retains one superseded parameter body. Version zero
 // may name the chain's initial parameter set. Heights can coincide when several
 // governance updates execute in one block; the highest version wins at that H.
@@ -851,7 +870,7 @@ var File_task_v1_genesis_proto protoreflect.FileDescriptor
 
 const file_task_v1_genesis_proto_rawDesc = "" +
 	"\n" +
-	"\x15task/v1/genesis.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x14task/v1/anchor.proto\x1a\x1atask/v1/anchor_panel.proto\x1a\x18task/v1/assignment.proto\x1a\x17task/v1/challenge.proto\x1a\x15task/v1/cleanup.proto\x1a\x14task/v1/commit.proto\x1a\x1ctask/v1/dispatch_state.proto\x1a\x1btask/v1/epoch_summary.proto\x1a\x16task/v1/evidence.proto\x1a\x18task/v1/fee_rule_5.proto\x1a\x1btask/v1/infer_receipt.proto\x1a\x19task/v1/open_verify.proto\x1a\x14task/v1/params.proto\x1a\x14task/v1/result.proto\x1a\x15task/v1/session.proto\x1a\x18task/v1/settlement.proto\x1a\x1ctask/v1/timeout_bucket.proto\x1a\x16task/v1/v1_audit.proto\x1a\x1ctask/v1/v1_consequence.proto\x1a\x17task/v1/v1_wiring.proto\x1a\x1ctask/v1/value_evidence.proto\"\x948\n" +
+	"\x15task/v1/genesis.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x14task/v1/anchor.proto\x1a\x1atask/v1/anchor_panel.proto\x1a\x18task/v1/assignment.proto\x1a\x17task/v1/challenge.proto\x1a\x15task/v1/cleanup.proto\x1a\x14task/v1/commit.proto\x1a\x1ctask/v1/dispatch_state.proto\x1a\x1btask/v1/epoch_summary.proto\x1a\x16task/v1/evidence.proto\x1a\x18task/v1/fee_rule_5.proto\x1a\x1btask/v1/infer_receipt.proto\x1a\x19task/v1/open_verify.proto\x1a\x14task/v1/params.proto\x1a\x14task/v1/result.proto\x1a\x15task/v1/session.proto\x1a\x18task/v1/settlement.proto\x1a\x1ctask/v1/timeout_bucket.proto\x1a\x16task/v1/v1_audit.proto\x1a\x1ctask/v1/v1_consequence.proto\x1a\x18task/v1/v1_recheck.proto\x1a\x17task/v1/v1_wiring.proto\x1a\x1ctask/v1/value_evidence.proto\"\xab9\n" +
 	"\fGenesisState\x128\n" +
 	"\x06params\x18\x01 \x01(\v2\x15.task.v1.TaskParamsV1B\t\xc8\xde\x1f\x00\xa8\xe7\xb0*\x01R\x06params\x12C\n" +
 	"\vparams_meta\x18\x02 \x01(\v2\x1c.task.v1.TaskParamsMetaStateB\x04\xc8\xde\x1f\x00R\n" +
@@ -934,7 +953,9 @@ const file_task_v1_genesis_proto_rawDesc = "" +
 	"\tv1_wiring\x18x \x01(\v2\x1d.task.v1.V1WiringGenesisStateR\bv1Wiring\x12;\n" +
 	"\n" +
 	"fee_rule_5\x18y \x01(\v2\x1d.task.v1.FeeRule5GenesisStateR\bfeeRule5\x12P\n" +
-	"\x11gateway_standings\x18z \x03(\v2\x1d.task.v1.GatewayStandingStateB\x04\xc8\xde\x1f\x00R\x10gatewayStandingsJ\x04\b\x16\x10\x17R\x19assignment_candidate_sets\"\xc8\x01\n" +
+	"\x11gateway_standings\x18z \x03(\v2\x1d.task.v1.GatewayStandingStateB\x04\xc8\xde\x1f\x00R\x10gatewayStandings\x12]\n" +
+	"\x16gateway_receipt_counts\x18~ \x03(\v2!.task.v1.GatewayReceiptCountStateB\x04\xc8\xde\x1f\x00R\x14gatewayReceiptCounts\x126\n" +
+	"\arecheck\x18\x7f \x01(\v2\x1c.task.v1.RecheckGenesisStateR\arecheckJ\x04\b\x16\x10\x17R\x19assignment_candidate_sets\"\xc8\x01\n" +
 	"\x16TaskParamsHistoryState\x12%\n" +
 	"\x0eparams_version\x18\x01 \x01(\x04R\rparamsVersion\x123\n" +
 	"\x06params\x18\x02 \x01(\v2\x15.task.v1.TaskParamsV1B\x04\xc8\xde\x1f\x00R\x06params\x12%\n" +
@@ -1034,6 +1055,8 @@ var file_task_v1_genesis_proto_goTypes = []any{
 	(*V1WiringGenesisState)(nil),                     // 73: task.v1.V1WiringGenesisState
 	(*FeeRule5GenesisState)(nil),                     // 74: task.v1.FeeRule5GenesisState
 	(*GatewayStandingState)(nil),                     // 75: task.v1.GatewayStandingState
+	(*GatewayReceiptCountState)(nil),                 // 76: task.v1.GatewayReceiptCountState
+	(*RecheckGenesisState)(nil),                      // 77: task.v1.RecheckGenesisState
 }
 var file_task_v1_genesis_proto_depIdxs = []int32{
 	3,  // 0: task.v1.GenesisState.params:type_name -> task.v1.TaskParamsV1
@@ -1113,12 +1136,14 @@ var file_task_v1_genesis_proto_depIdxs = []int32{
 	73, // 74: task.v1.GenesisState.v1_wiring:type_name -> task.v1.V1WiringGenesisState
 	74, // 75: task.v1.GenesisState.fee_rule_5:type_name -> task.v1.FeeRule5GenesisState
 	75, // 76: task.v1.GenesisState.gateway_standings:type_name -> task.v1.GatewayStandingState
-	3,  // 77: task.v1.TaskParamsHistoryState.params:type_name -> task.v1.TaskParamsV1
-	78, // [78:78] is the sub-list for method output_type
-	78, // [78:78] is the sub-list for method input_type
-	78, // [78:78] is the sub-list for extension type_name
-	78, // [78:78] is the sub-list for extension extendee
-	0,  // [0:78] is the sub-list for field type_name
+	76, // 77: task.v1.GenesisState.gateway_receipt_counts:type_name -> task.v1.GatewayReceiptCountState
+	77, // 78: task.v1.GenesisState.recheck:type_name -> task.v1.RecheckGenesisState
+	3,  // 79: task.v1.TaskParamsHistoryState.params:type_name -> task.v1.TaskParamsV1
+	80, // [80:80] is the sub-list for method output_type
+	80, // [80:80] is the sub-list for method input_type
+	80, // [80:80] is the sub-list for extension type_name
+	80, // [80:80] is the sub-list for extension extendee
+	0,  // [0:80] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_genesis_proto_init() }
@@ -1145,6 +1170,7 @@ func file_task_v1_genesis_proto_init() {
 	file_task_v1_timeout_bucket_proto_init()
 	file_task_v1_v1_audit_proto_init()
 	file_task_v1_v1_consequence_proto_init()
+	file_task_v1_v1_recheck_proto_init()
 	file_task_v1_v1_wiring_proto_init()
 	file_task_v1_value_evidence_proto_init()
 	type x struct{}

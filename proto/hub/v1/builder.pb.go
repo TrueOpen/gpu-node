@@ -327,12 +327,8 @@ type BuilderState struct {
 	// Explicit emergency-revoke height, present only for a REVOKED current key.
 	// On rotation, clip previous_retired_height to this height and clear it.
 	RevokedHeight *uint64 `protobuf:"varint,15,opt,name=revoked_height,json=revokedHeight,proto3,oneof" json:"revoked_height,omitempty"`
-	// How the previous generation ended: true when its key was REVOKED as the
-	// current one replaced it, false when an ordinary rotation retired it. Only
-	// set together with the previous fields.
-	PreviousKeyRevoked bool `protobuf:"varint,16,opt,name=previous_key_revoked,json=previousKeyRevoked,proto3" json:"previous_key_revoked,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BuilderState) Reset() {
@@ -468,13 +464,6 @@ func (x *BuilderState) GetRevokedHeight() uint64 {
 		return *x.RevokedHeight
 	}
 	return 0
-}
-
-func (x *BuilderState) GetPreviousKeyRevoked() bool {
-	if x != nil {
-		return x.PreviousKeyRevoked
-	}
-	return false
 }
 
 // BuilderAdmissionState is the governance-owned admission projection for one
@@ -1478,7 +1467,7 @@ var File_hub_v1_builder_proto protoreflect.FileDescriptor
 
 const file_hub_v1_builder_proto_rawDesc = "" +
 	"\n" +
-	"\x14hub/v1/builder.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x13hub/v1/common.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xf3\b\n" +
+	"\x14hub/v1/builder.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x13hub/v1/common.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xc1\b\n" +
 	"\fBuilderState\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12A\n" +
 	"\x0fbuilder_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0ebuilderAddress\x12P\n" +
@@ -1495,8 +1484,7 @@ const file_hub_v1_builder_proto_rawDesc = "" +
 	"\x17previous_service_pubkey\x18\f \x01(\fB\x04\xc8\xf3\x18\x01H\x00R\x15previousServicePubkey\x88\x01\x01\x12T\n" +
 	"$previous_service_authorization_nonce\x18\r \x01(\x04H\x01R!previousServiceAuthorizationNonce\x88\x01\x01\x12;\n" +
 	"\x17previous_retired_height\x18\x0e \x01(\x04H\x02R\x15previousRetiredHeight\x88\x01\x01\x12*\n" +
-	"\x0erevoked_height\x18\x0f \x01(\x04H\x03R\rrevokedHeight\x88\x01\x01\x120\n" +
-	"\x14previous_key_revoked\x18\x10 \x01(\bR\x12previousKeyRevokedB\x1a\n" +
+	"\x0erevoked_height\x18\x0f \x01(\x04H\x03R\rrevokedHeight\x88\x01\x01B\x1a\n" +
 	"\x18_previous_service_pubkeyB'\n" +
 	"%_previous_service_authorization_nonceB\x1a\n" +
 	"\x18_previous_retired_heightB\x11\n" +

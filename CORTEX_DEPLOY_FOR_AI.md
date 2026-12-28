@@ -817,7 +817,10 @@ evidence metadata record per task. It is not an audit database.
   (mainnet runbook: 0.005uusdc; devnet and localnet: 0) and keep
   `tx.max_fee_amount` ≥ 20,000,000 × `tx.gas_price`, the most gas a simulated
   transaction is signed with. With `tx.gas_price` empty every transaction pays
-  `tx.max_fee_amount`.
+  `tx.max_fee_amount`. The cap is absolute: a refusal that names a higher fee
+  does not raise it. A protocol message whose signer cannot pay is tried again
+  until its window closes; the log line is "the signer's balance does not cover
+  the transaction fee".
 
 **Never delete node state on a production deployment.** Evidence backs on-chain
 obligations. Never delete or regenerate a keystore that is bound on chain. On a test deployment after a chain reset, wiping `node<i>/data` is

@@ -77,6 +77,8 @@ type Usage struct {
 type KeyStore struct {
 	dir    string
 	limits Limits
+	// parkMu guards the parked bundles (parked.go), which are on disk only.
+	parkMu sync.Mutex
 	mu     sync.Mutex
 	used   int64
 	sizes  map[[32]byte]int64
@@ -97,6 +99,11 @@ type KeyStore struct {
 type Reservation struct {
 	Bytes         int64  `json:"bytes"`
 	ExpiresHeight uint64 `json:"expires_height"`
+	// ReceiptMayWait is set before this node submits the order's receipt itself
+	// and the chain may have it wait for the recording Builder's check: the
+	// order is drawn only after that. The chain is asked before such a
+	// reservation ends; the others end at their height.
+	ReceiptMayWait bool `json:"receipt_may_wait,omitempty"`
 }
 
 // RAMFSCheck tells whether dir lies on a ramfs mount according to the mount
@@ -759,7 +766,8 @@ func (s *KeyStore) Resize(taskID [32]byte, bytes int64) {
 		return
 	}
 	defer s.brakeAfter()
-	next := Reservation{Bytes: bytes, ExpiresHeight: r.ExpiresHeight}
+	next := r
+	next.Bytes = bytes
 	if raw, err := json.Marshal(next); err == nil {
 		_ = writeReplace(filepath.Join(s.dir, reservationDir, taskDirName(taskID)), raw)
 	}
@@ -815,13 +823,74 @@ func (s *KeyStore) unreserveLocked(taskID [32]byte) error {
 	return nil
 }
 
-// ExpireReservations drops every reservation whose height has passed.
+// Reservation reads the reservation of a task.
+func (s *KeyStore) Reservation(taskID [32]byte) (Reservation, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	return r, ok
+}
+
+// MarkReceiptMayWait records that the receipt of a task may wait on chain. A
+// task without a reservation is left alone.
+func (s *KeyStore) MarkReceiptMayWait(taskID [32]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	if !ok {
+		return nil
+	}
+	return s.updateReservationLocked(taskID, Reservation{Bytes: r.Bytes, ExpiresHeight: r.ExpiresHeight, ReceiptMayWait: true})
+}
+
+// WaitingReservations lists the reservations whose receipt may wait on chain.
+func (s *KeyStore) WaitingReservations() [][32]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out [][32]byte
+	for id, r := range s.reservations {
+		if r.ReceiptMayWait {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Extend moves the end of a reservation; mayWait tells whether its receipt may
+// still wait. A task without a reservation is left alone.
+func (s *KeyStore) Extend(taskID [32]byte, expiresHeight uint64, mayWait bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	if !ok {
+		return nil
+	}
+	return s.updateReservationLocked(taskID, Reservation{Bytes: r.Bytes, ExpiresHeight: expiresHeight, ReceiptMayWait: mayWait})
+}
+
+func (s *KeyStore) updateReservationLocked(taskID [32]byte, next Reservation) error {
+	if next == s.reservations[taskID] {
+		return nil
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err := writeReplace(filepath.Join(s.dir, reservationDir, taskDirName(taskID)), raw); err != nil {
+		return err
+	}
+	s.reservations[taskID] = next
+	return nil
+}
+
+// ExpireReservations drops the reservations past their height and reports how
+// many, except those whose receipt may wait on chain.
 func (s *KeyStore) ExpireReservations(head uint64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var expired [][32]byte
 	for id, r := range s.reservations {
-		if head > r.ExpiresHeight {
+		if head > r.ExpiresHeight && !r.ReceiptMayWait {
 			expired = append(expired, id)
 		}
 	}

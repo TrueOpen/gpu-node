@@ -87,14 +87,15 @@ func (c *KeeperABCIClient) BillingCheckDeclared(ctx context.Context) (enabled, d
 	return enabled, declared, nil
 }
 
-// MaterialLockRule is the chain's material_lock_rule for the tasks it samples
-// from now on.
-func (c *KeeperABCIClient) MaterialLockRule(ctx context.Context) (uint32, error) {
+// MaterialRules is the chain's material_lock_rule and recheck_unpaid_orders for the
+// tasks it samples from now on.
+func (c *KeeperABCIClient) MaterialRules(ctx context.Context) (lockRule, recheckOrders uint32, err error) {
 	var response taskv1.QueryTaskParamsResponse
 	if err := c.query(ctx, taskQuery+"Params", 0, &taskv1.QueryTaskParamsRequest{}, &response); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return response.GetParams().GetVerification().GetMaterialLockRule(), nil
+	v := response.GetParams().GetVerification()
+	return v.GetMaterialLockRule(), v.GetRecheckUnpaidOrders(), nil
 }
 
 // BillingCheckFlag finds BillingCheckFieldName in m or one of its direct

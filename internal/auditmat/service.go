@@ -628,8 +628,9 @@ func (s *Service) material(ctx context.Context, st *taskState, task TaskRef, pha
 // that plaintext, opened from its envelope in the RAM-only key directory:
 // it is the bundle the Task Builder checked when it signed, and the sources
 // it was built from (the step checker service's files, the local records)
-// may be gone by then (C4 code audit round 3 R1). Otherwise the bundle is
-// built from the sources. The caller zeroes the result.
+// may be gone by then (C4 code audit round 3 R1). A task that was not sampled
+// at first may have its bundle parked on disk (parked.go). Otherwise the bundle
+// is built from the sources. The caller zeroes the result.
 func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
 	if _, key, envelope, ok, err := s.cfg.Keys.RetainedMaterial(s.cfg.ChainID, task.TaskID); err != nil {
 		return nil, err
@@ -640,6 +641,12 @@ func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
 			return packed, nil
 		}
 		s.cfg.Log.Warn("retained audit material does not open; building the bundle again",
+			"task", fmt.Sprintf("%x", task.TaskID), "error", err)
+	}
+	if packed, ok, err := s.cfg.Keys.ParkedBundle(task.TaskID); ok {
+		return packed, nil
+	} else if err != nil {
+		s.cfg.Log.Error("ALARM: the audit material kept on disk does not open; building the bundle again",
 			"task", fmt.Sprintf("%x", task.TaskID), "error", err)
 	}
 	bundle, err := s.source.Bundle(ctx, task)
