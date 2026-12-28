@@ -926,7 +926,9 @@ Upgrade in this order:
      line below names the right one.
    - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
      (SubjectPublicKeyInfo).
-4. Governance sets `material_lock_rule` to 1.
+4. When every node publishes `v2`, governance sets `material_lock_rule` to 1 and
+   the `recheck_*` and `must_audit_*` parameters in one proposal. The chain does
+   not accept one without the others.
 
 The node compares the published endpoint with the one it serves at startup and
 every five minutes. When they differ it logs `material endpoint: publish it`
@@ -967,9 +969,6 @@ until the chain says that it is no longer needed:
   staged files stay and the node takes no new orders until a write succeeds.
   Plan the disk for all orders of the time between two payments. Two nodes must
   not share one `disk_copy_dir`.
-
-Turn it on in this order: upgrade the nodes, publish `protocol_version` `v2` in
-their material endpoints, then set `recheck_unpaid_orders`.
 
 #### Material that survives a reboot
 
