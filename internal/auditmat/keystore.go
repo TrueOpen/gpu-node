@@ -738,6 +738,15 @@ func (s *KeyStore) Reserve(taskID [32]byte, bytes int64, expiresHeight uint64) e
 	if s.limits.MaxTasks > 0 && len(s.sizes)+count+1 > s.limits.MaxTasks {
 		return fmt.Errorf("%w: %d tasks held and %d reserved of %d", ErrCapacity, len(s.sizes), count, s.limits.MaxTasks)
 	}
+	if s.CanPark() {
+		need := reserved + bytes
+		if need < 0 {
+			need = 0
+		}
+		if err := s.disk.orderRoom(uint64(need)); err != nil {
+			return fmt.Errorf("%w: disk copy: %w", ErrCapacity, err)
+		}
+	}
 	defer s.brakeAfter()
 	r := Reservation{Bytes: bytes, ExpiresHeight: expiresHeight}
 	raw, err := json.Marshal(r)

@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/TrueOpen/wire/auditmaterial"
 )
@@ -122,24 +121,49 @@ func (d *DiskCopy) room(size uint64) error {
 	if least == 0 {
 		return nil
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(d.cfg.Dir, &st); err != nil {
+	free, err := d.freeBytes()
+	if err != nil {
 		return err
-	}
-	if st.Bsize <= 0 {
-		return fmt.Errorf("statfs %s: non-positive block size %d", d.cfg.Dir, st.Bsize)
-	}
-	bsize := uint64(st.Bsize)
-	var free uint64
-	if bavail := uint64(st.Bavail); bavail > math.MaxUint64/bsize {
-		free = math.MaxUint64
-	} else {
-		free = bavail * bsize
 	}
 	if size > math.MaxUint64-least || free < least+size {
 		return fmt.Errorf("%d bytes are free and %d must stay free", free, least)
 	}
 	return nil
+}
+
+// orderRoom fails unless free disk space strictly exceeds MinFreeBytes plus
+// reserved bytes.
+func (d *DiskCopy) orderRoom(reserved uint64) error {
+	least := d.cfg.MinFreeBytes
+	if least == 0 {
+		return nil
+	}
+	free, err := d.freeBytes()
+	if err != nil {
+		return err
+	}
+	if reserved > math.MaxUint64-least {
+		return fmt.Errorf("%d bytes are free, floor %d plus reserved %d overflows", free, least, reserved)
+	}
+	if need := least + reserved; free <= need {
+		return fmt.Errorf("%d bytes are free, more than %d (%d floor + %d reserved) must be free", free, need, least, reserved)
+	}
+	return nil
+}
+
+// DiskLow reports whether the disk copy is open with a free-space floor and
+// free disk space does not exceed MinFreeBytes plus reserved bytes.
+func (s *KeyStore) DiskLow() bool {
+	if s == nil || !s.CanPark() || s.disk.cfg.MinFreeBytes == 0 {
+		return false
+	}
+	s.mu.Lock()
+	reserved := s.reserved
+	s.mu.Unlock()
+	if reserved < 0 {
+		reserved = 0
+	}
+	return s.disk.orderRoom(uint64(reserved)) != nil
 }
 
 // CanPark reports whether this node keeps material on disk.

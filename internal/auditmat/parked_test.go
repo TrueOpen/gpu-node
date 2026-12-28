@@ -137,3 +137,87 @@ func TestNoteParkedHeightRaisesOnlyUpward(t *testing.T) {
 		t.Fatalf("unknown task: %v", err)
 	}
 }
+
+func TestDiskFreePrecheckBoundaryOnReserveAndBrake(t *testing.T) {
+	const (
+		floor      = uint64(20 << 30)
+		orderBytes = int64(256 << 20)
+	)
+	r := newDiskRig(t)
+	d, err := OpenDiskCopy(DiskConfig{
+		Dir:          r.root,
+		ChainID:      testChain,
+		Secret:       &DiskSecret{Value: []byte(r.secret), Source: "test"},
+		MinFreeBytes: floor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var freeBytes uint64
+	var freeErr error
+	d.freeSpace = func(string) (uint64, error) { return freeBytes, freeErr }
+
+	ks, err := OpenKeyStoreWithDisk(r.ram, true, Limits{MaxBytes: 4 << 30, MaxTasks: 100}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.flush()
+
+	// Exactly at floor: brake engaged, Reserve refused.
+	freeBytes = floor
+	if !ks.DiskLow() {
+		t.Fatal("DiskLow should be true when free == floor")
+	}
+	if err := ks.Reserve(testTask(1), orderBytes, 100); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("Reserve at free==floor: %v, want ErrCapacity", err)
+	}
+
+	// Strictly above floor (free == floor + 1): brake off, but Reserve still needs > floor + orderBytes.
+	freeBytes = floor + 1
+	if ks.DiskLow() {
+		t.Fatal("DiskLow should be false when free == floor + 1 and reserved == 0")
+	}
+	if err := ks.Reserve(testTask(1), orderBytes, 100); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("Reserve at free==floor+1: %v, want ErrCapacity", err)
+	}
+
+	// Exactly at floor + orderBytes: Reserve still refused (must be strictly greater).
+	freeBytes = floor + uint64(orderBytes)
+	if err := ks.Reserve(testTask(1), orderBytes, 100); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("Reserve at free==floor+orderBytes: %v, want ErrCapacity", err)
+	}
+
+	// Strictly above floor + orderBytes: Reserve succeeds, brake remains off.
+	freeBytes = floor + uint64(orderBytes) + 1
+	if err := ks.Reserve(testTask(1), orderBytes, 100); err != nil {
+		t.Fatalf("Reserve at free==floor+orderBytes+1: %v", err)
+	}
+	if ks.DiskLow() {
+		t.Fatal("DiskLow should be false when free == floor + reserved + 1")
+	}
+	// Second order needs > floor + 2*orderBytes, so it is refused.
+	if err := ks.Reserve(testTask(2), orderBytes, 100); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("second Reserve: %v, want ErrCapacity", err)
+	}
+
+	// Free space drops to floor + reserved: brake engages until reservation is released.
+	freeBytes = floor + uint64(orderBytes)
+	if !ks.DiskLow() {
+		t.Fatal("DiskLow should be true when free == floor + reserved")
+	}
+	if _, err := ks.Unreserve(testTask(1)); err != nil {
+		t.Fatal(err)
+	}
+	if ks.DiskLow() {
+		t.Fatal("DiskLow should clear once reservation is released and free > floor")
+	}
+
+	// statfs failure fails closed on both paths.
+	freeErr = errors.New("statfs failed")
+	if !ks.DiskLow() {
+		t.Fatal("DiskLow should fail closed on statfs error")
+	}
+	if err := ks.Reserve(testTask(3), orderBytes, 100); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("Reserve on statfs error: %v, want ErrCapacity", err)
+	}
+}

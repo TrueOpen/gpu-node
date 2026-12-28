@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -741,5 +742,97 @@ func TestVideoDeleteOrderSkippedWhenNotAdvertised(t *testing.T) {
 	}
 	if _, err := h.worker.tasks.get(h.taskID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("record not dropped: %v", err)
+	}
+}
+
+// Item 4: disk free space pre-check (free > min_free_disk_bytes + reserved)
+// stops new orders on both the pause/stop path (AdmissionBrake) and the
+// quote/offer path (Dispatcher.HandleOffer -> MaterialRoom.Reserve).
+func TestDiskPrecheckRefusesOfferAndEngagesAdmissionBrake(t *testing.T) {
+	ctx := context.Background()
+	diskDir := filepath.Join(t.TempDir(), "disk")
+	if err := os.MkdirAll(diskDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(diskDir, &st); err != nil {
+		t.Fatal(err)
+	}
+	realFree := uint64(st.Bavail) * uint64(st.Bsize)
+	if realFree < 64<<20 {
+		t.Skipf("not enough free disk (%d) for boundary test", realFree)
+	}
+	secret := &auditmat.DiskSecret{Value: []byte("an operator's long secret"), Source: "test"}
+
+	// Case 1: floor >= realFree -> AdmissionBrake active AND HandleOffer rejects NO_CAPACITY.
+	pLow := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{
+		DiskDir:     filepath.Join(t.TempDir(), "disk-low"),
+		DiskSecret:  secret,
+		MinFreeDisk: realFree,
+	})
+	if !pLow.AdmissionBrake().AdmissionBrakeActive() {
+		t.Fatal("AdmissionBrakeActive should be true when free <= min_free_disk_bytes")
+	}
+	roomLow := &AuditMaterialRoom{}
+	roomLow.Bind(pLow.keys)
+	xLow := newDispatchHarness(t, 4, func(c *DispatcherConfig) {
+		c.AuditMaterial, c.MaterialRoom, c.MaterialReservationGraceBlocks = true, roomLow, 100
+	})
+	if err := xLow.handle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec := xLow.record(t); rec.RejectClass != classMaterialRoom {
+		t.Fatalf("low-disk offer: reject %q, want %q", rec.RejectClass, classMaterialRoom)
+	}
+	if free, _ := xLow.leases.FreeSlots(); free != 4 {
+		t.Fatalf("lease not returned after low-disk reject: %d free", free)
+	}
+
+	// Case 2: floor just below current free (enough headroom for plane init and
+	// 0 reserved, but less than the >1 MiB order reservation) -> brake off
+	// initially, HandleOffer still rejects NO_CAPACITY because free <= floor + orderBytes.
+	if err := syscall.Statfs(diskDir, &st); err != nil {
+		t.Fatal(err)
+	}
+	tightFree := uint64(st.Bavail) * uint64(st.Bsize)
+	pTight := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{
+		DiskDir:     filepath.Join(t.TempDir(), "disk-tight"),
+		DiskSecret:  secret,
+		MinFreeDisk: tightFree - (512 << 10),
+	})
+	if pTight.AdmissionBrake().AdmissionBrakeActive() {
+		t.Fatal("AdmissionBrakeActive should be false when free > floor + 0")
+	}
+	roomTight := &AuditMaterialRoom{}
+	roomTight.Bind(pTight.keys)
+	xTight := newDispatchHarness(t, 4, func(c *DispatcherConfig) {
+		c.AuditMaterial, c.MaterialRoom, c.MaterialReservationGraceBlocks = true, roomTight, 100
+	})
+	if err := xTight.handle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec := xTight.record(t); rec.RejectClass != classMaterialRoom {
+		t.Fatalf("tight-disk offer: reject %q, want %q", rec.RejectClass, classMaterialRoom)
+	}
+
+	// Case 3: plenty of free space -> brake off AND HandleOffer accepts.
+	pOK := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{
+		DiskDir:     filepath.Join(t.TempDir(), "disk-ok"),
+		DiskSecret:  secret,
+		MinFreeDisk: 1 << 20,
+	})
+	if pOK.AdmissionBrake().AdmissionBrakeActive() {
+		t.Fatal("AdmissionBrakeActive should be false when plenty of disk is free")
+	}
+	roomOK := &AuditMaterialRoom{}
+	roomOK.Bind(pOK.keys)
+	xOK := newDispatchHarness(t, 4, func(c *DispatcherConfig) {
+		c.AuditMaterial, c.MaterialRoom, c.MaterialReservationGraceBlocks = true, roomOK, 100
+	})
+	if err := xOK.handle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec := xOK.record(t); rec.RejectClass != "" {
+		t.Fatalf("ok-disk offer rejected: %q (%s)", rec.RejectClass, rec.StateReason)
 	}
 }
