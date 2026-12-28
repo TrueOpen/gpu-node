@@ -209,7 +209,7 @@ func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord
 	return tx.Submit(ctx, txclient.Request{
 		TaskID: taskID, SessionID: hex.EncodeToString(rec.SessionID[:]), Kind: txclient.MsgSubmitInferReceipt, Payload: payload,
 		DeadlineHeight: rec.InferDeadlineHeight,
-		// The sweep takes one receipt after another and reads the assignment again before it sends again.
+		// The next sweep reads the assignment again before it sends the receipt again.
 		CallerRetries:  true,
 		MaterialDigest: codec.HashWithDomain("TRUEOPEN_INFER_RECEIPT_SELF_RESCUE_V1", []byte(taskID), payload),
 	})
