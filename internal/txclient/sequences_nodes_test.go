@@ -26,6 +26,8 @@ func (n *mempoolNode) serve(t *testing.T) *httptest.Server {
 			fmt.Fprintf(w, `{"result":{"response":{"last_block_height":"%d"}}}`, height)
 		case path == "/status":
 			fmt.Fprint(w, `{"result":{"node_info":{"network":"chain-1","other":{"tx_index":"on"}}}}`)
+		case path == "/cosmos/auth/v1beta1/params":
+			fmt.Fprint(w, `{"params":{}}`)
 		case strings.HasPrefix(path, "/cosmos/auth/v1beta1/accounts/"):
 			a, _ := n.Account(r.Context(), "")
 			answer(w, map[string]any{"account": map[string]any{"address": a.Address, "account_number": fmt.Sprint(a.AccountNumber), "sequence": fmt.Sprint(a.Sequence)}})
