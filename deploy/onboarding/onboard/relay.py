@@ -6,6 +6,7 @@ port. Every field and invariant here mirrors cortexd's audit_material.outbound_r
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import ipaddress
 import os
@@ -128,21 +129,35 @@ def validate_token_file(path: str) -> bytes:
     if not path:
         raise Refused("--relay-token-file is required when --relay-auth is token.",
                       "--relay-token-file is required when --relay-auth is token.")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        st = os.lstat(path)
+        fd = os.open(path, flags)
     except OSError as err:
+        if err.errno == errno.ELOOP:
+            raise Refused(f"Relay token file {path} must be a regular file, not a symlink or directory.",
+                          f"Relay token file {path} must be a regular file, not a symlink or directory.") from None
         raise Refused(f"Cannot read relay token file {path}: {err}",
                       f"Cannot read relay token file {path}: {err}") from None
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise Refused(f"Relay token file {path} must be a regular file, not a symlink or directory.",
-                      f"Relay token file {path} must be a regular file, not a symlink or directory.")
-    if stat.S_IMODE(st.st_mode) & 0o077:
-        raise Refused(f"Relay token file {path} permissions are too open (must be mode 0600 or 0400).",
-                      f"Relay token file {path} permissions are too open (must be mode 0600 or 0400).")
-    if st.st_size > MAX_TOKEN_BYTES:
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused(f"Relay token file {path} must be a regular file, not a symlink or directory.",
+                          f"Relay token file {path} must be a regular file, not a symlink or directory.")
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            raise Refused(f"Relay token file {path} permissions are too open (must be mode 0600 or 0400).",
+                          f"Relay token file {path} permissions are too open (must be mode 0600 or 0400).")
+        if st.st_size > MAX_TOKEN_BYTES:
+            raise Refused(f"Relay token file {path} exceeds {MAX_TOKEN_BYTES} bytes.",
+                          f"Relay token file {path} exceeds {MAX_TOKEN_BYTES} bytes.")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            raw = fh.read(MAX_TOKEN_BYTES + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(raw) > MAX_TOKEN_BYTES:
         raise Refused(f"Relay token file {path} exceeds {MAX_TOKEN_BYTES} bytes.",
                       f"Relay token file {path} exceeds {MAX_TOKEN_BYTES} bytes.")
-    raw = pathlib.Path(path).read_bytes()
     secret = raw.strip()
     if len(secret) < MIN_TOKEN_BYTES or b"\x00" in raw or b"\n" in secret or b"\r" in secret:
         raise Refused(f"Relay token file {path} must hold a single-line secret of at least {MIN_TOKEN_BYTES} bytes.",
@@ -156,16 +171,20 @@ def install_token_file(src_path: str, root: str, user: pwd.struct_passwd) -> str
     dest = os.path.join(root, TOKEN_REL_PATH)
     os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
     tmp = dest + ".new"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    pathlib.Path(tmp).unlink(missing_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
     try:
+        os.fchmod(fd, 0o600)
+        os.fchown(fd, user.pw_uid, user.pw_gid)
         with os.fdopen(fd, "wb") as fh:
+            fd = -1
             fh.write(secret + b"\n")
-        os.chmod(tmp, 0o600)
-        os.chown(tmp, user.pw_uid, user.pw_gid)
         os.replace(tmp, dest)
     except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+        if fd >= 0:
+            os.close(fd)
+        pathlib.Path(tmp).unlink(missing_ok=True)
         raise
     return dest
 

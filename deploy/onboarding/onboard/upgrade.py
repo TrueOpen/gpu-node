@@ -91,6 +91,9 @@ def save_last_good(root: str, journal: Optional[Journal] = None) -> None:
     """Promotes the in-flight before-upgrade snapshot into the isolated last-good slot, then clears pending()."""
     if not pending(root):
         return
+    # Invalidate any earlier last-good marker BEFORE mutating engine.last-good / weights.last-good so an
+    # interruption mid-swap can never leave has_last_good() True with mismatched state and engine files.
+    pathlib.Path(last_good_folder(root), "complete").unlink(missing_ok=True)
     if journal is not None:
         journal.add("tree", path=last_good_engine(root))
         journal.add("tree", path=last_good_weights(root))
@@ -140,6 +143,7 @@ def restore_last_good(root: str, journal: Journal) -> Dict[str, Any]:
 
     lg_weights = pathlib.Path(last_good_weights(root))
     prev_weights = pathlib.Path(root, "weights.previous")
+    moved_weights: list = []
     for path in sorted(lg_weights.rglob("*")) if lg_weights.is_dir() else []:
         if path.is_file():
             rel = path.relative_to(lg_weights)
@@ -150,6 +154,9 @@ def restore_last_good(root: str, journal: Journal) -> Dict[str, Any]:
                 os.replace(dest, backup)
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(path, dest)
+            moved_weights.append(rel.as_posix())
+    if moved_weights and os.path.isdir(_folder(root)):
+        pathlib.Path(_folder(root), "downgrade-moved-weights.json").write_text(json.dumps(moved_weights))
 
     for name in KEPT:
         source, dest = os.path.join(folder, name), os.path.join(root, name)
@@ -196,25 +203,36 @@ def undo_downgrade(root: str, journal: Journal) -> bool:
     """Rolls back a failed downgrade, preserving engine.last-good / weights.last-good before restoring before-upgrade."""
     if not pending(root):
         return False
+    before_install = pathlib.Path(_folder(root), "state", "install.json")
     lg_folder = last_good_folder(root)
     lg_install = pathlib.Path(lg_folder, "state", "install.json")
-    if lg_install.is_file():
-        lg_cfg = json.loads(lg_install.read_text())
-        lg_want = lg_cfg["engine_package"]["sha256"]
+    if before_install.is_file() and lg_install.is_file():
+        before_want = json.loads(before_install.read_text())["engine_package"]["sha256"]
+        lg_want = json.loads(lg_install.read_text())["engine_package"]["sha256"]
         here = os.path.join(root, "engine")
+        before_eng = os.path.join(root, "engine.previous")
         lg_eng = last_good_engine(root)
-        if not os.path.exists(lg_eng) and fetch.mark(here, ".installed") == lg_want:
+        # Only move engine/ back to engine.last-good/ if restore_last_good actually swapped engines.
+        if (
+            before_want != lg_want
+            and fetch.mark(before_eng, ".installed") == before_want
+            and not os.path.exists(lg_eng)
+            and fetch.mark(here, ".installed") == lg_want
+        ):
             os.rename(here, lg_eng)
+        moved_file = pathlib.Path(_folder(root), "downgrade-moved-weights.json")
+        moved_rels = set(json.loads(moved_file.read_text())) if moved_file.is_file() else set()
         prev_weights = pathlib.Path(root, "weights.previous")
-        lg_weights = pathlib.Path(last_good_weights(root))
         for path in sorted(prev_weights.rglob("*")) if prev_weights.is_dir() else []:
             if path.is_file():
-                rel = path.relative_to(prev_weights)
-                cur = pathlib.Path(root, "weights", rel)
-                if cur.is_file():
-                    back = lg_weights / rel
-                    back.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(cur, back)
+                moved_rels.add(path.relative_to(prev_weights).as_posix())
+        lg_weights = pathlib.Path(last_good_weights(root))
+        for rel_str in sorted(moved_rels):
+            cur = pathlib.Path(root, "weights", rel_str)
+            if cur.is_file():
+                back = lg_weights / rel_str
+                back.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(cur, back)
     return undo_and_say(root, journal)
 
 

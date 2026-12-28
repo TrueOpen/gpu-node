@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import chain, connection, doctor, engine, fetch, hostinfo, install, packages, plan, porttest, relay, services, table as tables, upgrade
-from .journal import Journal
+from .journal import Journal, require_own
 from .ui import Refused, say, step
 
 DEFAULT_DRAIN_TIMEOUT_S = 900
@@ -100,7 +100,9 @@ def parse_prometheus(body: str) -> Dict[str, List[float]]:
         val_str = rest.split()[0]
         val = float(val_str)
         if math.isnan(val) or math.isinf(val):
-            raise ValueError(f"non-finite metric value for {name}: {val_str!r}")
+            if name.startswith("cortex_"):
+                raise ValueError(f"non-finite metric value for {name}: {val_str!r}")
+            continue
         samples.setdefault(name, []).append(val)
     return samples
 
@@ -513,6 +515,7 @@ def run_upgrade(
 ) -> int:
     """Zero-downtime preflight & pre-download -> pause & fail-closed drain -> snapshot & swap -> selftest -> health -> commit or auto-rollback."""
     root = cfg["root"]
+    require_own(root)
     if upgrade.pending(root):
         raise Refused(
             f"An earlier upgrade under {root} was interrupted and is still pending. Run ./node.sh start --root {root} to recover before upgrading again.",
@@ -714,6 +717,7 @@ def run_downgrade(
 ) -> int:
     """Safely restores state/last-good inside a full drain + before-upgrade transaction."""
     root = cfg["root"]
+    require_own(root)
     if upgrade.pending(root):
         raise Refused(
             f"An earlier upgrade under {root} was interrupted and is still pending. Run ./node.sh start --root {root} to recover first.",

@@ -364,6 +364,7 @@ def run(a: argparse.Namespace) -> int:
     elif a.command == "check-update":
         return rollout.check_update(cfg, network_path=a.network, packages_dir=a.packages, bin_dir=a.bin_dir, as_json=a.json)
     elif a.command == "upgrade":
+        require_own(a.root)
         return rollout.run_upgrade(
             cfg,
             network_path=a.network,
@@ -379,6 +380,7 @@ def run(a: argparse.Namespace) -> int:
             confirm_ram_stop=a.confirm_ram_stop,
         )
     elif a.command == "downgrade":
+        require_own(a.root)
         return rollout.run_downgrade(
             cfg,
             drain_timeout=a.drain_timeout,

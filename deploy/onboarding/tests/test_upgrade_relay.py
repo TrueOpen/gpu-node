@@ -358,9 +358,10 @@ class DrainTest(unittest.TestCase):
         pathlib.Path(self.root, "etc", "cortexd.yaml").write_text("# header\n" + json.dumps(doc))
 
     def test_parse_prometheus_handles_labels_and_rejects_nan_inf(self):
-        parsed = rollout.parse_prometheus('# HELP x y\ncortex_task_queue_rows{role="worker",status="pending"} 2\ncortex_build_info{v="a } b"} 1 170000\n')
+        parsed = rollout.parse_prometheus('# HELP x y\ncortex_task_queue_rows{role="worker",status="pending"} 2\ncortex_build_info{v="a } b"} 1 170000\ngo_gc_duration_seconds{quantile="0.5"} NaN\n')
         self.assertEqual(parsed["cortex_task_queue_rows"], [2.0])
         self.assertEqual(parsed["cortex_build_info"], [1.0])
+        self.assertNotIn("go_gc_duration_seconds", parsed)
         with self.assertRaises(ValueError):
             rollout.parse_prometheus("cortex_task_queue_rows NaN\n")
         with self.assertRaises(ValueError):
@@ -563,6 +564,11 @@ class UpgradeDowngradeTest(unittest.TestCase):
         }
         pathlib.Path(self.root, "etc", "cortexd.yaml").write_text("# yaml\n" + json.dumps(install.node_config(self.cfg, "0" * 64)))
         pathlib.Path(self.root, "state", "install.json").write_text(json.dumps(self.cfg, indent=1))
+        # Register the standard installed directories in journal.json just like install.py does.
+        j = journal.Journal(self.root)
+        for name, kind in journal.LAYOUT.items():
+            if name not in ("engine.last-good", "weights.last-good"):
+                j.add(kind, path=os.path.join(self.root, name))
 
         # Mark v1 selftest as passed
         with mock.patch.object(hostinfo, "gpus", return_value=[PRO]):
@@ -747,6 +753,93 @@ class UpgradeDowngradeTest(unittest.TestCase):
         self.assertTrue(upgrade.has_last_good(self.root))
         self.assertTrue(os.path.isdir(os.path.join(self.root, "engine.last-good")))
         self.assertEqual(self.box["services"]["engine"], "active")
+
+    def test_binary_only_upgrade_keep_previous_then_failing_downgrade_preserves_engine(self):
+        # Upgrade only cortexd binary while keeping the exact same engine (v1 -> v1b).
+        bin_v2 = os.path.join(self.tmp, "bins_v2")
+        os.makedirs(bin_v2, exist_ok=True)
+        for name, content in (("cortexd", b"#!/bin/sh\n# v2-binary\n"), ("cortexctl", b"#!/bin/sh\n# v1\n")):
+            p = pathlib.Path(bin_v2, name)
+            p.write_bytes(content)
+            os.chmod(p, 0o755)
+        with quiet(), \
+             mock.patch.object(rollout, "drain_snapshot", return_value=(True, "drained")), \
+             mock.patch.object(rollout, "_http_200", return_value=(True, "HTTP 200")), \
+             self._patch_selftest({"1"}):
+            rc_up = rollout.run_upgrade(self.cfg, packages_dir=os.path.join(self.tmp, "packages"), bin_dir=bin_v2, keep_previous=True, drain_timeout=5, health_timeout=5)
+        self.assertEqual(rc_up, 0)
+        self.assertIn(b"# v2-binary", pathlib.Path(self.root, "bin", "cortexd").read_bytes())
+        self.assertTrue(upgrade.has_last_good(self.root))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "engine.last-good")))
+
+        # Now downgrade fails post-start health check: must NOT move the only engine/ into engine.last-good/,
+        # must cleanly roll back to v2 binary, keep engine/ intact, and restart v2!
+        cfg2 = services.load(self.root)
+        with quiet(), \
+             mock.patch.object(rollout, "drain_snapshot", return_value=(True, "drained")), \
+             mock.patch.object(rollout, "_http_200", return_value=(False, "HTTP 503")), \
+             self._patch_selftest({"1"}):
+            rc_down = rollout.run_downgrade(cfg2, drain_timeout=5, health_timeout=0)
+        self.assertEqual(rc_down, 1)
+        self.assertTrue(os.path.isdir(os.path.join(self.root, "engine")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "engine.last-good")))
+        self.assertEqual(pathlib.Path(self.root, "engine", "version").read_text().strip(), "1")
+        self.assertIn(b"# v2-binary", pathlib.Path(self.root, "bin", "cortexd").read_bytes())
+        self.assertFalse(upgrade.pending(self.root))
+        self.assertTrue(upgrade.has_last_good(self.root))
+        self.assertEqual(self.box["services"]["engine"], "active")
+
+    def test_cli_upgrade_and_downgrade_enforce_require_own(self):
+        # Place an unmanaged engine.last-good dir inside an already-journaled root.
+        unmanaged = os.path.join(self.root, "engine.last-good")
+        os.makedirs(unmanaged, exist_ok=True)
+        marker = pathlib.Path(unmanaged, "owner-file.txt")
+        marker.write_text("do not delete")
+
+        for argv in (
+            ["upgrade", "--root", self.root, "--packages", self.v2_dir, "--bin-dir", self.bin_dir],
+            ["downgrade", "--root", self.root],
+        ):
+            args = cli.parser().parse_args(argv)
+            with self.assertRaises(Refused) as err:
+                cli.run(args)
+            self.assertIn("engine.last-good", err.exception.en)
+        self.assertTrue(marker.is_file())
+
+        # Also verify direct rollout calls refuse when journal.json is missing while install.json exists.
+        pathlib.Path(unmanaged, "owner-file.txt").unlink()
+        os.rmdir(unmanaged)
+        pathlib.Path(self.root, "state", "journal.json").unlink()
+        with self.assertRaises(Refused) as err_up:
+            rollout.run_upgrade(self.cfg, packages_dir=self.v2_dir, bin_dir=self.bin_dir, drain_timeout=0)
+        self.assertIn("already holds other things", err_up.exception.en)
+        with self.assertRaises(Refused) as err_down:
+            rollout.run_downgrade(self.cfg, drain_timeout=0)
+        self.assertIn("already holds other things", err_down.exception.en)
+
+    def test_save_last_good_invalidates_old_complete_before_replacing_engine(self):
+        # Seed an existing v0 last-good snapshot and a pending v1 before-upgrade snapshot with engine.previous.
+        lg_dir = pathlib.Path(upgrade.last_good_folder(self.root))
+        (lg_dir / "state").mkdir(parents=True, exist_ok=True)
+        (lg_dir / "state" / "install.json").write_text(json.dumps(self.cfg))
+        (lg_dir / "complete").touch()
+        self.assertTrue(upgrade.has_last_good(self.root))
+
+        upgrade.begin(self.root, force=True)
+        os.makedirs(os.path.join(self.root, "engine.previous"), exist_ok=True)
+        real_rename = os.rename
+
+        def interrupt_on_engine_rename(src, dst):
+            if os.path.basename(dst) == "engine.last-good":
+                # At the exact moment engine.last-good is about to be overwritten, old complete MUST already be gone.
+                self.assertFalse(upgrade.has_last_good(self.root))
+                raise OSError("simulated power cut")
+            return real_rename(src, dst)
+
+        with mock.patch.object(os, "rename", side_effect=interrupt_on_engine_rename):
+            with self.assertRaises(OSError):
+                upgrade.save_last_good(self.root, journal.Journal(self.root))
+        self.assertFalse(upgrade.has_last_good(self.root))
 
 
 if __name__ == "__main__":
