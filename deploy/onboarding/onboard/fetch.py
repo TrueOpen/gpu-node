@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -10,13 +11,14 @@ import tarfile
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, BinaryIO, Dict, List, NamedTuple, Optional
 
 from .ui import Refused, say
 
 AGENT = {"User-Agent": "gpu-node-onboarding"}
 CHUNK = 1 << 20
 ATTEMPTS = 6
+PROGRESS_S = 15.0
 
 
 class Item(NamedTuple):
@@ -34,6 +36,24 @@ def sha256_file(path: str) -> str:
         for block in iter(lambda: fh.read(16 * CHUNK), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def copy_shown(source: Any, to: BinaryIO, have: int, label: str) -> None:
+    """Copies the answer and says every few seconds how far it is, so that a long download does not look stuck."""
+    length = source.headers.get("Content-Length", "")
+    total = have + int(length) if length.isdigit() else 0
+    begin = last = time.monotonic()
+    done = have
+    for block in iter(lambda: source.read(CHUNK), b""):
+        to.write(block)
+        done += len(block)
+        now = time.monotonic()
+        if now - last >= PROGRESS_S:
+            last, speed = now, (done - have) / (now - begin) / 1e6
+            size = f"{done / 1e9:.1f}" + (f"/{total / 1e9:.1f}" if total else "")
+            print(f"   {label}: {size} GB, {speed:.0f} MB/s", flush=True)
+    if done < total:
+        raise OSError(f"the connection ended after {done} of {total} bytes")  # what is here is kept and continued
 
 
 def download(url: str, dest: str, sha256: str, label: str = "") -> bool:
@@ -56,7 +76,7 @@ def download(url: str, dest: str, sha256: str, label: str = "") -> bool:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 mode = "ab" if have and resp.status == 206 else "wb"
                 with open(part, mode) as fh:
-                    shutil.copyfileobj(resp, fh, CHUNK)
+                    copy_shown(resp, fh, have if mode == "ab" else 0, label)
         except urllib.error.HTTPError as err:
             if err.code == 404:
                 raise FileNotFoundError(url) from None
@@ -68,7 +88,7 @@ def download(url: str, dest: str, sha256: str, label: str = "") -> bool:
             else:
                 time.sleep(min(30, 2 ** attempt))
                 continue
-        except (OSError, urllib.error.URLError) as err:
+        except (OSError, http.client.HTTPException) as err:
             last = str(err)
             time.sleep(min(30, 2 ** attempt))
             continue
