@@ -155,8 +155,13 @@ def next_steps(cfg: Dict[str, Any], bond: int, journal: Journal) -> None:
         for zh, en in rules:
             say(zh, en, "  -")
         if not porttest.proven(cfg):
-            point(f"First prove that the port can be reached from outside; a node that cannot be reached cannot hand over audit material and is penalised. Forward {cfg['public_host']}:{cfg['public_port']} to port {cfg['ports']['keys']} of this machine, then run",
-                  f"First prove that the port can be reached from outside; a node that cannot be reached cannot hand over audit material and is penalised. Forward {cfg['public_host']}:{cfg['public_port']} to port {cfg['ports']['keys']} of this machine, then run")
+            if cfg.get("outbound_relay") and cfg["outbound_relay"].get("enabled"):
+                r = cfg["outbound_relay"]
+                point(f"First verify the outbound relay connection and wildcard DNS (*.{r['relay_domain']} -> relay public IP) for {r['sni_host']}:{r['public_port']}; a node that cannot serve audit material is penalised. Run",
+                      f"First verify the outbound relay connection and wildcard DNS (*.{r['relay_domain']} -> relay public IP) for {r['sni_host']}:{r['public_port']}; a node that cannot serve audit material is penalised. Run")
+            else:
+                point(f"First prove that the port can be reached from outside; a node that cannot be reached cannot hand over audit material and is penalised. Forward {cfg['public_host']}:{cfg['public_port']} to port {cfg['ports']['keys']} of this machine, then run",
+                      f"First prove that the port can be reached from outside; a node that cannot be reached cannot hand over audit material and is penalised. Forward {cfg['public_host']}:{cfg['public_port']} to port {cfg['ports']['keys']} of this machine, then run")
             print(f"\n   ./node.sh port-test --root {root}" + (f" --bond {bond / 1e6:g}" if bond else "") + "\n")
             say("Only then is the file to sign written.", "Only then is the file to sign written.")
             return

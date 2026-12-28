@@ -8,7 +8,7 @@ sudo ./node.sh doctor --network net.json --public-host <address>   # can this ma
 sudo ./install.sh --operator trueopen1... --network net.json --public-host <address> --models <model> --accept-licences
 sudo ./node.sh port-test --bond <USDC>                       # prove the public port from another network, then write tx files
 sudo ./node.sh start --wait                                  # waits for the registration, then starts
-sudo ./node.sh next-steps | status | pause | resume | stop | rollback
+sudo ./node.sh next-steps | status | pause | resume | stop | check-update | upgrade | downgrade | rollback
 ```
 
 ## What it does
@@ -55,9 +55,39 @@ The installer has no list of models and no code for one. A model package, a JSON
 
 The engine package is described in [engines/README.md](engines/README.md). None is published yet, so today every install stops at the check.
 
-## The public port
+## The public port or outbound relay
 
-The node needs one port reachable from outside to serve audit material keys. `doctor` resolves the address, refuses private addresses, and tests whether a loopback call via the public address returns; it never claims external reachability on that basis alone. Before paying a bond, run `./node.sh port-test` (which listens for a few minutes and serves a unique 8-character word per caller IP), open `http://<public-host>:<public-port>/` from another network such as a phone on mobile data, and type the word back. Pass `--through-gateway` only when a local NAT or Docker port proxy rewrites the caller IP and you actually called from another network.
+By default, the node needs one TCP port reachable from outside to serve audit material keys. `doctor` resolves the address, refuses private addresses, and tests whether a loopback call via the public address returns; it never claims external reachability on that basis alone. Before paying a bond, run `./node.sh port-test` (which listens for a few minutes and serves a unique 8-character word per caller IP), open `http://<public-host>:<public-port>/` from another network such as a phone on mobile data, and type the word back. Pass `--through-gateway` only when a local NAT or Docker port proxy rewrites the caller IP and you actually called from another network.
+
+For nodes behind NAT or an outbound-only firewall with no public inbound port, pass `--outbound-relay` instead of `--public-host` (the two flags are strictly mutually exclusive):
+
+```
+sudo ./install.sh --operator trueopen1... --network net.json --models <model> --accept-licences \
+  --outbound-relay --relay relay.example.com:8443@<64-hex-spki-sha256> --relay-domain relay.example.com
+sudo ./node.sh port-test --bond <USDC>
+```
+
+- Wildcard DNS `*.<relay-domain>` must point to the relay's public IP address so Verifiers can resolve the deterministic per-worker hostname `w-<sha256(chain_id + ":" + operator)[:16]>.<relay-domain>`.
+- In relay mode, `cortexd` sets `audit_material.key_service_listen: ""` (zero inbound ports) and tunnels end-to-end TLS connections through the L4 TLS-SNI passthrough relay without exposing plaintext or weakening SPKI certificate pinning.
+- Two mutually exclusive authentication modes are supported: `--relay-auth service_key` (default, on-chain service-key challenge) and `--relay-auth token --relay-token-file <path>` (a regular mode `0600` secret file of at least 16 bytes, copied into `<root>/secrets/relay_token`).
+- `--relay-grace-ms` sets the disconnect admission-brake grace period (`5000`–`120000` ms, default `30000`). If all configured control endpoints stay disconnected beyond the grace period, `cortexd` stops taking new orders automatically.
+- `port-test` in relay mode verifies TLS 1.3 + SPKI pin match against every configured control endpoint and checks public DNS resolution of `sni_host` (skipping public IP verification only with `--through-gateway`).
+
+## Upgrading and downgrading
+
+```
+sudo ./node.sh check-update --network net-new.json
+sudo ./node.sh upgrade --network net-new.json --keep-previous
+sudo ./node.sh downgrade
+```
+
+- `check-update` compares the installed `cortexd`, `cortexctl`, engine package, and registration file against a pinned `--network` / `--packages` / `--bin-dir` (or reads the unpinned public registry as an advisory check) without touching the running node.
+- `upgrade` runs pre-flight checks and downloads target artifacts while the node continues serving traffic, then writes `state/pause` and waits (up to `--drain-timeout`, default 900s) for both `/metrics` (`cortex_intake_gate_accepting == 0`, `cortex_task_queue_rows == 0`, `cortex_diffusion_engine_generations_in_flight == 0` when present, `cortex_panel_open_duties == 0` when present) and the admin UDS `POST /v1/task/list` (0 active rows) to report zero active work.
+- Drain is strictly fail-closed: if either endpoint is unreadable or active work remains at timeout, the node is **not** stopped, `state/pause` stays active so in-flight work can finish, and `upgrade` exits non-zero (pass `--force-drain` only if you accept slashing risk for open orders).
+- Nodes configured for memory-only audit material with a bond on chain require explicit `--confirm-ram-stop` before stopping.
+- Upgrades that change `env_class_id` are refused unless `--allow-env-change` is passed; updated licences require `--accept-licences`.
+- After swapping and passing the real-model self-test, `upgrade` starts the new version and checks engine health plus `cortexd` `/readyz` (up to `--health-timeout`, default 120s). On any failure after stopping, it automatically restores the previous working version, clears stale `transactions/`, and restarts the old services so owed audit material continues to be served.
+- Passing `--keep-previous` saves the previous working version into an isolated `state/last-good/` slot (`engine.last-good`, `weights.last-good`, ~7.5 GB+ extra disk) after the upgrade succeeds so `upgrade.pending()` is cleared. `downgrade` restores `state/last-good/` inside the same pause -> fail-closed drain -> snapshot -> self-test -> health verification transaction (and rolls back to the pre-downgrade version if anything fails).
 
 ## Files
 

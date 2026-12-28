@@ -14,7 +14,7 @@ ok() { if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; bad=1; fi; }
 has() { grep -qF -- "$2" "$1"; }
 chmod 755 "$work"
 python3 "$here/tests/world.py" "$work" & world=$!
-trap 'kill $world 2>/dev/null; rm -f -- /var/tmp/trueopen-stub-interrupt; rm -rf -- "$disk"' EXIT
+trap 'kill $world ${relay_srv:-} 2>/dev/null; rm -f -- /var/tmp/trueopen-stub-interrupt; rm -rf -- "$disk" /opt/trueopen-e2e-relay /opt/trueopen-e2e-up' EXIT
 for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.2; done
 export HF_ENDPOINT="http://127.0.0.1:$(cat "$work/port")/weights"
 chain() { printf '%s' "$1" > "$work/chain.tmp" && mv "$work/chain.tmp" "$work/chain.json"; }
@@ -249,6 +249,163 @@ ok "without a tunnel" sh -c "[ -s $root/state/install.json ] && [ ! -e $root/etc
 run_cortexd cortexd.yaml cortexd2
 ok "and cortexd accepts that configuration" sh -c "grep -q 'signer loaded key' '$work/cortexd2'"
 [ "$bad" = 0 ] || tail -5 "$work/cortexd2"
+
+echo "== outbound relay mode (--outbound-relay)"
+rroot=/opt/trueopen-e2e-relay
+# Mutual exclusion with --public-host
+"$here/install.sh" --root "$rroot" --network "$work/net.json" --packages "$work/packages" --operator "$op" --public-host 1.0.0.1 --outbound-relay --relay "127.0.0.1:9443@$(printf 'a%.0s' $(seq 64))" --relay-domain relay.example.com --bin-dir "$bin" --accept-licences > "$work/relay_mutex" 2>&1; rc=$?
+ok "outbound-relay refuses --public-host mutual exclusion" sh -c "[ $rc = 2 ] && grep -q 'mutually exclusive' '$work/relay_mutex'"
+# Loose 0644 token file refused
+echo "super-secret-relay-token-123456" > "$work/relay_tok_loose"
+chmod 644 "$work/relay_tok_loose"
+"$here/install.sh" --root "$rroot" --network "$work/net.json" --packages "$work/packages" --operator "$op" --outbound-relay --relay "127.0.0.1:9443@$(printf 'a%.0s' $(seq 64))" --relay-domain relay.example.com --relay-auth token --relay-token-file "$work/relay_tok_loose" --bin-dir "$bin" --accept-licences > "$work/relay_loose" 2>&1; rc=$?
+ok "outbound-relay refuses 0644 token file" sh -c "[ $rc = 2 ] && grep -q '0600' '$work/relay_loose'"
+
+# Start a local TLS 1.3 stub relay server inside the offline container
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=relay.test -keyout "$work/relay.key" -out "$work/relay.crt" >/dev/null 2>&1
+relay_spki=$(openssl x509 -in "$work/relay.crt" -pubkey -noout | openssl pkey -pubin -outform DER | sha256sum | awk '{print $1}')
+python3 - "$work/relay.crt" "$work/relay.key" "$work/relay.port" <<'P' &
+import socket, ssl, sys
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0))
+s.listen(16)
+open(sys.argv[3], "w").write(str(s.getsockname()[1]))
+while True:
+    c, _ = s.accept()
+    try:
+        with ctx.wrap_socket(c, server_side=True) as t:
+            t.settimeout(1.0)
+            try: t.recv(16)
+            except OSError: pass
+    except OSError:
+        c.close()
+P
+relay_srv=$!
+for _ in $(seq 50); do [ -s "$work/relay.port" ] && break; sleep 0.1; done
+relay_port=$(cat "$work/relay.port")
+sni_host=$(python3 -c "import hashlib; print('w-' + hashlib.sha256('trueopen-testnet-1:$op'.encode()).hexdigest()[:16] + '.relay.example.com')")
+echo "1.0.0.1 $sni_host" >> /etc/hosts
+echo "super-secret-relay-token-123456" > "$work/relay_tok"
+chmod 600 "$work/relay_tok"
+chain "{}"
+"$here/install.sh" --root "$rroot" --network "$work/net.json" --packages "$work/packages" --operator "$op" \
+	--outbound-relay --relay "127.0.0.1:${relay_port}@${relay_spki}" --relay-domain relay.example.com \
+	--relay-auth token --relay-token-file "$work/relay_tok" --relay-grace-ms 15000 \
+	--port-base 18480 --bin-dir "$bin" --accept-licences > "$work/relay_install" 2>&1; rc=$?
+ok "outbound-relay install succeeds" test "$rc" = 0
+[ "$rc" = 0 ] || tail -40 "$work/relay_install"
+ok "outbound-relay writes empty key_service_listen and outbound_relay block" python3 - "$rroot" "$sni_host" "$relay_spki" "$relay_port" <<'P'
+import json, os, stat, sys
+rroot, sni, spki, rport = sys.argv[1:5]
+lines = [l for l in open(rroot + "/etc/cortexd.yaml") if not l.lstrip().startswith("#")]
+am = json.loads("\n".join(lines))["audit_material"]
+assert am["key_service_listen"] == "", am
+assert am["key_service_endpoint"] == "https://" + sni, am
+r = am["outbound_relay"]
+assert r["enabled"] is True and r["sni_host"] == sni and r["auth_mode"] == "token", r
+assert r["token_file"] == rroot + "/secrets/relay_token" and r["disconnect_brake_grace_ms"] == 15000, r
+assert r["control_endpoints"] == [{"address": f"127.0.0.1:{rport}", "tls_pubkey_hash": spki}], r
+st = os.lstat(r["token_file"])
+assert stat.S_IMODE(st.st_mode) == 0o600, oct(st.st_mode)
+P
+"$here/node.sh" port-test --root "$rroot" --bond 5000 > "$work/relay_pt" 2>&1; rc=$?
+ok "outbound-relay port-test verifies TLS 1.3 + SPKI pin and writes tx files" sh -c "[ $rc = 0 ] && grep -q 'SPKI pins verified' '$work/relay_pt' && [ -s '$rroot/transactions/1-register.json' ]"
+"$here/node.sh" prepare-ram --root "$rroot"
+(cd "$rroot" && timeout 60 setpriv --reuid trueopen --regid trueopen --clear-groups env HOME="$rroot/data" "$rroot/bin/cortexd" -config "$rroot/etc/cortexd.yaml") > "$work/cortexd_relay" 2>&1
+ok "cortexd accepts outbound_relay configuration and loads key" sh -c "grep -q 'signer loaded key' '$work/cortexd_relay' && grep -q 'resolve current service identity' '$work/cortexd_relay'"
+[ "$bad" = 0 ] || tail -10 "$work/cortexd_relay"
+"$here/node.sh" rollback --root "$rroot" --purge-weights --force > /dev/null 2>&1
+
+echo "== check-update, upgrade (--keep-previous, fail-closed drain, rollback) & downgrade"
+uroot=/opt/trueopen-e2e-up
+mkdir -p "$work/stub-bin"
+cp "$bin/cortexctl" "$work/stub-bin/cortexctl"
+cat > "$work/stub-bin/cortexd" <<'STUB'
+#!/usr/bin/env python3
+import http.server, json, os, pathlib, signal, socketserver, sys, threading
+cfg_path = sys.argv[sys.argv.index("-config") + 1]
+lines = [l for l in open(cfg_path) if not l.lstrip().startswith("#")]
+cfg = json.loads("\n".join(lines))
+root = os.path.dirname(os.path.dirname(cfg_path))
+health_host, health_port = cfg["health"]["bind"].split(":")
+uds_path = cfg["admin"]["uds_path"]
+ctrl_path = os.path.join(root, "data", "stub-ctrl.json")
+def ctrl():
+    try: return json.loads(pathlib.Path(ctrl_path).read_text())
+    except OSError: return {}
+def eng_ver():
+    try: return pathlib.Path(root, "engine", "version").read_text().strip()
+    except OSError: return "?"
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def do_GET(self):
+        c = ctrl()
+        if self.path == "/readyz":
+            fail_ver = c.get("fail_readyz_version")
+            code = 503 if fail_ver and fail_ver == eng_ver() else 200
+            body = b"unready" if code != 200 else b"ready"
+            self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif self.path == "/metrics":
+            paused = os.path.exists(os.path.join(root, "state", "pause"))
+            in_flight = c.get("in_flight", 0)
+            body = f'cortex_build_info{{version="stub"}} 1\ncortex_intake_gate_accepting {0 if paused else 1}\ncortex_diffusion_engine_generations_in_flight {in_flight}\n'.encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        else:
+            self.send_response(404); self.end_headers()
+class U(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        if n: self.rfile.read(n)
+        rows = ctrl().get("uds_rows", [])
+        body = json.dumps({"rows": rows}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+if os.path.exists(uds_path): os.unlink(uds_path)
+class US(socketserver.UnixStreamServer): allow_reuse_address = True
+hs = http.server.ThreadingHTTPServer((health_host, int(health_port)), H)
+us = US(uds_path, U)
+os.chmod(uds_path, 0o660)
+threading.Thread(target=hs.serve_forever, daemon=True).start()
+threading.Thread(target=us.serve_forever, daemon=True).start()
+stop = threading.Event()
+signal.signal(signal.SIGTERM, lambda *_: stop.set())
+signal.signal(signal.SIGINT, lambda *_: stop.set())
+stop.wait()
+hs.shutdown(); us.shutdown()
+STUB
+chmod 755 "$work/stub-bin/cortexd"
+
+"$here/install.sh" --root "$uroot" --network "$work/net.json" --packages "$work/packages" --operator "$op" --public-host 1.0.0.1 --port-base 18490 --bin-dir "$work/stub-bin" --accept-licences > "$work/up_install" 2>&1; rc=$?
+ok "upgrade test node installs" test "$rc" = 0
+uservice=$(python3 -c "import json; print(json.load(open('$uroot/keys/registration.json'))['service_address'])")
+chain "{\"account\": 200, \"service\": \"$uservice\", \"bond\": {\"active_bond\": \"5000000000\", \"role_lock\": \"SERVICE_ROLE_LOCK_V1_WORKER\"}, \"support\": {\"declared_support\": true, \"support_active\": false, \"support_fresh_until_epoch\": \"12\"}, \"env\": {\"declared\": true, \"allowed_for_model\": true, \"state\": {\"env_class_id\": \"$(printf 'cd%.0s' $(seq 32))\"}}}"
+"$here/node.sh" check-update --root "$uroot" --packages "$work/v2/packages" --bin-dir "$work/stub-bin" > "$work/up_chk" 2>&1; rc=$?
+ok "check-update detects engine 1 -> 2" sh -c "[ $rc = 0 ] && grep -q 'engine: 1' '$work/up_chk'"
+if [ ! -d /run/systemd/system ]; then
+	"$here/node.sh" start --root "$uroot" > "$work/up_start" 2>&1; rc=$?
+	ok "upgrade test node starts under supervisor" test "$rc" = 0
+	sleep 4
+	echo '{"in_flight": 1}' > "$uroot/data/stub-ctrl.json"
+	"$here/node.sh" upgrade --root "$uroot" --packages "$work/v2/packages" --bin-dir "$work/stub-bin" --drain-timeout 2 > "$work/up_drain" 2>&1; rc=$?
+	ok "upgrade aborts on drain timeout, keeps pause active, does not stop node" sh -c "[ $rc = 2 ] && grep -q 'remains paused' '$work/up_drain' && [ -f '$uroot/state/pause' ] && [ \"\$(cat '$uroot/engine/version')\" = 1 ]"
+	rm -f -- "$uroot/state/pause"
+	echo '{"in_flight": 0, "uds_rows": []}' > "$uroot/data/stub-ctrl.json"
+	"$here/node.sh" upgrade --root "$uroot" --packages "$work/v2/packages" --bin-dir "$work/stub-bin" --keep-previous --drain-timeout 15 --health-timeout 20 > "$work/up_ok" 2>&1; rc=$?
+	ok "upgrade --keep-previous succeeds, isolates state/last-good and clears pending" sh -c "[ $rc = 0 ] && [ \"\$(cat '$uroot/engine/version')\" = 2 ] && [ -f '$uroot/state/last-good/complete' ] && [ ! -e '$uroot/state/before-upgrade/complete' ] && [ -d '$uroot/engine.last-good' ] && [ ! -e '$uroot/state/pause' ]"
+	[ "$rc" = 0 ] || tail -40 "$work/up_ok"
+	"$here/node.sh" downgrade --root "$uroot" --drain-timeout 15 --health-timeout 20 > "$work/down_ok" 2>&1; rc=$?
+	ok "downgrade restores v1 and clears state/last-good" sh -c "[ $rc = 0 ] && [ \"\$(cat '$uroot/engine/version')\" = 1 ] && [ ! -e '$uroot/state/last-good' ] && [ ! -e '$uroot/engine.last-good' ]"
+	[ "$rc" = 0 ] || tail -40 "$work/down_ok"
+	echo '{"in_flight": 0, "uds_rows": [], "fail_readyz_version": "2"}' > "$uroot/data/stub-ctrl.json"
+	"$here/node.sh" upgrade --root "$uroot" --packages "$work/v2/packages" --bin-dir "$work/stub-bin" --drain-timeout 15 --health-timeout 4 > "$work/up_health_fail" 2>&1; rc=$?
+	ok "upgrade auto-rolls back and restarts v1 on post-start /readyz failure" sh -c "[ $rc = 1 ] && [ \"\$(cat '$uroot/engine/version')\" = 1 ] && grep -q 'Restarted the previous working version' '$work/up_health_fail'"
+	"$here/node.sh" stop --root "$uroot" --force > /dev/null 2>&1
+	"$here/node.sh" rollback --root "$uroot" --purge-weights --force > /dev/null 2>&1
+fi
 PATH=$unset_gpu
 echo "work files: $work"
 exit $bad

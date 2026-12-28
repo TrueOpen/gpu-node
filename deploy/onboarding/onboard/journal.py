@@ -13,7 +13,8 @@ from .ui import Refused, say
 
 # Everything an install puts directly under its root. "tree": removed by a rollback; the others are kept, or handled on their own.
 LAYOUT = {"bin": "tree", "etc": "tree", "lib": "tree", "registry": "tree", "cache": "tree", "transactions": "tree", "log": "tree", "run": "tree", "secrets": "tree",
-          "engine": "tree", "engine.previous": "tree", "engine.unpacking": "tree", "weights.previous": "tree", "weights": "weights", "data": "data", "keys": "keys", "ram": "mount"}
+          "engine": "tree", "engine.previous": "tree", "engine.last-good": "tree", "engine.unpacking": "tree", "weights.previous": "tree", "weights.last-good": "tree",
+          "weights": "weights", "data": "data", "keys": "keys", "ram": "mount"}
 
 
 def require_own(root: str) -> None:

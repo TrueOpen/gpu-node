@@ -1,7 +1,11 @@
-"""An install over a working node. The working state is set aside first, and put back if the new one fails its self-test.
+"""An install or upgrade over a working node.
 
-A node with a bond must be able to answer for its open orders: it must not be
-left with an engine that does not run because somebody tried a newer one.
+The working state is set aside in state/before-upgrade/ during an in-flight
+transaction, and restored automatically if anything fails. When an upgrade
+succeeds with --keep-previous, that snapshot is promoted into an isolated
+state/last-good/ slot (with engine.last-good and weights.last-good) so
+upgrade.pending() returns False and node.sh downgrade can safely restore it
+later inside its own full transaction.
 """
 from __future__ import annotations
 
@@ -11,7 +15,7 @@ import pathlib
 import shutil
 from typing import Any, Dict, Optional
 
-from . import engine, services
+from . import engine, fetch, services
 from .journal import Journal
 from .ui import Refused, say
 
@@ -23,14 +27,34 @@ def _folder(root: str) -> str:
     return os.path.join(root, "state", "before-upgrade")
 
 
+def last_good_folder(root: str) -> str:
+    return os.path.join(root, "state", "last-good")
+
+
+def last_good_engine(root: str) -> str:
+    return os.path.join(root, "engine.last-good")
+
+
+def last_good_weights(root: str) -> str:
+    return os.path.join(root, "weights.last-good")
+
+
 def pending(root: str) -> bool:
-    """An upgrade was begun and neither passed nor undone."""
+    """An upgrade or downgrade was begun and neither passed nor undone."""
     return os.path.exists(os.path.join(_folder(root), "complete"))
 
 
-def begin(root: str) -> None:
+def has_last_good(root: str) -> bool:
+    """A previous working version was kept with --keep-previous and can be downgraded to."""
+    folder = last_good_folder(root)
+    return os.path.exists(os.path.join(folder, "complete")) and os.path.exists(os.path.join(folder, "state", "install.json"))
+
+
+def begin(root: str, force: bool = False) -> None:
     """Sets the working state aside. After an interrupted upgrade the older copy is kept: what is there now is half new."""
-    if pending(root) or not os.path.exists(os.path.join(root, "state", "install.json")) or not engine.tested(services.load(root)):
+    if pending(root) or not os.path.exists(os.path.join(root, "state", "install.json")):
+        return
+    if not force and not engine.tested(services.load(root)):
         return
     folder = _folder(root)
     shutil.rmtree(folder, ignore_errors=True)
@@ -45,12 +69,99 @@ def begin(root: str) -> None:
 
 
 def finish(root: str) -> None:
-    """The new version works: the old one is no longer needed."""
+    """The new version works: the in-flight transaction snapshot is no longer needed."""
     done = os.path.join(_folder(root), "complete")
     if os.path.exists(done):
         os.unlink(done)
     for path in (_folder(root), os.path.join(root, "engine.previous"), os.path.join(root, "weights.previous")):
         shutil.rmtree(path, ignore_errors=True)
+
+
+def clear_last_good(root: str) -> None:
+    """Removes the isolated last-good snapshot created by --keep-previous."""
+    done = os.path.join(last_good_folder(root), "complete")
+    if os.path.exists(done):
+        os.unlink(done)
+    for path in (last_good_folder(root), last_good_engine(root), last_good_weights(root),
+                 last_good_folder(root) + ".staging", last_good_engine(root) + ".staging", last_good_weights(root) + ".staging"):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def save_last_good(root: str, journal: Optional[Journal] = None) -> None:
+    """Promotes the in-flight before-upgrade snapshot into the isolated last-good slot, then clears pending()."""
+    if not pending(root):
+        return
+    if journal is not None:
+        journal.add("tree", path=last_good_engine(root))
+        journal.add("tree", path=last_good_weights(root))
+    src_state = _folder(root)
+    staging = last_good_folder(root) + ".staging"
+    shutil.rmtree(staging, ignore_errors=True)
+    shutil.copytree(src_state, staging, symlinks=True, ignore=shutil.ignore_patterns("complete"))
+
+    prev_engine, lg_engine = os.path.join(root, "engine.previous"), last_good_engine(root)
+    shutil.rmtree(lg_engine, ignore_errors=True)
+    if os.path.isdir(prev_engine):
+        os.rename(prev_engine, lg_engine)
+
+    prev_weights, lg_weights = os.path.join(root, "weights.previous"), last_good_weights(root)
+    shutil.rmtree(lg_weights, ignore_errors=True)
+    if os.path.isdir(prev_weights):
+        os.rename(prev_weights, lg_weights)
+
+    target_state = last_good_folder(root)
+    shutil.rmtree(target_state, ignore_errors=True)
+    os.rename(staging, target_state)
+    pathlib.Path(target_state, "complete").touch()
+    finish(root)
+
+
+def restore_last_good(root: str, journal: Journal) -> Dict[str, Any]:
+    """Installs the saved last-good snapshot into root inside an active upgrade.begin() transaction."""
+    if not has_last_good(root):
+        raise Refused("No previous version is saved in state/last-good (upgrade must be run with --keep-previous).",
+                      "No previous version is saved in state/last-good (upgrade must be run with --keep-previous).")
+    folder = last_good_folder(root)
+    old = json.loads(pathlib.Path(folder, "state", "install.json").read_text())
+    want = old["engine_package"]["sha256"]
+    here = os.path.join(root, "engine")
+    before = os.path.join(root, "engine.previous")
+    lg_eng = last_good_engine(root)
+    if fetch.mark(here, ".installed") != want:
+        if fetch.mark(lg_eng, ".installed") != want:
+            raise Refused("The saved previous engine in engine.last-good is missing or incomplete; cannot downgrade.",
+                          "The saved previous engine in engine.last-good is missing or incomplete; cannot downgrade.")
+        if fetch.mark(here, ".installed"):
+            shutil.rmtree(before, ignore_errors=True)
+            os.rename(here, before)
+        else:
+            shutil.rmtree(here, ignore_errors=True)
+        os.rename(lg_eng, here)
+
+    lg_weights = pathlib.Path(last_good_weights(root))
+    prev_weights = pathlib.Path(root, "weights.previous")
+    for path in sorted(lg_weights.rglob("*")) if lg_weights.is_dir() else []:
+        if path.is_file():
+            rel = path.relative_to(lg_weights)
+            dest = pathlib.Path(root, "weights", rel)
+            if dest.is_file():
+                backup = prev_weights / rel
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(dest, backup)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(path, dest)
+
+    for name in KEPT:
+        source, dest = os.path.join(folder, name), os.path.join(root, name)
+        if os.path.isdir(source):
+            shutil.rmtree(dest, ignore_errors=True)
+            shutil.copytree(source, dest, symlinks=True)
+        elif os.path.exists(source):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(source, dest + ".new")
+            os.replace(dest + ".new", dest)
+    services.manager(old).install(journal)
+    return old
 
 
 def undo(root: str, journal: Journal) -> Optional[Dict[str, Any]]:
@@ -73,11 +184,38 @@ def undo(root: str, journal: Journal) -> Optional[Dict[str, Any]]:
             shutil.rmtree(dest, ignore_errors=True)
             shutil.copytree(source, dest, symlinks=True)
         elif os.path.exists(source):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(source, dest + ".new")
             os.replace(dest + ".new", dest)
     services.manager(old).install(journal)
     finish(root)
     return old
+
+
+def undo_downgrade(root: str, journal: Journal) -> bool:
+    """Rolls back a failed downgrade, preserving engine.last-good / weights.last-good before restoring before-upgrade."""
+    if not pending(root):
+        return False
+    lg_folder = last_good_folder(root)
+    lg_install = pathlib.Path(lg_folder, "state", "install.json")
+    if lg_install.is_file():
+        lg_cfg = json.loads(lg_install.read_text())
+        lg_want = lg_cfg["engine_package"]["sha256"]
+        here = os.path.join(root, "engine")
+        lg_eng = last_good_engine(root)
+        if not os.path.exists(lg_eng) and fetch.mark(here, ".installed") == lg_want:
+            os.rename(here, lg_eng)
+        prev_weights = pathlib.Path(root, "weights.previous")
+        lg_weights = pathlib.Path(last_good_weights(root))
+        for path in sorted(prev_weights.rglob("*")) if prev_weights.is_dir() else []:
+            if path.is_file():
+                rel = path.relative_to(prev_weights)
+                cur = pathlib.Path(root, "weights", rel)
+                if cur.is_file():
+                    back = lg_weights / rel
+                    back.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(cur, back)
+    return undo_and_say(root, journal)
 
 
 def undo_and_say(root: str, journal: Journal) -> bool:

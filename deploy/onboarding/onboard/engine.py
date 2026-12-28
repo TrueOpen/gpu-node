@@ -80,6 +80,7 @@ def install(cfg: Dict[str, Any], archive: Archive, journal: Journal, repair: boo
         if back:
             os.rename(before, aside)
         if not repair and fetch.mark(here, ".installed") and (back or not fetch.mark(before, ".installed")):
+            shutil.rmtree(before, ignore_errors=True)
             os.rename(here, before)
         shutil.rmtree(here, ignore_errors=True)
         if back:

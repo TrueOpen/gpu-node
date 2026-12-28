@@ -1,4 +1,4 @@
-"""Command line: install, doctor, models, next-steps, start, stop, status, pause, resume, rollback."""
+"""Command line: install, doctor, models, next-steps, start, stop, status, pause, resume, check-update, upgrade, downgrade, rollback."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ import time
 import urllib.request
 from typing import List, Optional
 
-from . import chain, doctor, engine, gate, hostinfo, install, packages, plan, porttest, services, table as tables, ui, upgrade
+from . import chain, doctor, engine, gate, hostinfo, install, packages, plan, porttest, relay, rollout, services, table as tables, ui, upgrade
 from .journal import Journal, require_own
 from .ui import Refused, fail, say
 
@@ -44,12 +44,20 @@ def parser() -> argparse.ArgumentParser:
         s.add_argument("--public-host", default="", help="address of this machine as seen from outside")
         s.add_argument("--public-port", type=int, default=0, help="port outside that reaches the audit key service (default: the same port)")
         s.add_argument("--port-base", type=int, default=18460, help="first of six consecutive local ports")
+        s.add_argument("--outbound-relay", action="store_true", help="use an outbound L4 TLS-SNI reverse relay instead of opening an inbound public port (mutually exclusive with --public-host)")
+        s.add_argument("--relay", action="append", default=[], metavar="HOST:PORT@SPKI", help="relay control endpoint as host:port@<64-hex-spki-sha256> (repeatable)")
+        s.add_argument("--relay-domain", default="", help="base domain routed to the relay (wildcard DNS *.<domain> must point to the relay public IP)")
+        s.add_argument("--relay-port", type=int, default=0, help="public TLS port on the relay (default 443)")
+        s.add_argument("--relay-auth", choices=relay.AUTH_MODES, default="", help="relay auth mode: service_key (default) or token")
+        s.add_argument("--relay-token-file", default="", help="path to mode 0600 shared secret file (>= 16 bytes) for --relay-auth token")
+        s.add_argument("--relay-grace-ms", type=int, default=0, help="disconnect admission brake grace period in ms (5000-120000, default 30000)")
         if name == "install":
             s.add_argument("--bin-dir", default="", help="directory with cortexd and cortexctl you built, instead of the network file's programs")
             s.add_argument("--operator", required=True, help="your operator address; its private key is not needed here")
             s.add_argument("--bond", default="", help="bond in USDC, for the transaction you will sign; may be given later to next-steps")
             s.add_argument("--repair-engine", action="store_true", help="re-unpack and reinstall the engine package even if already installed, to repair damaged files")
         else:
+            s.add_argument("--operator", default="", help="optional operator address to derive deterministic relay SNI during pre-install checks")
             s.add_argument("--json", action="store_true", help="machine readable output")
     s = add("models", "show which cards and models the packages support")
     s.add_argument("--packages", default="", help="folder with model packages")
@@ -68,6 +76,28 @@ def parser() -> argparse.ArgumentParser:
     s = add("start", "check, then start the node")
     s.add_argument("--foreground", action="store_true", help="stay attached (container entrypoint)")
     s.add_argument("--wait", action="store_true", help="wait until the registration is complete, then start")
+    s = add("check-update", "check whether a newer node binary, engine package, or registry is available")
+    s.add_argument("--network", default="", help="pinned network file to compare against")
+    s.add_argument("--packages", default="", help="official model packages folder to compare against")
+    s.add_argument("--bin-dir", default="", help="local directory with cortexd and cortexctl binaries to compare against")
+    s.add_argument("--json", action="store_true", help="machine readable output")
+    s = add("upgrade", "safely drain, upgrade, self-test, verify health, or auto-rollback on failure")
+    s.add_argument("--network", default="", help="pinned network file for the target version")
+    s.add_argument("--packages", default="", help="official model packages folder for the target version")
+    s.add_argument("--bin-dir", default="", help="local directory with target cortexd and cortexctl binaries")
+    s.add_argument("--drain-timeout", type=int, default=rollout.DEFAULT_DRAIN_TIMEOUT_S, help="seconds to wait for active orders to drain before aborting (default 900)")
+    s.add_argument("--health-timeout", type=int, default=rollout.DEFAULT_HEALTH_TIMEOUT_S, help="seconds to wait for post-upgrade health checks (default 120)")
+    s.add_argument("--keep-previous", action="store_true", help="keep the previous working version in state/last-good for downgrade (~7.5 GB+ extra disk)")
+    s.add_argument("--force-drain", action="store_true", help="skip active-order drain (risks slashing open orders)")
+    s.add_argument("--allow-env-change", action="store_true", help="allow upgrading when env_class_id changed")
+    s.add_argument("--accept-licences", action="store_true", help="accept updated model or engine licences")
+    s.add_argument("--accept-ask-first", action="store_true", help="TrueOpen has confirmed a model that is not open to everybody yet")
+    s.add_argument("--confirm-ram-stop", action="store_true", help="confirm stopping a memory-only audit-material node that has a bond on chain")
+    s = add("downgrade", "safely drain and restore the previous version saved by upgrade --keep-previous")
+    s.add_argument("--drain-timeout", type=int, default=rollout.DEFAULT_DRAIN_TIMEOUT_S, help="seconds to wait for active orders to drain before aborting (default 900)")
+    s.add_argument("--health-timeout", type=int, default=rollout.DEFAULT_HEALTH_TIMEOUT_S, help="seconds to wait for post-downgrade health checks (default 120)")
+    s.add_argument("--force-drain", action="store_true", help="skip active-order drain (risks slashing open orders)")
+    s.add_argument("--confirm-ram-stop", action="store_true", help="confirm stopping a memory-only audit-material node that has a bond on chain")
     s = add("rollback", "undo the install; keys are kept")
     s.add_argument("--purge-weights", action="store_true", help="also delete the model files")
     s.add_argument("--force", action="store_true", help="although a bond is still on chain")
@@ -85,14 +115,27 @@ def make_target(a: argparse.Namespace) -> doctor.Target:
     for m in models:
         tables.model(table, m)
     ports = tuple(a.port_base + i for i in range(len(install.PORTS)))
+    relay_cfg = relay.build_config(
+        outbound_relay=getattr(a, "outbound_relay", False),
+        relay_specs=getattr(a, "relay", []),
+        relay_domain=getattr(a, "relay_domain", ""),
+        relay_port=getattr(a, "relay_port", 0),
+        relay_auth=getattr(a, "relay_auth", ""),
+        relay_token_file=getattr(a, "relay_token_file", ""),
+        relay_grace_ms=getattr(a, "relay_grace_ms", 0),
+        public_host=a.public_host,
+        public_port=a.public_port,
+        net=net,
+        operator=getattr(a, "operator", ""),
+    )
     return doctor.Target(table=table, root=a.root, models=models, net=net, gpu_index=a.gpu, accept_ask_first=a.accept_ask_first, accept_licences=a.accept_licences,
-                         public_host=a.public_host, public_port=a.public_port or ports[install.PORTS["keys"]], ports=ports, installed=installed, folder=a.packages)
+                         public_host=a.public_host, public_port=a.public_port or (relay_cfg["public_port"] if relay_cfg else ports[install.PORTS["keys"]]), ports=ports, installed=installed, folder=a.packages, relay=relay_cfg)
 
 
 def target_of(cfg: dict) -> doctor.Target:
     """The checks for an installed node, with what the install was told. Its ask_first rows were accepted then."""
     return doctor.Target(table=packages.load(os.path.join(cfg["root"], "lib", "packages")), root=cfg["root"], models=[r["model"] for r in cfg["rows"]], net=cfg["net"], gpu_index=cfg["gpu"], accept_ask_first=True,
-                         public_host=cfg["public_host"], public_port=cfg["public_port"], ports=tuple(cfg["ports"].values()), installed=True, proven_port=porttest.proven(cfg))
+                         public_host=cfg.get("public_host", ""), public_port=cfg["public_port"], ports=tuple(cfg["ports"].values()), installed=True, proven_port=porttest.proven(cfg), relay=cfg.get("outbound_relay"))
 
 
 def usdc_units(text: str) -> int:
@@ -195,6 +238,16 @@ def public_notice(cfg: dict) -> None:
             say(f"The engine in use, {p['version']}, was withdrawn on {p['withdrawn']['on']}: {p['withdrawn']['reason']}. Asked of you: {then[1]}. Begin with ./node.sh pause.", f"The engine in use, {p['version']}, was withdrawn on {p['withdrawn']['on']}: {p['withdrawn']['reason']}. Asked of you: {then[1]}. Begin with ./node.sh pause.", "✗")
     if known["lifecycle"]["state"] in ("retired", "draft"):
         say("This model was retired. Begin with ./node.sh pause and finish the open orders.", "This model was retired. Begin with ./node.sh pause and finish the open orders.", "✗")
+    rows = cfg.get("rows") or []
+    if rows:
+        row = rows[0]
+        key, value = ("env_class_ids", row["env_class_id"]) if row.get("env_class_id") else ("chain_model_ids", row["chain_model_id"])
+        good = [p for p in known["engine"]["packages"] or [] if p["withdrawn"] is None and value in (p.get(key) or [])]
+        if good:
+            newest = max(enumerate(good), key=lambda item: (item[1]["published_on"], item[0]))[1]
+            if newest["sha256"] != cfg["engine_package"]["sha256"]:
+                say(f"A newer engine package ({newest['version']}) is published in the public registry; run ./node.sh check-update --root {cfg['root']} to inspect.",
+                    f"A newer engine package ({newest['version']}) is published in the public registry; run ./node.sh check-update --root {cfg['root']} to inspect.", "!")
 
 
 def refuse_with_bond(cfg: dict) -> None:
@@ -254,6 +307,8 @@ def run(a: argparse.Namespace) -> int:
             known = target_of(services.load(a.root))
             target.net, target.models = target.net or known.net, target.models or known.models
             target.public_host, target.public_port, target.accept_ask_first, target.proven_port = known.public_host, known.public_port, True, known.proven_port
+            if target.relay is None:
+                target.relay = known.relay
         chain_rows = None
         if target.installed:
             cfg = services.load(a.root)
@@ -274,6 +329,7 @@ def run(a: argparse.Namespace) -> int:
         plan.clear(a.root)
         Journal(a.root).rollback(mgr, a.purge_weights)
         upgrade.finish(a.root)
+        upgrade.clear_last_good(a.root)
         say("已回退。", "Rolled back.", "✓")
         return 0
     cfg = services.load(a.root)
@@ -305,6 +361,31 @@ def run(a: argparse.Namespace) -> int:
         say("已停止。", "Stopped.", "✓")
     elif a.command == "status":
         return status(cfg)
+    elif a.command == "check-update":
+        return rollout.check_update(cfg, network_path=a.network, packages_dir=a.packages, bin_dir=a.bin_dir, as_json=a.json)
+    elif a.command == "upgrade":
+        return rollout.run_upgrade(
+            cfg,
+            network_path=a.network,
+            packages_dir=a.packages,
+            bin_dir=a.bin_dir,
+            drain_timeout=a.drain_timeout,
+            health_timeout=a.health_timeout,
+            keep_previous=a.keep_previous,
+            force_drain=a.force_drain,
+            allow_env_change=a.allow_env_change,
+            accept_licences=a.accept_licences,
+            accept_ask_first=a.accept_ask_first,
+            confirm_ram_stop=a.confirm_ram_stop,
+        )
+    elif a.command == "downgrade":
+        return rollout.run_downgrade(
+            cfg,
+            drain_timeout=a.drain_timeout,
+            health_timeout=a.health_timeout,
+            force_drain=a.force_drain,
+            confirm_ram_stop=a.confirm_ram_stop,
+        )
     elif a.command == "pause":
         open(pause, "w").close()
         say("几秒内停止接新订单；已接的订单会做完。", "New orders stop within seconds; accepted ones are finished.", "✓")

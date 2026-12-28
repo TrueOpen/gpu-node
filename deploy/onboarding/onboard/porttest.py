@@ -21,7 +21,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from . import hostinfo
+from . import hostinfo, relay
 from .ui import Refused, say, text
 
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # none that look alike
@@ -37,6 +37,9 @@ def _file(root: str) -> pathlib.Path:
 
 
 def _what(cfg: Dict[str, Any]) -> List[Any]:
+    r = cfg.get("outbound_relay")
+    if r and r.get("enabled"):
+        return ["relay", r["sni_host"], r["public_port"], [[e["address"], e["tls_pubkey_hash"]] for e in r["control_endpoints"]]]
     return [cfg["public_host"], cfg["public_port"], cfg["ports"]["keys"]]
 
 
@@ -141,8 +144,42 @@ class Keyboard:
         return line.decode(errors="replace").strip().lower()
 
 
+def _run_relay(cfg: Dict[str, Any], through_gateway: bool = False) -> bool:
+    """Verifies TLS 1.3 + SPKI pin on every configured relay control endpoint and public DNS for sni_host."""
+    r = cfg["outbound_relay"]
+    all_ok = True
+    for ep in r["control_endpoints"]:
+        ok, msg = relay.probe_control_endpoint(ep["address"], ep["tls_pubkey_hash"])
+        say(msg, msg, "✓" if ok else "✗")
+        if not ok:
+            all_ok = False
+    if not all_ok:
+        return False
+    sni_host = r["sni_host"]
+    if not through_gateway:
+        try:
+            ips = relay.resolve_ips(sni_host)
+        except OSError as err:
+            say(f"DNS lookup for {sni_host} failed: {err}. Configure wildcard DNS *.{r['relay_domain']} pointing to the relay public IP (or pass --through-gateway for split-horizon tests).",
+                f"DNS lookup for {sni_host} failed: {err}. Configure wildcard DNS *.{r['relay_domain']} pointing to the relay public IP (or pass --through-gateway for split-horizon tests).", "✗")
+            return False
+        if not relay.all_global_ips(ips):
+            say(f"{sni_host} resolved to non-public address ({', '.join(ips)}). Wildcard DNS *.{r['relay_domain']} must point to the relay public IP.",
+                f"{sni_host} resolved to non-public address ({', '.join(ips)}). Wildcard DNS *.{r['relay_domain']} must point to the relay public IP.", "✗")
+            return False
+        say(f"{sni_host} resolves to public address {', '.join(ips)}.", f"{sni_host} resolves to public address {', '.join(ips)}.", "✓")
+    else:
+        say(f"Skipped public DNS check for {sni_host} because --through-gateway was given.",
+            f"Skipped public DNS check for {sni_host} because --through-gateway was given.", "!")
+    _file(cfg["root"]).write_text(json.dumps({"what": _what(cfg), "at": int(time.time())}) + "\n")
+    say("Outbound relay connection and SPKI pins verified.", "Outbound relay connection and SPKI pins verified.", "✓")
+    return True
+
+
 def run(cfg: Dict[str, Any], minutes: int = MINUTES, through_gateway: bool = False) -> bool:
     _file(cfg["root"]).unlink(missing_ok=True)
+    if cfg.get("outbound_relay") and cfg["outbound_relay"].get("enabled"):
+        return _run_relay(cfg, through_gateway=through_gateway)
     port = cfg["ports"]["keys"]
     try:
         served = Word(port)

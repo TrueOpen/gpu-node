@@ -1,6 +1,7 @@
 """The install itself. Every step checks what is already done, so it can be run again."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ import shutil
 import subprocess
 from typing import Any, Dict, List
 
-from . import connection, doctor, engine, fetch, hostinfo, packages, plan, services, table as tables, upgrade
+from . import connection, doctor, engine, fetch, hostinfo, packages, plan, relay, services, table as tables, upgrade
 from .chain import Chain, ChainError
 from .connection import CLIENT_NAME, SERVER_NAME
 from .doctor import Target
@@ -148,6 +149,29 @@ def node_config(cfg: Dict[str, Any], pin: str) -> Dict[str, Any]:
         "registry_path": f"{root}/registry/registry.json", "registry_sha256": rows[0]["registry_sha256"], "state_dir": f"{data}/diffusion",
         "generate_queue_wait_ms": 120000, "opening_poll_ms": 3000}
     diffusion.update(connection.node_settings(cfg["connection"], root, cfg["ports"], pin, cfg["max_opening_bytes"]))
+    relay_cfg = cfg.get("outbound_relay")
+    if relay_cfg and relay_cfg.get("enabled"):
+        audit_material: Dict[str, Any] = {
+            "enabled": True,
+            "key_dir": f"{root}/ram/audit-keys",
+            "key_service_listen": "",
+            "key_service_endpoint": relay_cfg["endpoint"],
+            "outbound_relay": {
+                "enabled": True,
+                "control_endpoints": relay_cfg["control_endpoints"],
+                "sni_host": relay_cfg["sni_host"],
+                "auth_mode": relay_cfg["auth_mode"],
+                "token_file": relay_cfg.get("token_file", ""),
+                "disconnect_brake_grace_ms": relay_cfg["disconnect_brake_grace_ms"],
+            },
+        }
+    else:
+        audit_material = {
+            "enabled": True,
+            "key_dir": f"{root}/ram/audit-keys",
+            "key_service_listen": f"0.0.0.0:{cfg['ports']['keys']}",
+            "key_service_endpoint": f"https://{cfg['public_host']}:{cfg['public_port']}",
+        }
     return {
         "mode": "real", "chain_id": net["chain_id"], "admin": {"uds_path": f"{root}/run/cortexd.sock"}, "node": node,
         "keeper": {"poll_interval_ms": 500, "event_fetch_concurrency": 4, "max_lag_blocks": 40, "read_behind_blocks": 1, "fast_join_lookback_blocks": 7200},
@@ -166,8 +190,7 @@ def node_config(cfg: Dict[str, Any], pin: str) -> Dict[str, Any]:
             "stream": {"keepalive_ms": 15000, "max_missed": 3}, "receipt_rescue_margin_blocks": 20, "omission": {"roster_grace_blocks": 20, "challenge_margin_blocks": 5},
             "honour_chain_pause": True, "intake_gate": {"file": f"{root}/run/intake.json", "max_age_s": 15}},
         "diffusion": diffusion,
-        "audit_material": {"enabled": True, "key_dir": f"{root}/ram/audit-keys", "key_service_listen": f"0.0.0.0:{cfg['ports']['keys']}",
-                           "key_service_endpoint": f"https://{cfg['public_host']}:{cfg['public_port']}"}}
+        "audit_material": audit_material}
 
 
 def stunnel_config(cfg: Dict[str, Any]) -> str:
@@ -233,10 +256,22 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
     prefix = target.net.get("address_prefix", "trueopen")
     if not ADDRESS.match(operator) or not operator.startswith(prefix + "1"):
         raise Refused(f"--operator 要是 {prefix}1 开头的地址。", f"--operator must be an address starting with {prefix}1.")
-    if not target.public_host:
-        raise Refused("请用 --public-host 给出外网能连到的 IP 或域名。", "Give the address reachable from outside with --public-host.")
-    if not re.fullmatch(r"[A-Za-z0-9.-]+", target.public_host):
-        raise Refused("--public-host 只能是 IPv4 或域名。", "--public-host must be an IPv4 address or a host name.")
+    if target.relay:
+        if target.public_host:
+            raise Refused("--public-host and --outbound-relay are mutually exclusive; choose either direct inbound port or outbound relay.",
+                          "--public-host and --outbound-relay are mutually exclusive; choose either direct inbound port or outbound relay.")
+        sni_host = relay.sni_host_for(target.net["chain_id"], operator, target.relay["relay_domain"])
+        rport = target.relay["public_port"]
+        target.relay = {**target.relay, "sni_host": sni_host, "endpoint": f"https://{sni_host}" if rport == relay.DEFAULT_PUBLIC_PORT else f"https://{sni_host}:{rport}"}
+        if target.relay["auth_mode"] == relay.AUTH_TOKEN:
+            relay.validate_token_file(target.relay["token_file"])
+    else:
+        if not target.public_host:
+            raise Refused("Give the address reachable from outside with --public-host (or use --outbound-relay).",
+                          "Give the address reachable from outside with --public-host (or use --outbound-relay).")
+        if not re.fullmatch(r"[A-Za-z0-9.-]+", target.public_host):
+            raise Refused("--public-host must be an IPv4 address or a host name.",
+                          "--public-host must be an IPv4 address or a host name.")
     root = target.root
     require_own(root)
     if not re.fullmatch(r"/[A-Za-z0-9._/-]+", root):
@@ -274,8 +309,10 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
         raise Refused(f"读网关名单失败：{err}", f"Could not read the gateway list: {err}") from None
     cfg: Dict[str, Any] = {
         "format": 1, "root": root, "instance": services.instance_of(root), "engine": maker["data"]["engine"]["name"], "engine_package": package, "connection": link, "telemetry_env": maker["data"]["privacy"]["telemetry_env"], "package": rows[0]["package"], "operator": operator, "net": target.net, "rows": rows, "gpu": target.gpu_index,
-        "builders": builders, "ports": {k: port_base + v for k, v in PORTS.items()}, "public_host": target.public_host, "public_port": target.public_port, "card": next(g["name"] for g in hostinfo.gpus() if g["index"] == target.gpu_index),
+        "builders": builders, "ports": {k: port_base + v for k, v in PORTS.items()}, "public_host": "" if target.relay else target.public_host, "public_port": target.relay["public_port"] if target.relay else target.public_port, "card": next(g["name"] for g in hostinfo.gpus() if g["index"] == target.gpu_index),
         "max_opening_bytes": max(s["max_opening_bytes"] for s in specs), "user": SERVICE_USER, "systemd": hostinfo.has_systemd()}
+    if target.relay:
+        cfg["outbound_relay"] = copy.deepcopy(target.relay)
 
     services.require_free(cfg)
 
@@ -334,6 +371,8 @@ def replace(target: Target, cfg: Dict[str, Any], maker: Dict[str, Any], programs
     make_keys(cfg, user, journal)
     for name in ("loopback", "verifier_token", "api_key"):
         write_secret(os.path.join(root, "secrets", name), secrets.token_hex(32), user)
+    if cfg.get("outbound_relay") and cfg["outbound_relay"]["auth_mode"] == relay.AUTH_TOKEN:
+        cfg["outbound_relay"]["token_file"] = relay.install_token_file(cfg["outbound_relay"]["token_file"], root, user)
     pin = make_certificates(os.path.join(root, "secrets", "tls"), user) if connection.tunnelled(link) else ""
 
     step("7/8 配置和服务", "7/8 Configuration and services")

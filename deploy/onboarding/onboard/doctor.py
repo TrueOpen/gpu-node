@@ -19,7 +19,7 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from . import connection, fetch, hostinfo, packages, table as tables
+from . import connection, fetch, hostinfo, packages, relay, table as tables
 from .chain import Chain, ChainError, host_port
 from .ui import Refused, text
 
@@ -68,6 +68,7 @@ class Target:
     ports: tuple = ()
     installed: bool = False
     engine_needs: Dict[str, Any] = field(default_factory=dict)  # engine.json of the package; read by check_engine
+    relay: Optional[Dict[str, Any]] = None
 
 
 def choose_models(target: Target, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -236,7 +237,7 @@ def check_licences(t: Target) -> List[Row]:
 
 
 def bare(value: str) -> str:
-    return value[2:] if value.startswith("0x") else value
+    return (value[2:] if value.startswith("0x") else value).lower()
 
 
 def check_on_chain(t: Target) -> List[Row]:
@@ -395,13 +396,71 @@ def check_resources(t: Target) -> List[Row]:
     return out
 
 
+def check_relay(t: Target) -> List[Row]:
+    """Checks outbound relay configuration, token file permissions, control endpoint reachability, and DNS."""
+    out: List[Row] = []
+    r = t.relay or {}
+    if t.public_host:
+        return [Row(FAIL, "public-port", "--public-host and --outbound-relay are mutually exclusive.",
+                    "--public-host and --outbound-relay are mutually exclusive.",
+                    "Remove --public-host or --outbound-relay.", "Remove --public-host or --outbound-relay.")]
+    if r.get("auth_mode") == relay.AUTH_TOKEN:
+        try:
+            relay.validate_token_file(str(r.get("token_file") or ""))
+        except Refused as err:
+            out.append(Row(FAIL, "relay-auth", err.en, err.en, "Provide a regular 0600 token file with at least 16 bytes.", "Provide a regular 0600 token file with at least 16 bytes."))
+        else:
+            out.append(Row(PASS, "relay-auth", f"Relay token file {r['token_file']} is mode 0600 and valid.",
+                           f"Relay token file {r['token_file']} is mode 0600 and valid."))
+    for i, ep in enumerate(r.get("control_endpoints") or [], 1):
+        host, port = relay.split_host_port(ep["address"], "relay control endpoint")
+        probe = hostinfo.tcp_probe(host, port)
+        if probe["median_ms"] is None:
+            out.append(Row(FAIL, "relay-endpoint", f"Relay control endpoint {i} ({ep['address']}) is unreachable.",
+                           f"Relay control endpoint {i} ({ep['address']}) is unreachable.",
+                           "Check outbound firewall rules and the relay address.", "Check outbound firewall rules and the relay address."))
+        else:
+            rtt, lost = probe["median_ms"], probe["failed"]
+            level = FAIL if rtt > RTT_FAIL_MS or lost > probe["count"] // 3 else WARN if rtt > RTT_WARN_MS or lost else PASS
+            out.append(Row(level, "relay-endpoint", f"Relay control endpoint {i} ({ep['address']}): connects in {rtt:.0f} ms, {lost} of {probe['count']} failed",
+                           f"Relay control endpoint {i} ({ep['address']}): connects in {rtt:.0f} ms, {lost} of {probe['count']} failed"))
+    domain = r.get("relay_domain", "")
+    sni_host = r.get("sni_host") or (f"w-probe.{domain}" if domain else "")
+    port = r.get("public_port", relay.DEFAULT_PUBLIC_PORT)
+    if t.proven_port:
+        out.append(Row(PASS, "public-port", f"Outbound relay {sni_host}:{port} was verified by port-test.",
+                       f"Outbound relay {sni_host}:{port} was verified by port-test."))
+    else:
+        try:
+            ips = relay.resolve_ips(sni_host)
+        except OSError as err:
+            out.append(Row(FAIL, "public-port", f"Outbound relay hostname {sni_host} does not resolve: {err}. Wildcard DNS *.{domain} must point to the relay public IP.",
+                           f"Outbound relay hostname {sni_host} does not resolve: {err}. Wildcard DNS *.{domain} must point to the relay public IP.",
+                           f"Configure wildcard DNS *.{domain} -> relay public IP, then run ./node.sh port-test.",
+                           f"Configure wildcard DNS *.{domain} -> relay public IP, then run ./node.sh port-test."))
+        else:
+            if not relay.all_global_ips(ips):
+                out.append(Row(FAIL, "public-port", f"Outbound relay hostname {sni_host} resolves to non-public address ({', '.join(ips)}). Wildcard DNS *.{domain} must point to the relay public IP.",
+                               f"Outbound relay hostname {sni_host} resolves to non-public address ({', '.join(ips)}). Wildcard DNS *.{domain} must point to the relay public IP.",
+                               f"Point wildcard DNS *.{domain} to the relay's public IP address.",
+                               f"Point wildcard DNS *.{domain} to the relay's public IP address."))
+            else:
+                out.append(Row(WARN, "public-port", f"Outbound relay {sni_host}:{port} resolves to {', '.join(ips)}; TLS 1.3 SPKI pin not verified yet. Wildcard DNS *.{domain} must point to the relay public IP.",
+                               f"Outbound relay {sni_host}:{port} resolves to {', '.join(ips)}; TLS 1.3 SPKI pin not verified yet. Wildcard DNS *.{domain} must point to the relay public IP.",
+                               "Run ./node.sh port-test before paying a bond.", "Run ./node.sh port-test before paying a bond."))
+    return out
+
+
 def check_ports(t: Target) -> List[Row]:
     out = []
-    for port in () if t.installed else t.ports:
+    local_ports = () if t.installed else tuple(p for i, p in enumerate(t.ports) if not (t.relay and i == 4))
+    for port in local_ports:
         free = hostinfo.port_free(port)
         out.append(Row(PASS if free else FAIL, "port", f"端口 {port} {'空闲' if free else '已被占用'}", f"Port {port} is {'free' if free else 'in use'}",
                        "" if free else "停掉占用它的程序，或用 --port-base 换一组端口。", "" if free else "Stop what uses it, or choose other ports with --port-base."))
-    if not t.public_host:
+    if t.relay:
+        out += check_relay(t)
+    elif not t.public_host:
         out.append(Row(WARN, "public-port", "没有给出对外地址，没检查入站端口。节点需要一个外部能连到的端口，用来交还核验材料的密钥。",
                        "No public address given, so the inbound port was not checked. The node needs one port reachable from outside, to hand back audit material keys.",
                        "加 --public-host 和 --public-port。", "Add --public-host and --public-port."))
@@ -710,9 +769,15 @@ def verdict(t: Target, rows: List[Row], registered: bool = False) -> None:
     port = next((r for r in rows if r.name == "public-port"), None)
     if port:
         unusable = port.level == FAIL
-        fact("Public port", "Public port", f"{t.public_host}:{t.public_port}" if t.public_host else "-",
-             *(("not usable", "not usable") if unusable else ("reached from outside", "reached from outside") if port.level == PASS else ("not tested from outside", "not tested from outside") if t.public_host else ("not given", "not given")),
-             "✗" if unusable else "✓" if port.level == PASS else "!")
+        if t.relay:
+            label = f"{t.relay.get('sni_host') or '*.' + t.relay.get('relay_domain', '')}:{t.relay.get('public_port', relay.DEFAULT_PUBLIC_PORT)}"
+            fact("Outbound relay", "Outbound relay", label,
+                 *(("not usable", "not usable") if unusable else ("verified", "verified") if port.level == PASS else ("not tested yet", "not tested yet")),
+                 "✗" if unusable else "✓" if port.level == PASS else "!")
+        else:
+            fact("Public port", "Public port", f"{t.public_host}:{t.public_port}" if t.public_host else "-",
+                 *(("not usable", "not usable") if unusable else ("reached from outside", "reached from outside") if port.level == PASS else ("not tested from outside", "not tested from outside") if t.public_host else ("not given", "not given")),
+                 "✗" if unusable else "✓" if port.level == PASS else "!")
     if t.net is not None and fit and not registered:
         try:
             terms = Chain(t.net).terms(fit)
@@ -723,8 +788,12 @@ def verdict(t: Target, rows: List[Row], registered: bool = False) -> None:
     if failed:
         fact("Blocking", "Blocking", ", ".join(dict.fromkeys(r.name for r in failed)), "see the failed checks below", "see the failed checks below", "✗")
     if qualifies and not registered:
-        line("Only you can: 1. open the port; 2. fund your operator wallet; 3. sign one or two transactions",
-             "Only you can: 1. open the port; 2. fund your operator wallet; 3. sign one or two transactions")
+        if t.relay:
+            line("Only you can: 1. verify the relay (./node.sh port-test); 2. fund your operator wallet; 3. sign one or two transactions",
+                 "Only you can: 1. verify the relay (./node.sh port-test); 2. fund your operator wallet; 3. sign one or two transactions")
+        else:
+            line("Only you can: 1. open the port; 2. fund your operator wallet; 3. sign one or two transactions",
+                 "Only you can: 1. open the port; 2. fund your operator wallet; 3. sign one or two transactions")
     print("\n== " + text("All checks", "All checks", " / "))
 
 
