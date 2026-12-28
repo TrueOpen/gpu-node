@@ -2,6 +2,7 @@ package modelmanifest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -27,6 +29,11 @@ import (
 // TokenizerJSONPath is the artifacts.files path of the tokenizer whose
 // vocabulary the committed output is built from.
 const TokenizerJSONPath = "tokenizer.json"
+
+// TokenizerJSONCompatPath is where a repository whose own tokenizer is program
+// code keeps the equivalent tokenizer.json (Qwen4). It is used only when the
+// manifest pins no tokenizer.json at TokenizerJSONPath.
+const TokenizerJSONCompatPath = "tokenizer-compat/tokenizer.json"
 
 // TokenizerConfigPath is the artifacts.files path (role TOKENIZER_CONFIG) of
 // the tokenizer_config.json whose added_tokens_decoder transformers -- and so
@@ -75,6 +82,8 @@ type TokenizerRef struct {
 	RepoType string
 	Revision string
 	declared bool
+	// jsonPath is the artifacts.files path of the tokenizer.json.
+	jsonPath string
 	// ConfigSHA256 is the digest of the manifest's TOKENIZER_CONFIG
 	// tokenizer_config.json, when configDeclared.
 	ConfigSHA256   [32]byte
@@ -130,11 +139,16 @@ func VerifyTokenizerRef(body []byte, manifestHash chainclient.ProtoBytes32) (Tok
 	if err := json.Unmarshal(body, &top); err != nil {
 		return TokenizerRef{}, fmt.Errorf("%w: parse manifest artifacts: %v", ErrInvalid, err)
 	}
-	found, err := pinnedArtifact(top.Artifacts.Files, "TOKENIZER", TokenizerJSONPath)
+	jsonPath := TokenizerJSONPath
+	found, err := pinnedArtifact(top.Artifacts.Files, "TOKENIZER", jsonPath)
+	if err == nil && found == nil {
+		jsonPath = TokenizerJSONCompatPath
+		found, err = pinnedArtifact(top.Artifacts.Files, "TOKENIZER", jsonPath)
+	}
 	if err != nil || found == nil {
 		return TokenizerRef{}, err
 	}
-	ref := TokenizerRef{RepoID: top.Source.RepoID, RepoType: top.Source.RepoType, Revision: top.Source.Revision, declared: true, SHA256: *found}
+	ref := TokenizerRef{RepoID: top.Source.RepoID, RepoType: top.Source.RepoType, Revision: top.Source.Revision, declared: true, SHA256: *found, jsonPath: jsonPath}
 	config, err := pinnedArtifact(top.Artifacts.Files, "TOKENIZER_CONFIG", TokenizerConfigPath)
 	if err != nil {
 		return TokenizerRef{}, err
@@ -186,7 +200,7 @@ var hfRevisionPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // the layout huggingface_hub writes and vLLM loads from. It returns "" for a
 // ref that cannot name a snapshot.
 func hfSnapshotPath(hub string, ref TokenizerRef) string {
-	return hfSnapshotFilePath(hub, ref, TokenizerJSONPath)
+	return hfSnapshotFilePath(hub, ref, cmp.Or(ref.jsonPath, TokenizerJSONPath))
 }
 
 // hfSnapshotFilePath is hfSnapshotPath for another file of the same snapshot.
@@ -221,7 +235,7 @@ func (f *Fetcher) TokenizerJSON(ctx context.Context, profile chainclient.Current
 	if err != nil || !ref.IsDeclared() {
 		return nil, err
 	}
-	return f.readPinned(ref, TokenizerJSONPath, ref.SHA256, MaxTokenizerBytes)
+	return f.readPinned(ref, ref.jsonPath, ref.SHA256, MaxTokenizerBytes)
 }
 
 // TokenizerFiles returns the tokenizer.json TokenizerJSON returns together
@@ -244,7 +258,7 @@ func (f *Fetcher) TokenizerFiles(ctx context.Context, profile chainclient.Curren
 	if err != nil || !ref.IsDeclared() {
 		return TokenizerFiles{}, err
 	}
-	body, err := f.readPinned(ref, TokenizerJSONPath, ref.SHA256, MaxTokenizerBytes)
+	body, err := f.readPinned(ref, ref.jsonPath, ref.SHA256, MaxTokenizerBytes)
 	if err != nil {
 		return TokenizerFiles{}, err
 	}
@@ -291,19 +305,19 @@ func (f *Fetcher) tokenizerRef(ctx context.Context, profile chainclient.CurrentP
 }
 
 // readPinned reads the snapshot file name pinned at digest: from the cache as
-// <digest hex>.<name>, then from each hub cache's snapshot of ref, writing a
+// <digest hex>.<base name>, then from each hub cache's snapshot of ref, writing a
 // copy found there to the cache.
 func (f *Fetcher) readPinned(ref TokenizerRef, name string, digest [32]byte, limit int64) ([]byte, error) {
-	digestHex := hex.EncodeToString(digest[:])
+	digestHex, cacheName := hex.EncodeToString(digest[:]), path.Base(name)
 	var failures []string
 	mismatch := false
 	cachePath := ""
 	if f.cfg.CacheDir != "" {
-		cachePath = filepath.Join(f.cfg.CacheDir, digestHex+"."+name)
+		cachePath = filepath.Join(f.cfg.CacheDir, digestHex+"."+cacheName)
 		body, err := readBoundedFile(cachePath, limit)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			failures = append(failures, "cache: no "+digestHex+"."+name)
+			failures = append(failures, "cache: no "+digestHex+"."+cacheName)
 		case err != nil:
 			failures = append(failures, fmt.Sprintf("cache: %v", err))
 		default:
@@ -339,7 +353,7 @@ func (f *Fetcher) readPinned(ref TokenizerRef, name string, digest [32]byte, lim
 		return body, nil
 	}
 	notObtained := ErrTokenizerNotObtained
-	if name != TokenizerJSONPath {
+	if name != TokenizerJSONPath && name != TokenizerJSONCompatPath {
 		notObtained = fmt.Errorf("%s not obtained", name)
 	}
 	if len(failures) == 0 {

@@ -45,7 +45,7 @@ func (c keeperConfirmer) Confirm(ctx context.Context, req Request, included Incl
 		return false, err
 	}
 	if isDispatchKind(req.Kind) {
-		// The Dispatcher and the OmissionWatcher read the authoritative claim or
+		// The Dispatcher, the OmissionWatcher and the DrawWatcher read the authoritative claim or
 		// challenge state themselves; code-0 inclusion is the transport's proof.
 		return true, nil
 	}
