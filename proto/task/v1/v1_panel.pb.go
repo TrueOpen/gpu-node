@@ -9,7 +9,7 @@ package types
 import (
 	_ "github.com/TrueOpen/cortex/proto/cosmos_proto"
 	_ "github.com/TrueOpen/cortex/proto/gogoproto"
-	_ "github.com/TrueOpen/cortex/proto/shared/v1"
+	v1 "github.com/TrueOpen/cortex/proto/shared/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1400,8 +1400,17 @@ type V1VerifierPendingPenaltyState struct {
 	// Executions that failed; past V1VerifierPenaltyMaxAttempts the penalty is
 	// held for governance.
 	FailedAttempts uint32 `protobuf:"varint,10,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Fields 11-17 are written only while VerificationParamsV1.withdraw_hold_max_blocks
+	// is positive. They mean what fields 26-32 of PendingCheatEffectState do.
+	FixedAmount        *v1.Amount `protobuf:"bytes,11,opt,name=fixed_amount,json=fixedAmount,proto3" json:"fixed_amount,omitempty"`
+	WaitingSinceHeight uint64     `protobuf:"varint,12,opt,name=waiting_since_height,json=waitingSinceHeight,proto3" json:"waiting_since_height,omitempty"`
+	HeldByAddress      string     `protobuf:"bytes,13,opt,name=held_by_address,json=heldByAddress,proto3" json:"held_by_address,omitempty"`
+	HoldUsed           bool       `protobuf:"varint,14,opt,name=hold_used,json=holdUsed,proto3" json:"hold_used,omitempty"`
+	Extended           bool       `protobuf:"varint,15,opt,name=extended,proto3" json:"extended,omitempty"`
+	LockReduced        bool       `protobuf:"varint,16,opt,name=lock_reduced,json=lockReduced,proto3" json:"lock_reduced,omitempty"`
+	LockReleased       bool       `protobuf:"varint,17,opt,name=lock_released,json=lockReleased,proto3" json:"lock_released,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *V1VerifierPendingPenaltyState) Reset() {
@@ -1502,6 +1511,55 @@ func (x *V1VerifierPendingPenaltyState) GetFailedAttempts() uint32 {
 		return x.FailedAttempts
 	}
 	return 0
+}
+
+func (x *V1VerifierPendingPenaltyState) GetFixedAmount() *v1.Amount {
+	if x != nil {
+		return x.FixedAmount
+	}
+	return nil
+}
+
+func (x *V1VerifierPendingPenaltyState) GetWaitingSinceHeight() uint64 {
+	if x != nil {
+		return x.WaitingSinceHeight
+	}
+	return 0
+}
+
+func (x *V1VerifierPendingPenaltyState) GetHeldByAddress() string {
+	if x != nil {
+		return x.HeldByAddress
+	}
+	return ""
+}
+
+func (x *V1VerifierPendingPenaltyState) GetHoldUsed() bool {
+	if x != nil {
+		return x.HoldUsed
+	}
+	return false
+}
+
+func (x *V1VerifierPendingPenaltyState) GetExtended() bool {
+	if x != nil {
+		return x.Extended
+	}
+	return false
+}
+
+func (x *V1VerifierPendingPenaltyState) GetLockReduced() bool {
+	if x != nil {
+		return x.LockReduced
+	}
+	return false
+}
+
+func (x *V1VerifierPendingPenaltyState) GetLockReleased() bool {
+	if x != nil {
+		return x.LockReleased
+	}
+	return false
 }
 
 // V1TaskEnvClassState is what a V1 task's panel draw uses of its Worker,
@@ -2708,12 +2766,12 @@ func (x *EventModelEnvDispatchResumed) GetHeight() uint64 {
 }
 
 // EventV1VerifierPenaltyResolved is emitted when the review authority or
-// x/gov cancels, holds or applies a pending Verifier penalty.
+// x/gov cancels, holds, applies or extends a pending Verifier penalty.
 type EventV1VerifierPenaltyResolved struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	PenaltyId uint64                 `protobuf:"varint,1,opt,name=penalty_id,json=penaltyId,proto3" json:"penalty_id,omitempty"`
 	Verifier  string                 `protobuf:"bytes,2,opt,name=verifier,proto3" json:"verifier,omitempty"`
-	// PendingCheatResolutionActionV1 value: 1 CANCEL, 2 HOLD, 3 APPLY.
+	// PendingCheatResolutionActionV1 value: 1 CANCEL, 2 HOLD, 3 APPLY, 4 EXTEND.
 	Action        uint32 `protobuf:"varint,3,opt,name=action,proto3" json:"action,omitempty"`
 	Authority     string `protobuf:"bytes,4,opt,name=authority,proto3" json:"authority,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2836,7 +2894,7 @@ var File_task_v1_v1_panel_proto protoreflect.FileDescriptor
 
 const file_task_v1_v1_panel_proto_rawDesc = "" +
 	"\n" +
-	"\x16task/v1/v1_panel.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x14task/v1/result.proto\x1a\x16task/v1/v1_audit.proto\"\x94\x0e\n" +
+	"\x16task/v1/v1_panel.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x14task/v1/result.proto\x1a\x16task/v1/v1_audit.proto\"\x94\x0e\n" +
 	"\x16V1PanelAssignmentState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x121\n" +
 	"\x15required_env_class_id\x18\x02 \x01(\tR\x12requiredEnvClassId\x12E\n" +
@@ -2949,7 +3007,7 @@ const file_task_v1_v1_panel_proto_rawDesc = "" +
 	"\x12missed_periods_30d\x18\x03 \x03(\v2\x1e.task.v1.V1MissedPeriodEntryV1B\x04\xc8\xde\x1f\x00R\x10missedPeriods30d\x123\n" +
 	"\x16wrong_vote_heights_90d\x18\x04 \x03(\x04R\x13wrongVoteHeights90d\x12k\n" +
 	"\x1dunrevealed_commit_periods_90d\x18\x05 \x03(\v2\".task.v1.V1UnrevealedPeriodEntryV1B\x04\xc8\xde\x1f\x00R\x1aunrevealedCommitPeriods90d\x12I\n" +
-	"\x0fwrong_votes_90d\x18\x06 \x03(\v2\x1b.task.v1.V1WrongVoteEntryV1B\x04\xc8\xde\x1f\x00R\rwrongVotes90d\"\x9f\x03\n" +
+	"\x0fwrong_votes_90d\x18\x06 \x03(\v2\x1b.task.v1.V1WrongVoteEntryV1B\x04\xc8\xde\x1f\x00R\rwrongVotes90d\"\xca\x05\n" +
 	"\x1dV1VerifierPendingPenaltyState\x12\x1d\n" +
 	"\n" +
 	"penalty_id\x18\x01 \x01(\x04R\tpenaltyId\x124\n" +
@@ -2963,7 +3021,14 @@ const file_task_v1_v1_panel_proto_rawDesc = "" +
 	"\vmanual_hold\x18\t \x01(\bR\n" +
 	"manualHold\x12'\n" +
 	"\x0ffailed_attempts\x18\n" +
-	" \x01(\rR\x0efailedAttempts\"\x81\x01\n" +
+	" \x01(\rR\x0efailedAttempts\x124\n" +
+	"\ffixed_amount\x18\v \x01(\v2\x11.shared.v1.AmountR\vfixedAmount\x120\n" +
+	"\x14waiting_since_height\x18\f \x01(\x04R\x12waitingSinceHeight\x12@\n" +
+	"\x0fheld_by_address\x18\r \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rheldByAddress\x12\x1b\n" +
+	"\thold_used\x18\x0e \x01(\bR\bholdUsed\x12\x1a\n" +
+	"\bextended\x18\x0f \x01(\bR\bextended\x12!\n" +
+	"\flock_reduced\x18\x10 \x01(\bR\vlockReduced\x12#\n" +
+	"\rlock_released\x18\x11 \x01(\bR\flockReleased\"\x81\x01\n" +
 	"\x13V1TaskEnvClassState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12 \n" +
 	"\fenv_class_id\x18\x02 \x01(\tR\n" +
@@ -3148,7 +3213,8 @@ var file_task_v1_v1_panel_proto_goTypes = []any{
 	(*EventV1VerifierPenaltyHeld)(nil),     // 31: task.v1.EventV1VerifierPenaltyHeld
 	(*MetricSummaryV1)(nil),                // 32: task.v1.MetricSummaryV1
 	(BillingCheckVerdictV1)(0),             // 33: task.v1.BillingCheckVerdictV1
-	(AuditConclusionV1)(0),                 // 34: task.v1.AuditConclusionV1
+	(*v1.Amount)(nil),                      // 34: shared.v1.Amount
+	(AuditConclusionV1)(0),                 // 35: task.v1.AuditConclusionV1
 }
 var file_task_v1_v1_panel_proto_depIdxs = []int32{
 	0,  // 0: task.v1.V1PanelAssignmentState.reference_arb_reason:type_name -> task.v1.ReferenceArbReasonV1
@@ -3162,26 +3228,27 @@ var file_task_v1_v1_panel_proto_depIdxs = []int32{
 	9,  // 8: task.v1.V1VerifierStandingState.unrevealed_commit_periods_90d:type_name -> task.v1.V1UnrevealedPeriodEntryV1
 	10, // 9: task.v1.V1VerifierStandingState.wrong_votes_90d:type_name -> task.v1.V1WrongVoteEntryV1
 	3,  // 10: task.v1.V1VerifierPendingPenaltyState.kind:type_name -> task.v1.V1VerifierFaultKindV1
-	14, // 11: task.v1.V1PoolSnapshotState.entries:type_name -> task.v1.V1PoolSnapshotEntryV1
-	19, // 12: task.v1.V1PanelGenesisState.seq:type_name -> task.v1.V1PanelSeqState
-	4,  // 13: task.v1.V1PanelGenesisState.panels:type_name -> task.v1.V1PanelAssignmentState
-	6,  // 14: task.v1.V1PanelGenesisState.votes:type_name -> task.v1.V1PanelVoteState
-	7,  // 15: task.v1.V1PanelGenesisState.backlogs:type_name -> task.v1.ModelEnvVerifyBacklogState
-	11, // 16: task.v1.V1PanelGenesisState.standings:type_name -> task.v1.V1VerifierStandingState
-	12, // 17: task.v1.V1PanelGenesisState.pending_penalties:type_name -> task.v1.V1VerifierPendingPenaltyState
-	16, // 18: task.v1.V1PanelGenesisState.reference_verifiers:type_name -> task.v1.ReferenceVerifierState
-	17, // 19: task.v1.V1PanelGenesisState.exempt_validators:type_name -> task.v1.ExemptValidatorState
-	18, // 20: task.v1.V1PanelGenesisState.operator_env_classes:type_name -> task.v1.OperatorEnvClassState
-	13, // 21: task.v1.V1PanelGenesisState.task_env_classes:type_name -> task.v1.V1TaskEnvClassState
-	15, // 22: task.v1.V1PanelGenesisState.pool_snapshots:type_name -> task.v1.V1PoolSnapshotState
-	0,  // 23: task.v1.EventV1ReferenceArbRequested.reason:type_name -> task.v1.ReferenceArbReasonV1
-	34, // 24: task.v1.EventV1PanelConcluded.conclusion:type_name -> task.v1.AuditConclusionV1
-	3,  // 25: task.v1.EventV1VerifierFault.kind:type_name -> task.v1.V1VerifierFaultKindV1
-	26, // [26:26] is the sub-list for method output_type
-	26, // [26:26] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	34, // 11: task.v1.V1VerifierPendingPenaltyState.fixed_amount:type_name -> shared.v1.Amount
+	14, // 12: task.v1.V1PoolSnapshotState.entries:type_name -> task.v1.V1PoolSnapshotEntryV1
+	19, // 13: task.v1.V1PanelGenesisState.seq:type_name -> task.v1.V1PanelSeqState
+	4,  // 14: task.v1.V1PanelGenesisState.panels:type_name -> task.v1.V1PanelAssignmentState
+	6,  // 15: task.v1.V1PanelGenesisState.votes:type_name -> task.v1.V1PanelVoteState
+	7,  // 16: task.v1.V1PanelGenesisState.backlogs:type_name -> task.v1.ModelEnvVerifyBacklogState
+	11, // 17: task.v1.V1PanelGenesisState.standings:type_name -> task.v1.V1VerifierStandingState
+	12, // 18: task.v1.V1PanelGenesisState.pending_penalties:type_name -> task.v1.V1VerifierPendingPenaltyState
+	16, // 19: task.v1.V1PanelGenesisState.reference_verifiers:type_name -> task.v1.ReferenceVerifierState
+	17, // 20: task.v1.V1PanelGenesisState.exempt_validators:type_name -> task.v1.ExemptValidatorState
+	18, // 21: task.v1.V1PanelGenesisState.operator_env_classes:type_name -> task.v1.OperatorEnvClassState
+	13, // 22: task.v1.V1PanelGenesisState.task_env_classes:type_name -> task.v1.V1TaskEnvClassState
+	15, // 23: task.v1.V1PanelGenesisState.pool_snapshots:type_name -> task.v1.V1PoolSnapshotState
+	0,  // 24: task.v1.EventV1ReferenceArbRequested.reason:type_name -> task.v1.ReferenceArbReasonV1
+	35, // 25: task.v1.EventV1PanelConcluded.conclusion:type_name -> task.v1.AuditConclusionV1
+	3,  // 26: task.v1.EventV1VerifierFault.kind:type_name -> task.v1.V1VerifierFaultKindV1
+	27, // [27:27] is the sub-list for method output_type
+	27, // [27:27] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_v1_panel_proto_init() }

@@ -121,8 +121,11 @@ type DispatchRecordState struct {
 	ServiceAuthorizationNonce uint64 `protobuf:"varint,23,opt,name=service_authorization_nonce,json=serviceAuthorizationNonce,proto3" json:"service_authorization_nonce,omitempty"`
 	// Frozen record anchor; later takeovers never move old-material windows.
 	BoundChangeHeight uint64 `protobuf:"varint,24,opt,name=bound_change_height,json=boundChangeHeight,proto3" json:"bound_change_height,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The order is the admission check of its winner. Only the winner is chosen for it:
+	// no draw, order of ranks or missing member of this record can be challenged.
+	AdmissionCheck bool `protobuf:"varint,25,opt,name=admission_check,json=admissionCheck,proto3" json:"admission_check,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DispatchRecordState) Reset() {
@@ -316,6 +319,13 @@ func (x *DispatchRecordState) GetBoundChangeHeight() uint64 {
 	return 0
 }
 
+func (x *DispatchRecordState) GetAdmissionCheck() bool {
+	if x != nil {
+		return x.AdmissionCheck
+	}
+	return false
+}
+
 // TakeoverEntryReceiptState defines the canonical TakeoverEntryReceiptState fields.
 type TakeoverEntryReceiptState struct {
 	state                           protoimpl.MessageState `protogen:"open.v1"`
@@ -455,8 +465,11 @@ type DispatchCompensationClaimState struct {
 	// Frozen from the signed ticket; never read from a later live Session.
 	// Retained unchanged with earliest_submit_height through Query and Genesis.
 	BoundChangeHeight uint64 `protobuf:"varint,18,opt,name=bound_change_height,json=boundChangeHeight,proto3" json:"bound_change_height,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// accept_height of the Worker's signed acceptance; zero when it had none.
+	// Written only while objective_fault_ladder_kinds has DISPATCH_CONTRADICTION.
+	AcceptHeight  uint64 `protobuf:"varint,19,opt,name=accept_height,json=acceptHeight,proto3" json:"accept_height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DispatchCompensationClaimState) Reset() {
@@ -611,6 +624,13 @@ func (x *DispatchCompensationClaimState) GetEarliestSubmitHeight() uint64 {
 func (x *DispatchCompensationClaimState) GetBoundChangeHeight() uint64 {
 	if x != nil {
 		return x.BoundChangeHeight
+	}
+	return 0
+}
+
+func (x *DispatchCompensationClaimState) GetAcceptHeight() uint64 {
+	if x != nil {
+		return x.AcceptHeight
 	}
 	return 0
 }
@@ -973,7 +993,7 @@ const file_task_v1_dispatch_state_proto_rawDesc = "" +
 	"\x0fanchor_sequence\x18\x02 \x01(\x04R\x0eanchorSequence\x12#\n" +
 	"\ranchor_height\x18\x03 \x01(\x04R\fanchorHeight\x12\x1b\n" +
 	"\trun_count\x18\x04 \x01(\rR\brunCountB\x15\n" +
-	"\x13_last_record_winner\"\xb5\t\n" +
+	"\x13_last_record_winner\"\xde\t\n" +
 	"\x13DispatchRecordState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x126\n" +
 	"\x14dispatch_record_hash\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchRecordHash\x126\n" +
@@ -999,7 +1019,8 @@ const file_task_v1_dispatch_state_proto_rawDesc = "" +
 	"\x15accepted_entry_digest\x18\x14 \x01(\fB\x04\xc8\xf3\x18\x02R\x13acceptedEntryDigest\x129\n" +
 	"\x19claim_window_close_height\x18\x15 \x01(\x04R\x16claimWindowCloseHeight\x12>\n" +
 	"\x1bservice_authorization_nonce\x18\x17 \x01(\x04R\x19serviceAuthorizationNonce\x12.\n" +
-	"\x13bound_change_height\x18\x18 \x01(\x04R\x11boundChangeHeightJ\x04\b\x16\x10\x17\"\xf0\x03\n" +
+	"\x13bound_change_height\x18\x18 \x01(\x04R\x11boundChangeHeight\x12'\n" +
+	"\x0fadmission_check\x18\x19 \x01(\bR\x0eadmissionCheckJ\x04\b\x16\x10\x17\"\xf0\x03\n" +
 	"\x19TakeoverEntryReceiptState\x128\n" +
 	"\x15takeover_entry_digest\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x13takeoverEntryDigest\x12#\n" +
 	"\n" +
@@ -1010,7 +1031,7 @@ const file_task_v1_dispatch_state_proto_rawDesc = "" +
 	"#bound_change_height_at_registration\x18\x06 \x01(\x04R\x1fboundChangeHeightAtRegistration\x12+\n" +
 	"\x11registered_height\x18\a \x01(\x04R\x10registeredHeight\x12+\n" +
 	"\x11activation_height\x18\b \x01(\x04R\x10activationHeight\x12.\n" +
-	"\x13order_expire_height\x18\t \x01(\x04R\x11orderExpireHeight\"\x9c\b\n" +
+	"\x13order_expire_height\x18\t \x01(\x04R\x11orderExpireHeight\"\xc1\b\n" +
 	"\x1eDispatchCompensationClaimState\x126\n" +
 	"\x14dispatch_ticket_hash\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\x12\x1d\n" +
 	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12#\n" +
@@ -1032,7 +1053,8 @@ const file_task_v1_dispatch_state_proto_rawDesc = "" +
 	"\x0fresolved_height\x18\x0f \x01(\x04H\x01R\x0eresolvedHeight\x88\x01\x01\x129\n" +
 	"\x19claim_window_close_height\x18\x10 \x01(\x04R\x16claimWindowCloseHeight\x124\n" +
 	"\x16earliest_submit_height\x18\x11 \x01(\x04R\x14earliestSubmitHeight\x12.\n" +
-	"\x13bound_change_height\x18\x12 \x01(\x04R\x11boundChangeHeightB\x17\n" +
+	"\x13bound_change_height\x18\x12 \x01(\x04R\x11boundChangeHeight\x12#\n" +
+	"\raccept_height\x18\x13 \x01(\x04R\facceptHeightB\x17\n" +
 	"\x15_rebutted_by_or_emptyB\x12\n" +
 	"\x10_resolved_height\"\x84\x03\n" +
 	"\x1aDispatchRoundAcceptorState\x12#\n" +

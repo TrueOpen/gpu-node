@@ -1456,8 +1456,11 @@ type TaskBudgetState struct {
 	// at most this amount and returns the rest only within the same day.
 	QuotaDay      uint64     `protobuf:"varint,31,opt,name=quota_day,json=quotaDay,proto3" json:"quota_day,omitempty"`
 	QuotaReserved *v1.Amount `protobuf:"bytes,32,opt,name=quota_reserved,json=quotaReserved,proto3" json:"quota_reserved,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The channel quota could not be read at admission. channel_address and
+	// quota_reserved are empty then without telling whether the payer has a channel.
+	QuotaReadFailed bool `protobuf:"varint,33,opt,name=quota_read_failed,json=quotaReadFailed,proto3" json:"quota_read_failed,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TaskBudgetState) Reset() {
@@ -1712,6 +1715,13 @@ func (x *TaskBudgetState) GetQuotaReserved() *v1.Amount {
 		return x.QuotaReserved
 	}
 	return nil
+}
+
+func (x *TaskBudgetState) GetQuotaReadFailed() bool {
+	if x != nil {
+		return x.QuotaReadFailed
+	}
+	return false
 }
 
 // SessionKeyGrantV1 registers a delegated order/request signer for one session.
@@ -2046,7 +2056,7 @@ const file_task_v1_session_proto_rawDesc = "" +
 	"\x10compacted_height\x18\v \x01(\x04R\x0fcompactedHeight\"Q\n" +
 	"\x0fFeePerGasRateV1\x12\x1c\n" +
 	"\tnumerator\x18\x01 \x01(\x04R\tnumerator\x12 \n" +
-	"\vdenominator\x18\x02 \x01(\x04R\vdenominator\"\xab\x10\n" +
+	"\vdenominator\x18\x02 \x01(\x04R\vdenominator\"\xd7\x10\n" +
 	"\x0fTaskBudgetState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12(\n" +
 	"\x10fee_rule_version\x18\x02 \x01(\x04R\x0efeeRuleVersion\x12Q\n" +
@@ -2082,7 +2092,8 @@ const file_task_v1_session_proto_rawDesc = "" +
 	"\x10protocol_fee_max\x18\x1d \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x0eprotocolFeeMax\x12A\n" +
 	"\x0fchannel_address\x18\x1e \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echannelAddress\x12\x1b\n" +
 	"\tquota_day\x18\x1f \x01(\x04R\bquotaDay\x12>\n" +
-	"\x0equota_reserved\x18  \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rquotaReserved\"\x95\x01\n" +
+	"\x0equota_reserved\x18  \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rquotaReserved\x12*\n" +
+	"\x11quota_read_failed\x18! \x01(\bR\x0fquotaReadFailed\"\x95\x01\n" +
 	"\x11SessionKeyGrantV1\x12%\n" +
 	"\vsession_key\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x01R\n" +
 	"sessionKey\x12#\n" +

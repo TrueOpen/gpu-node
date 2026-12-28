@@ -659,11 +659,8 @@ type FeeRule5GenesisState struct {
 	UnbookedValidatorCash *v1.Amount `protobuf:"bytes,4,opt,name=unbooked_validator_cash,json=unbookedValidatorCash,proto3" json:"unbooked_validator_cash,omitempty"`
 	// Ascending by task_id.
 	UnreportedOrders []*UnreportedOrderState `protobuf:"bytes,5,rep,name=unreported_orders,json=unreportedOrders,proto3" json:"unreported_orders,omitempty"`
-	// The check fees of rechecks that the day ledger did not take, ascending by task_id.
-	// Their compute_amount is 0: the order itself was written, or waits in the list above.
-	UnreportedRecheckFees []*UnreportedOrderState `protobuf:"bytes,6,rep,name=unreported_recheck_fees,json=unreportedRecheckFees,proto3" json:"unreported_recheck_fees,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FeeRule5GenesisState) Reset() {
@@ -727,13 +724,6 @@ func (x *FeeRule5GenesisState) GetUnbookedValidatorCash() *v1.Amount {
 func (x *FeeRule5GenesisState) GetUnreportedOrders() []*UnreportedOrderState {
 	if x != nil {
 		return x.UnreportedOrders
-	}
-	return nil
-}
-
-func (x *FeeRule5GenesisState) GetUnreportedRecheckFees() []*UnreportedOrderState {
-	if x != nil {
-		return x.UnreportedRecheckFees
 	}
 	return nil
 }
@@ -1202,14 +1192,13 @@ const file_task_v1_fee_rule_5_proto_rawDesc = "" +
 	"\x11first_failed_time\x18\a \x01(\x04R\x0ffirstFailedTime\"\x8c\x01\n" +
 	"\x16UnreportedCheckerFeeV1\x12A\n" +
 	"\x0fchecker_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0echeckerAddress\x12/\n" +
-	"\x06amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\"\xf7\x03\n" +
+	"\x06amount\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\"\x9a\x03\n" +
 	"\x14FeeRule5GenesisState\x12L\n" +
 	"\x0edispatch_bases\x18\x01 \x03(\v2\x1f.task.v1.TaskDispatchBasisStateB\x04\xc8\xde\x1f\x00R\rdispatchBases\x12G\n" +
 	"\x0erenewal_groups\x18\x02 \x03(\v2\x1a.task.v1.RenewalGroupStateB\x04\xc8\xde\x1f\x00R\rrenewalGroups\x12H\n" +
 	"\x0eimmediate_paid\x18\x03 \x03(\v2\x1b.task.v1.ImmediatePaidStateB\x04\xc8\xde\x1f\x00R\rimmediatePaid\x12O\n" +
 	"\x17unbooked_validator_cash\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x15unbookedValidatorCash\x12P\n" +
-	"\x11unreported_orders\x18\x05 \x03(\v2\x1d.task.v1.UnreportedOrderStateB\x04\xc8\xde\x1f\x00R\x10unreportedOrders\x12[\n" +
-	"\x17unreported_recheck_fees\x18\x06 \x03(\v2\x1d.task.v1.UnreportedOrderStateB\x04\xc8\xde\x1f\x00R\x15unreportedRecheckFees\"\xfe\x01\n" +
+	"\x11unreported_orders\x18\x05 \x03(\v2\x1d.task.v1.UnreportedOrderStateB\x04\xc8\xde\x1f\x00R\x10unreportedOrders\"\xfe\x01\n" +
 	"\x12EventImmediatePaid\x12?\n" +
 	"\x0eworker_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rworkerAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1d\n" +
@@ -1307,27 +1296,26 @@ var file_task_v1_fee_rule_5_proto_depIdxs = []int32{
 	5,  // 10: task.v1.FeeRule5GenesisState.immediate_paid:type_name -> task.v1.ImmediatePaidState
 	13, // 11: task.v1.FeeRule5GenesisState.unbooked_validator_cash:type_name -> shared.v1.Amount
 	6,  // 12: task.v1.FeeRule5GenesisState.unreported_orders:type_name -> task.v1.UnreportedOrderState
-	6,  // 13: task.v1.FeeRule5GenesisState.unreported_recheck_fees:type_name -> task.v1.UnreportedOrderState
-	13, // 14: task.v1.EventImmediatePaid.amount:type_name -> shared.v1.Amount
-	13, // 15: task.v1.EventImmediateClawedBack.amount:type_name -> shared.v1.Amount
-	13, // 16: task.v1.QueryTaskFeeBreakdownResponse.compute_amount:type_name -> shared.v1.Amount
-	13, // 17: task.v1.QueryTaskFeeBreakdownResponse.in_quota_amount:type_name -> shared.v1.Amount
-	13, // 18: task.v1.QueryTaskFeeBreakdownResponse.over_quota_amount:type_name -> shared.v1.Amount
-	13, // 19: task.v1.QueryTaskFeeBreakdownResponse.inference_amount:type_name -> shared.v1.Amount
-	13, // 20: task.v1.QueryTaskFeeBreakdownResponse.verify_amount:type_name -> shared.v1.Amount
-	13, // 21: task.v1.QueryTaskFeeBreakdownResponse.protocol_fee:type_name -> shared.v1.Amount
-	13, // 22: task.v1.QueryTaskFeeBreakdownResponse.treasury_fee:type_name -> shared.v1.Amount
-	13, // 23: task.v1.QueryTaskFeeBreakdownResponse.gateway_fee:type_name -> shared.v1.Amount
-	13, // 24: task.v1.QueryTaskFeeBreakdownResponse.validator_fee:type_name -> shared.v1.Amount
-	13, // 25: task.v1.QueryTaskFeeBreakdownResponse.refund_amount:type_name -> shared.v1.Amount
-	0,  // 26: task.v1.QueryTaskFeeBreakdownResponse.dispatch_basis:type_name -> task.v1.DispatchBasisKindV1
-	13, // 27: task.v1.QueryTaskFeeBreakdownResponse.emission_amount:type_name -> shared.v1.Amount
-	1,  // 28: task.v1.QueryTaskFeeBreakdownResponse.emission_exclusion_reason:type_name -> task.v1.EmissionExclusionReasonV1
-	29, // [29:29] is the sub-list for method output_type
-	29, // [29:29] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	13, // 13: task.v1.EventImmediatePaid.amount:type_name -> shared.v1.Amount
+	13, // 14: task.v1.EventImmediateClawedBack.amount:type_name -> shared.v1.Amount
+	13, // 15: task.v1.QueryTaskFeeBreakdownResponse.compute_amount:type_name -> shared.v1.Amount
+	13, // 16: task.v1.QueryTaskFeeBreakdownResponse.in_quota_amount:type_name -> shared.v1.Amount
+	13, // 17: task.v1.QueryTaskFeeBreakdownResponse.over_quota_amount:type_name -> shared.v1.Amount
+	13, // 18: task.v1.QueryTaskFeeBreakdownResponse.inference_amount:type_name -> shared.v1.Amount
+	13, // 19: task.v1.QueryTaskFeeBreakdownResponse.verify_amount:type_name -> shared.v1.Amount
+	13, // 20: task.v1.QueryTaskFeeBreakdownResponse.protocol_fee:type_name -> shared.v1.Amount
+	13, // 21: task.v1.QueryTaskFeeBreakdownResponse.treasury_fee:type_name -> shared.v1.Amount
+	13, // 22: task.v1.QueryTaskFeeBreakdownResponse.gateway_fee:type_name -> shared.v1.Amount
+	13, // 23: task.v1.QueryTaskFeeBreakdownResponse.validator_fee:type_name -> shared.v1.Amount
+	13, // 24: task.v1.QueryTaskFeeBreakdownResponse.refund_amount:type_name -> shared.v1.Amount
+	0,  // 25: task.v1.QueryTaskFeeBreakdownResponse.dispatch_basis:type_name -> task.v1.DispatchBasisKindV1
+	13, // 26: task.v1.QueryTaskFeeBreakdownResponse.emission_amount:type_name -> shared.v1.Amount
+	1,  // 27: task.v1.QueryTaskFeeBreakdownResponse.emission_exclusion_reason:type_name -> task.v1.EmissionExclusionReasonV1
+	28, // [28:28] is the sub-list for method output_type
+	28, // [28:28] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_fee_rule_5_proto_init() }
