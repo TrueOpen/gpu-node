@@ -121,9 +121,11 @@ type Record struct {
 	BackupDeadlineLock uint64 `json:"backup_deadline_lock,omitempty"`
 	// MaterialLockedHeight and BundleHash name the locked material the sample
 	// was computed on; a re-upload makes them stale and the sample is redone.
-	MaterialLockedHeight uint64  `json:"material_locked_height,omitempty"`
-	BundleHash           string  `json:"bundle_hash,omitempty"`
-	Sample               *Sample `json:"sample,omitempty"`
+	MaterialLockedHeight uint64 `json:"material_locked_height,omitempty"`
+	BundleHash           string `json:"bundle_hash,omitempty"`
+	// Committed: the Worker committed to this material (material_lock_rule 1).
+	Committed bool    `json:"committed,omitempty"`
+	Sample    *Sample `json:"sample,omitempty"`
 	// Salt, ValueRoot and CommitHash (64-hex) are written and synced before
 	// the commit is sent.
 	Salt       string `json:"salt,omitempty"`
@@ -196,6 +198,9 @@ const (
 	FailureUnavailable = "unavailable"
 	FailureCorrupt     = "corrupt"
 	FailureEvidence    = "evidence_invalid"
+	// FailureVersion: the task is judged under bundle checks this program does
+	// not have; reported at once, and this node stops there.
+	FailureVersion = "check_version"
 )
 
 // TaskBytes decodes the task id.

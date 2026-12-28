@@ -77,6 +77,8 @@ type Usage struct {
 type KeyStore struct {
 	dir    string
 	limits Limits
+	// parkMu guards the parked bundles (parked.go), which are on disk only.
+	parkMu sync.Mutex
 	mu     sync.Mutex
 	used   int64
 	sizes  map[[32]byte]int64
@@ -87,6 +89,8 @@ type KeyStore struct {
 	// still be sampled (C4 code audit round 2 N5); reserved is their sum.
 	reservations map[[32]byte]Reservation
 	reserved     int64
+	// disk is the copy a reboot leaves; nil when there is none.
+	disk *DiskCopy
 }
 
 // Reservation is the room held for one accepted order's audit material until
@@ -95,6 +99,11 @@ type KeyStore struct {
 type Reservation struct {
 	Bytes         int64  `json:"bytes"`
 	ExpiresHeight uint64 `json:"expires_height"`
+	// ReceiptMayWait is set before this node submits the order's receipt itself
+	// and the chain may have it wait for the recording Builder's check: the
+	// order is drawn only after that. The chain is asked before such a
+	// reservation ends; the others end at their height.
+	ReceiptMayWait bool `json:"receipt_may_wait,omitempty"`
 }
 
 // RAMFSCheck tells whether dir lies on a ramfs mount according to the mount
@@ -149,6 +158,12 @@ func OpenKeyStore(dir string, allowNonRAMFS bool) (*KeyStore, error) {
 // OpenKeyStoreWithLimits opens the key directory and measures what it already
 // holds (material retained across a restart counts against the limits).
 func OpenKeyStoreWithLimits(dir string, allowNonRAMFS bool, limits Limits) (*KeyStore, error) {
+	return OpenKeyStoreWithDisk(dir, allowNonRAMFS, limits, nil)
+}
+
+// OpenKeyStoreWithDisk also reads back what the disk copy holds and keeps it
+// up to date from then on.
+func OpenKeyStoreWithDisk(dir string, allowNonRAMFS bool, limits Limits, disk *DiskCopy) (*KeyStore, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("auditmat: key directory is required")
 	}
@@ -166,7 +181,10 @@ func OpenKeyStoreWithLimits(dir string, allowNonRAMFS bool, limits Limits) (*Key
 	if limits.BrakeBPS == 0 || limits.BrakeBPS > 10_000 {
 		limits.BrakeBPS = DefaultBrakeBPS
 	}
-	ks := &KeyStore{dir: dir, limits: limits, sizes: map[[32]byte]int64{}, reservations: map[[32]byte]Reservation{}}
+	if disk != nil {
+		disk.restore(dir)
+	}
+	ks := &KeyStore{dir: dir, limits: limits, disk: disk, sizes: map[[32]byte]int64{}, reservations: map[[32]byte]Reservation{}}
 	if err := ks.measure(); err != nil {
 		return nil, err
 	}
@@ -435,6 +453,7 @@ func (s *KeyStore) PutReceipt(taskID, fp [32]byte, raw []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.brakeAfter()
+	defer s.toDisk(taskID)
 	return s.writeAccounted(taskID, fpName(fp)+".receipt", raw)
 }
 
@@ -506,6 +525,9 @@ func (s *KeyStore) Destroy(taskID [32]byte) error {
 	defer s.mu.Unlock()
 	if err := s.unreserveLocked(taskID); err != nil {
 		return err
+	}
+	if s.disk != nil {
+		defer s.disk.queue(diskJob{task: taskID, remove: true, done: make(chan struct{})})
 	}
 	dir := s.taskDir(taskID)
 	entries, err := os.ReadDir(dir)
@@ -644,8 +666,31 @@ func (s *KeyStore) phaseMaterial(chainID string, taskID [32]byte, match func(str
 // that makes PhaseMaterial find them. Nothing is uploaded before it returns,
 // so a crash in between leaves at most an unused key that is destroyed with
 // the task. It refuses with ErrCapacity when the material would not fit the
-// limits; nothing retained is evicted.
+// limits; nothing retained is evicted. With a disk copy it returns once the
+// material is on disk too, or the disk has had its time.
 func (s *KeyStore) PreparePhase(chainID string, taskID [32]byte, phase string, key auditmaterial.Key, envelope []byte) ([32]byte, error) {
+	fp, err := s.preparePhase(chainID, taskID, phase, key, envelope)
+	if err == nil && s.disk != nil {
+		s.disk.await(s.disk.sync(taskID))
+	}
+	return fp, err
+}
+
+// toDisk copies the task to disk without waiting for it.
+func (s *KeyStore) toDisk(taskID [32]byte) {
+	if s.disk != nil {
+		s.disk.sync(taskID)
+	}
+}
+
+// RetryDisk tries again to copy to disk, or to remove from it, what failed.
+func (s *KeyStore) RetryDisk() {
+	if s.disk != nil {
+		s.disk.retry()
+	}
+}
+
+func (s *KeyStore) preparePhase(chainID string, taskID [32]byte, phase string, key auditmaterial.Key, envelope []byte) ([32]byte, error) {
 	fp := auditmaterial.Fingerprint(chainID, taskID, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -721,7 +766,8 @@ func (s *KeyStore) Resize(taskID [32]byte, bytes int64) {
 		return
 	}
 	defer s.brakeAfter()
-	next := Reservation{Bytes: bytes, ExpiresHeight: r.ExpiresHeight}
+	next := r
+	next.Bytes = bytes
 	if raw, err := json.Marshal(next); err == nil {
 		_ = writeReplace(filepath.Join(s.dir, reservationDir, taskDirName(taskID)), raw)
 	}
@@ -777,13 +823,74 @@ func (s *KeyStore) unreserveLocked(taskID [32]byte) error {
 	return nil
 }
 
-// ExpireReservations drops every reservation whose height has passed.
+// Reservation reads the reservation of a task.
+func (s *KeyStore) Reservation(taskID [32]byte) (Reservation, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	return r, ok
+}
+
+// MarkReceiptMayWait records that the receipt of a task may wait on chain. A
+// task without a reservation is left alone.
+func (s *KeyStore) MarkReceiptMayWait(taskID [32]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	if !ok {
+		return nil
+	}
+	return s.updateReservationLocked(taskID, Reservation{Bytes: r.Bytes, ExpiresHeight: r.ExpiresHeight, ReceiptMayWait: true})
+}
+
+// WaitingReservations lists the reservations whose receipt may wait on chain.
+func (s *KeyStore) WaitingReservations() [][32]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out [][32]byte
+	for id, r := range s.reservations {
+		if r.ReceiptMayWait {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Extend moves the end of a reservation; mayWait tells whether its receipt may
+// still wait. A task without a reservation is left alone.
+func (s *KeyStore) Extend(taskID [32]byte, expiresHeight uint64, mayWait bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	if !ok {
+		return nil
+	}
+	return s.updateReservationLocked(taskID, Reservation{Bytes: r.Bytes, ExpiresHeight: expiresHeight, ReceiptMayWait: mayWait})
+}
+
+func (s *KeyStore) updateReservationLocked(taskID [32]byte, next Reservation) error {
+	if next == s.reservations[taskID] {
+		return nil
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err := writeReplace(filepath.Join(s.dir, reservationDir, taskDirName(taskID)), raw); err != nil {
+		return err
+	}
+	s.reservations[taskID] = next
+	return nil
+}
+
+// ExpireReservations drops the reservations past their height and reports how
+// many, except those whose receipt may wait on chain.
 func (s *KeyStore) ExpireReservations(head uint64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var expired [][32]byte
 	for id, r := range s.reservations {
-		if head > r.ExpiresHeight {
+		if head > r.ExpiresHeight && !r.ReceiptMayWait {
 			expired = append(expired, id)
 		}
 	}
@@ -891,5 +998,6 @@ func (s *KeyStore) UpdateTaskState(taskID [32]byte, update func(*TaskState) bool
 		return err
 	}
 	defer s.brakeAfter()
+	defer s.toDisk(taskID)
 	return s.writeAccounted(taskID, taskStateName, raw)
 }

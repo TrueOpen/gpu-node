@@ -33,6 +33,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// AuditMaterialServiceSubmitMaterialCommitmentProcedure is the fully-qualified name of the
+	// AuditMaterialService's SubmitMaterialCommitment RPC.
+	AuditMaterialServiceSubmitMaterialCommitmentProcedure = "/nexus.v1.AuditMaterialService/SubmitMaterialCommitment"
 	// AuditMaterialServiceIssueAuditUploadTicketProcedure is the fully-qualified name of the
 	// AuditMaterialService's IssueAuditUploadTicket RPC.
 	AuditMaterialServiceIssueAuditUploadTicketProcedure = "/nexus.v1.AuditMaterialService/IssueAuditUploadTicket"
@@ -46,6 +49,12 @@ const (
 
 // AuditMaterialServiceClient is a client for the nexus.v1.AuditMaterialService service.
 type AuditMaterialServiceClient interface {
+	// SubmitMaterialCommitment hands the Task Builder the Worker's commitment to
+	// its bundle, before the upload is confirmed and again after the Worker's key
+	// rotated. A Task Builder keeps the latest valid one per task and puts it into
+	// its MsgBatchAttestMaterialReceipts item. It refuses another bundle than the
+	// one it holds a commitment to.
+	SubmitMaterialCommitment(context.Context, *connect.Request[v1.SubmitMaterialCommitmentRequestV1]) (*connect.Response[v1.SubmitMaterialCommitmentResponseV1], error)
 	// IssueAuditUploadTicket returns a one-time presigned upload address for the
 	// declared envelope (If-None-Match: * and the exact Content-Length are signed
 	// into it). Only the task's winner Worker, only in the phase the chain is in.
@@ -71,6 +80,12 @@ func NewAuditMaterialServiceClient(httpClient connect.HTTPClient, baseURL string
 	baseURL = strings.TrimRight(baseURL, "/")
 	auditMaterialServiceMethods := v1.File_nexus_v1_audit_material_proto.Services().ByName("AuditMaterialService").Methods()
 	return &auditMaterialServiceClient{
+		submitMaterialCommitment: connect.NewClient[v1.SubmitMaterialCommitmentRequestV1, v1.SubmitMaterialCommitmentResponseV1](
+			httpClient,
+			baseURL+AuditMaterialServiceSubmitMaterialCommitmentProcedure,
+			connect.WithSchema(auditMaterialServiceMethods.ByName("SubmitMaterialCommitment")),
+			connect.WithClientOptions(opts...),
+		),
 		issueAuditUploadTicket: connect.NewClient[v1.AuditUploadTicketRequestV1, v1.AuditUploadTicketResponseV1](
 			httpClient,
 			baseURL+AuditMaterialServiceIssueAuditUploadTicketProcedure,
@@ -94,9 +109,15 @@ func NewAuditMaterialServiceClient(httpClient connect.HTTPClient, baseURL string
 
 // auditMaterialServiceClient implements AuditMaterialServiceClient.
 type auditMaterialServiceClient struct {
+	submitMaterialCommitment   *connect.Client[v1.SubmitMaterialCommitmentRequestV1, v1.SubmitMaterialCommitmentResponseV1]
 	issueAuditUploadTicket     *connect.Client[v1.AuditUploadTicketRequestV1, v1.AuditUploadTicketResponseV1]
 	confirmAuditMaterialUpload *connect.Client[v1.AuditUploadConfirmRequestV1, v1.AuditUploadConfirmResponseV1]
 	getAuditDownloadURL        *connect.Client[v1.AuditDownloadRequestV1, v1.AuditDownloadResponseV1]
+}
+
+// SubmitMaterialCommitment calls nexus.v1.AuditMaterialService.SubmitMaterialCommitment.
+func (c *auditMaterialServiceClient) SubmitMaterialCommitment(ctx context.Context, req *connect.Request[v1.SubmitMaterialCommitmentRequestV1]) (*connect.Response[v1.SubmitMaterialCommitmentResponseV1], error) {
+	return c.submitMaterialCommitment.CallUnary(ctx, req)
 }
 
 // IssueAuditUploadTicket calls nexus.v1.AuditMaterialService.IssueAuditUploadTicket.
@@ -116,6 +137,12 @@ func (c *auditMaterialServiceClient) GetAuditDownloadURL(ctx context.Context, re
 
 // AuditMaterialServiceHandler is an implementation of the nexus.v1.AuditMaterialService service.
 type AuditMaterialServiceHandler interface {
+	// SubmitMaterialCommitment hands the Task Builder the Worker's commitment to
+	// its bundle, before the upload is confirmed and again after the Worker's key
+	// rotated. A Task Builder keeps the latest valid one per task and puts it into
+	// its MsgBatchAttestMaterialReceipts item. It refuses another bundle than the
+	// one it holds a commitment to.
+	SubmitMaterialCommitment(context.Context, *connect.Request[v1.SubmitMaterialCommitmentRequestV1]) (*connect.Response[v1.SubmitMaterialCommitmentResponseV1], error)
 	// IssueAuditUploadTicket returns a one-time presigned upload address for the
 	// declared envelope (If-None-Match: * and the exact Content-Length are signed
 	// into it). Only the task's winner Worker, only in the phase the chain is in.
@@ -137,6 +164,12 @@ type AuditMaterialServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewAuditMaterialServiceHandler(svc AuditMaterialServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	auditMaterialServiceMethods := v1.File_nexus_v1_audit_material_proto.Services().ByName("AuditMaterialService").Methods()
+	auditMaterialServiceSubmitMaterialCommitmentHandler := connect.NewUnaryHandler(
+		AuditMaterialServiceSubmitMaterialCommitmentProcedure,
+		svc.SubmitMaterialCommitment,
+		connect.WithSchema(auditMaterialServiceMethods.ByName("SubmitMaterialCommitment")),
+		connect.WithHandlerOptions(opts...),
+	)
 	auditMaterialServiceIssueAuditUploadTicketHandler := connect.NewUnaryHandler(
 		AuditMaterialServiceIssueAuditUploadTicketProcedure,
 		svc.IssueAuditUploadTicket,
@@ -157,6 +190,8 @@ func NewAuditMaterialServiceHandler(svc AuditMaterialServiceHandler, opts ...con
 	)
 	return "/nexus.v1.AuditMaterialService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case AuditMaterialServiceSubmitMaterialCommitmentProcedure:
+			auditMaterialServiceSubmitMaterialCommitmentHandler.ServeHTTP(w, r)
 		case AuditMaterialServiceIssueAuditUploadTicketProcedure:
 			auditMaterialServiceIssueAuditUploadTicketHandler.ServeHTTP(w, r)
 		case AuditMaterialServiceConfirmAuditMaterialUploadProcedure:
@@ -171,6 +206,10 @@ func NewAuditMaterialServiceHandler(svc AuditMaterialServiceHandler, opts ...con
 
 // UnimplementedAuditMaterialServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAuditMaterialServiceHandler struct{}
+
+func (UnimplementedAuditMaterialServiceHandler) SubmitMaterialCommitment(context.Context, *connect.Request[v1.SubmitMaterialCommitmentRequestV1]) (*connect.Response[v1.SubmitMaterialCommitmentResponseV1], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("nexus.v1.AuditMaterialService.SubmitMaterialCommitment is not implemented"))
+}
 
 func (UnimplementedAuditMaterialServiceHandler) IssueAuditUploadTicket(context.Context, *connect.Request[v1.AuditUploadTicketRequestV1]) (*connect.Response[v1.AuditUploadTicketResponseV1], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("nexus.v1.AuditMaterialService.IssueAuditUploadTicket is not implemented"))

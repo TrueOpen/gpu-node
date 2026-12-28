@@ -25,6 +25,9 @@ type DispatchRecordSnapshot struct {
 	ReferenceHeight         uint64
 	CandidatePoolSnapshotID []byte
 	Rounds                  []DispatchRoundSnapshot
+	// Record is the row as the chain returned it, for checks that need more of
+	// it than the fields above. Treat it as read-only.
+	Record *taskv1.DispatchRecordState
 }
 
 // DispatchRoundSnapshot is one DispatchRoundV1 of a record.
@@ -79,7 +82,7 @@ func (c *KeeperABCIClient) DispatchRecord(ctx context.Context, sessionID []byte,
 		TicketHash: bytes.Clone(r.GetDispatchTicketHash()), Builder: r.GetBuilderAddress(), Winner: r.GetWinner().GetOperatorAddress(),
 		WinnerRound: r.GetWinnerRound(), RecordedHeight: r.GetRecordedHeight(), ClaimWindowCloseHeight: r.GetClaimWindowCloseHeight(),
 		EarliestSubmitHeight: r.GetEarliestSubmitHeight(), ReferenceHeight: r.GetReferenceHeight(),
-		CandidatePoolSnapshotID: bytes.Clone(r.GetCandidatePoolSnapshotId()), Rounds: rounds,
+		CandidatePoolSnapshotID: bytes.Clone(r.GetCandidatePoolSnapshotId()), Rounds: rounds, Record: r,
 	}, nil
 }
 

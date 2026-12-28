@@ -58,6 +58,14 @@ func (r *Runtime) SetAuditMaterialObserver(fn func(context.Context, chainclient.
 	r.auditMaterialObserver.fn.Store(&fn)
 }
 
+// SetTaskSettledObserver registers the handler of EventTaskSettled.
+func (r *Runtime) SetTaskSettledObserver(fn func(context.Context, chainclient.KeeperEvent) error) {
+	if r == nil || r.taskSettledObserver == nil || fn == nil {
+		return
+	}
+	r.taskSettledObserver.fn.Store(&fn)
+}
+
 // Defaults of the event-driven loop.
 const (
 	defaultAuditMaterialPoll      = 2 * time.Second
@@ -79,6 +87,8 @@ type auditWatch struct {
 type watchedTask struct {
 	builder string
 	idle    bool
+	// wakeAt ends an idle task's rest without a chain event; zero never does.
+	wakeAt time.Time
 }
 
 // add puts a task in the set (or wakes it); false when the set is full.
@@ -106,13 +116,23 @@ func (w *auditWatch) has(id [32]byte) bool {
 	return ok
 }
 
+// rest lets an idle task be advanced again at a given time (zero: only on an
+// event or a reconcile).
+func (w *auditWatch) rest(id [32]byte, until time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if t, ok := w.tasks[id]; ok {
+		t.wakeAt = until
+	}
+}
+
 // active lists the tasks to advance on this poll.
 func (w *auditWatch) active() []auditmat.TaskRef {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := make([]auditmat.TaskRef, 0, len(w.tasks))
 	for id, t := range w.tasks {
-		if !t.idle {
+		if !t.idle || (!t.wakeAt.IsZero() && !time.Now().Before(t.wakeAt)) {
 			out = append(out, auditmat.TaskRef{TaskID: id, Builder: t.builder})
 		}
 	}
@@ -154,23 +174,7 @@ func (p *AuditMaterialPlane) ObserveEvent(ctx context.Context, event chainclient
 		return nil
 	}
 	if event.RawType == eventTaskSampledForAudit {
-		builder := p.dispatchBuilder(ctx, id)
-		if err := p.keys.UpdateTaskState(id, func(s *auditmat.TaskState) bool {
-			changed := false
-			if s.SampledHeight == 0 {
-				s.SampledHeight, changed = event.Height, true
-			}
-			if s.Builder == "" && builder != "" {
-				s.Builder, changed = builder, true
-			}
-			return changed
-		}); err != nil {
-			p.log.Error("audit material: keep the sampled task", "task", hex.EncodeToString(id[:]), "error", err)
-		}
-		// R3-13 M-5: Never make synchronous loopback HTTP calls on the Keeper
-		// chain-event poller path; generation already sends x-trueopen-ivc-pin: 1,
-		// and p.drive ensures any fallback pin asynchronously on the plane's loop.
-		p.enqueue(id, builder)
+		p.takeSampled(ctx, id, event.Height)
 		return nil
 	}
 	// Concluded, locked, window expired, dispute resolved: a task this node
@@ -179,6 +183,27 @@ func (p *AuditMaterialPlane) ObserveEvent(ctx context.Context, event chainclient
 		p.enqueue(id, "")
 	}
 	return nil
+}
+
+// takeSampled writes a sampled task to the key directory and drives it.
+func (p *AuditMaterialPlane) takeSampled(ctx context.Context, id [32]byte, height uint64) {
+	builder := p.dispatchBuilder(ctx, id)
+	if err := p.keys.UpdateTaskState(id, func(s *auditmat.TaskState) bool {
+		changed := false
+		if s.SampledHeight == 0 {
+			s.SampledHeight, changed = height, true
+		}
+		if s.Builder == "" && builder != "" {
+			s.Builder, changed = builder, true
+		}
+		return changed
+	}); err != nil {
+		p.log.Error("audit material: keep the sampled task", "task", hex.EncodeToString(id[:]), "error", err)
+	}
+	// R3-13 M-5: Never make synchronous loopback HTTP calls on the Keeper
+	// chain-event poller path; generation already sends x-trueopen-ivc-pin: 1,
+	// and p.drive ensures any fallback pin asynchronously on the plane's loop.
+	p.enqueue(id, builder)
 }
 
 func eventTaskID(event chainclient.KeeperEvent) ([32]byte, bool) {
@@ -209,9 +234,14 @@ func (p *AuditMaterialPlane) enqueue(id [32]byte, builder string) {
 // dispatchBuilder is the dispatching Task Builder of a task this node
 // executed, from the local record (task-id index); empty when unknown.
 func (p *AuditMaterialPlane) dispatchBuilder(ctx context.Context, id [32]byte) string {
-	h, _, err := layout.FindInferRecordByTaskID(ctx, p.cfg.Store, hex.EncodeToString(id[:]))
+	taskID := hex.EncodeToString(id[:])
+	h, _, err := layout.FindInferRecordByTaskID(ctx, p.cfg.Store, taskID)
 	if err != nil || h.IsZero() {
-		return ""
+		if _, worked, err := layout.FindWorkedTask(ctx, p.cfg.Store, taskID); err == nil {
+			return worked.BuilderOperatorAddress
+		}
+		parked, _ := p.keys.ParkedTask(id)
+		return parked.Builder
 	}
 	tr, err := layout.GetTaskRecord(ctx, p.cfg.Store, h)
 	if err != nil {
@@ -236,6 +266,13 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	pollTicker, reconcileTicker := time.NewTicker(poll), time.NewTicker(reconcile)
 	defer pollTicker.Stop()
 	defer reconcileTicker.Stop()
+	defer p.svc.Wait()
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		p.followWaitingRoom(ctx, reconcile)
+	}()
+	defer func() { <-followed }()
 	p.reconcile(ctx)
 	for {
 		p.drive(ctx)
@@ -250,22 +287,40 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	}
 }
 
-// drive advances every watched task that has work.
+// auditDriveParallel bounds the tasks advanced at once: each has a deadline of
+// its own on chain, so a slow one must not hold up the rest.
+const auditDriveParallel = 8
+
+// drive advances every watched task that has work, and returns once each was.
 func (p *AuditMaterialPlane) drive(ctx context.Context) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, auditDriveParallel)
 	for _, task := range p.watch.active() {
+		slots <- struct{}{}
 		if ctx.Err() != nil {
-			return
+			break
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			p.driveOne(ctx, task)
+		}()
+	}
+	wg.Wait()
+}
+
+func (p *AuditMaterialPlane) driveOne(ctx context.Context, task auditmat.TaskRef) {
+	if p.cfg.Diffusion != nil {
+		p.cfg.Diffusion.EnsureSampledMM7Pinned(ctx, hex.EncodeToString(task.TaskID[:]))
+	}
+	status := p.advance(ctx, task)
+	p.watch.settle(task.TaskID, status)
+	p.watch.rest(task.TaskID, p.svc.NextWork(task.TaskID))
+	if status == auditmat.StatusDone {
+		p.svc.Forget(task.TaskID)
 		if p.cfg.Diffusion != nil {
-			p.cfg.Diffusion.EnsureSampledMM7Pinned(ctx, hex.EncodeToString(task.TaskID[:]))
-		}
-		status := p.advance(ctx, task)
-		p.watch.settle(task.TaskID, status)
-		if status == auditmat.StatusDone {
-			p.svc.Forget(task.TaskID)
-			if p.cfg.Diffusion != nil {
-				p.cfg.Diffusion.OnV1AuditMaterialDone(ctx, hex.EncodeToString(task.TaskID[:]))
-			}
+			p.cfg.Diffusion.OnV1AuditMaterialDone(ctx, hex.EncodeToString(task.TaskID[:]))
 		}
 	}
 }
@@ -273,14 +328,9 @@ func (p *AuditMaterialPlane) drive(ctx context.Context) {
 // reconcile wakes every task the key directory holds; one that does not fit
 // the watch set is advanced here directly.
 func (p *AuditMaterialPlane) reconcile(ctx context.Context) {
+	p.keys.RetryDisk()
 	// Room held for orders whose draw has passed unsampled goes back (N5).
-	if head, err := p.cfg.Keeper.CommittedHeight(ctx); err == nil {
-		if n, err := p.keys.ExpireReservations(head); err != nil {
-			p.log.Warn("audit material: expire reservations", "error", err)
-		} else if n > 0 {
-			p.log.Debug("audit material: reservations expired", "count", n, "head", head)
-		}
-	}
+	p.expireRoom(ctx)
 	tasks, err := p.keys.Tasks()
 	if err != nil {
 		p.log.Warn("audit material: list the key directory", "error", err)

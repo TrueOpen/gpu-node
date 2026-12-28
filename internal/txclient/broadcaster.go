@@ -24,8 +24,9 @@ const (
 	CodeMempoolRejected uint32 = 33
 	// CodeInsufficientFee is the SDK's ErrInsufficientFee: the fee is below gas × the node's
 	// minimum-gas-prices.
-	CodeInsufficientFee   uint32 = 13
-	CodeInsufficientFunds uint32 = 34
+	CodeInsufficientFee uint32 = 13
+	// CodeInsufficientFunds is the SDK's ErrInsufficientFunds: the signer cannot pay the fee.
+	CodeInsufficientFunds uint32 = 5
 	// CodeTxInMempoolCache is the SDK's ErrTxInMempoolCache: the node already holds these bytes.
 	CodeTxInMempoolCache uint32 = 19
 )
@@ -94,6 +95,8 @@ func unsimulatedGasReserve(kind Kind, payload []byte) uint64 {
 		return v1ReferenceVerdictGasReserve
 	case kind == MsgSubmitVerifyCommit:
 		return 100_000
+	case kind == MsgSubmitInferReceipt:
+		return inferReceiptGasReserve
 	case strings.Contains(k, "Reveal"), strings.Contains(k, "Verdict"):
 		return 200_000
 	default:
@@ -128,6 +131,13 @@ const (
 	v1PanelResultGasReserve      = 6_500
 	v1ReferenceVerdictGasReserve = 6_500
 )
+
+// inferReceiptGasReserve is the reserve of a receipt the Worker submits itself. A text receipt over
+// the period's quota of unchecked ones waits for the gateway and costs about 283,000 gas; one within
+// it goes on to the draw and costs up to 398,718. A check that frees a place of the quota in the same
+// block moves the receipt from the first to the second after its simulation. With the reserve it is
+// signed at about 439,000 gas instead of 387,334.
+const inferReceiptGasReserve = 40_000
 
 // isV1PanelResult reports whether a MsgSubmitVerifyResult payload carries a V1 panel receipt
 // (schema_version 4); a schema 3 receipt (an anchor panel or a legacy round) keeps the D9 reserve.
@@ -235,6 +245,16 @@ type BroadcasterConfig struct {
 	// RenewBlocks is how far past the current height a transaction whose
 	// validity bound passed is signed again; 0 means DefaultRenewBlocks.
 	RenewBlocks uint64
+	// RebroadcastBlocks is how many blocks a broadcast transaction that is in no block yet is
+	// waited for before the same bytes are sent again; 0 means DefaultRebroadcastBlocks. It needs
+	// Heights.
+	RebroadcastBlocks uint64
+	// Sequences is shared by the Broadcasters that may sign as the same account; nil: every
+	// transaction takes the sequence the node answers.
+	Sequences *AccountSequences
+	// FundsWait is the pause before a protocol transaction whose signer cannot pay the fee is
+	// tried again; 0 means DefaultFundsWait.
+	FundsWait time.Duration
 }
 
 type Broadcaster struct {
@@ -254,6 +274,9 @@ func NewBroadcaster(cfg BroadcasterConfig) *Broadcaster {
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 100 * time.Millisecond
+	}
+	if cfg.FundsWait <= 0 {
+		cfg.FundsWait = DefaultFundsWait
 	}
 	return &Broadcaster{cfg: cfg}
 }
@@ -322,6 +345,15 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		return Observation{}, fmt.Errorf("gas payer must equal the current service signer address")
 	}
 
+	// Shared sequences already give the transactions of an account different ones.
+	if b.cfg.Sequences == nil {
+		endTurn, err := takeTurn(ctx, b.cfg.ChainID, address, maxTurn)
+		if err != nil {
+			return Observation{}, err
+		}
+		defer endTurn()
+	}
+
 	payloadDigest := codec.HashWithDomain("TRUEOPEN_TXCLIENT_REQUEST_V1", []byte(req.TaskID), []byte(req.Kind), req.Payload)
 	// A transaction of this very message that an earlier Submit broadcast and never saw end is
 	// taken up again before anything new is signed.
@@ -338,13 +370,37 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 	var timeout, seenHeight uint64
 	// gasLimit starts at the configured limit and is raised once to the transaction's simulation
 	// (sizeGas); later attempts keep it.
-	gasLimit, gasSized := b.cfg.GasLimit, false
+	gasLimit, gasSized, unsimulated := b.cfg.GasLimit, false, false
 	// feeFloor is the fee a node refused a lower one with (CodeInsufficientFee); 0 before.
 	var feeFloor uint64
 	// zeroFee: a V1 protocol transaction is first signed with no fee while the chain charges one
 	// (ProtocolFeeExempt); a node that refuses it for its fee turns this off for the remaining
 	// attempts, which pay gas × price as before.
 	zeroFee := ProtocolFeeExempt(req.Kind)
+	// The turn covers the account read, the signature and the broadcast, never a wait.
+	account := b.cfg.Sequences.of(address)
+	turn := &sendTurn{account: account}
+	defer turn.give()
+	var expected uint64
+	sequenceWaits := 0
+	fundsWaits, notDueWaits, unpaidInBlock := 0, 0, 0
+	// pinned: the attempts sign pinnedAt again (errTxRefused), which release still holds.
+	pinned, pinnedAt, release := false, uint64(0), func() {}
+	unpin := func() { release(); pinned, release = false, func() {} }
+	defer func() { unpin() }()
+	// freePinned ends a pin after a CheckTx refusal: neither signature is taken, and the sequence
+	// is for the transactions after it.
+	freePinned := func() {
+		if pinned {
+			account.settle(pinnedAt, 0)
+			unpin()
+		}
+	}
+	refuse := func(obs Observation, reason string) (Observation, error) {
+		freePinned()
+		obs.Rejected, obs.Status = true, LifecycleRejected
+		return obs, b.record(ctx, req, obs, LifecycleRejected, 0, reason)
+	}
 	for attempt := 0; attempt < b.cfg.MaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return Observation{}, err
@@ -353,11 +409,23 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		// closed is dropped, not broadcast to be refused again.
 		var err error
 		if timeout, err = b.timeoutFor(ctx, req, timeout, seenHeight); err != nil {
+			if sequenceWaits > 0 {
+				account.giveUp(req, sequenceWaits, err)
+			}
+			return Observation{}, err
+		}
+		if err := turn.take(ctx); err != nil {
 			return Observation{}, err
 		}
 		if sequence == 0 || attempt > 0 {
-			account, err := b.cfg.RPC.Account(ctx, address)
+			// The height is read first: the account is then at least that of this height.
+			height := uint64(0)
+			if account != nil && b.cfg.Heights != nil {
+				height, _ = b.cfg.Heights.CommittedHeight(ctx)
+			}
+			state, err := b.cfg.RPC.Account(ctx, address)
 			if err != nil {
+				turn.give()
 				if retryableDependencyError(err) && attempt+1 < b.cfg.MaxAttempts {
 					if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
 						return Observation{}, err
@@ -366,16 +434,57 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				}
 				return Observation{}, err
 			}
-			sequence = account.Sequence
-			accountNumber = account.AccountNumber
+			accountNumber = state.AccountNumber
 			if useRequestedSequence {
 				sequence = requestedSequence
 				useRequestedSequence = false
+			} else if pinned && state.Sequence <= pinnedAt {
+				sequence = pinnedAt
+			} else {
+				unpin()
+				account.lower(state.Sequence, height)
+				var free bool
+				refused := expected != 0
+				sequence, free = account.next(state.Sequence, expected, height)
+				expected = 0
+				if !free {
+					// The node lost the transaction that has this sequence, or too many are in
+					// flight. A lost one is sent again by its own Submit; after a poll the next
+					// free sequence is tried, which the node takes once it has the other one back.
+					// The message waits until its window closes (timeoutFor), one without a
+					// deadline as long as it would wait for its inclusion.
+					if sequenceWaits++; req.DeadlineHeight == 0 && sequenceWaits > b.cfg.PollAttempts {
+						if lastRejected.RejectReason == "" {
+							lastRejected = Observation{TaskID: req.TaskID, Kind: req.Kind, GasPayer: gasPayer, PayloadDigest: payloadDigest, MaterialDigest: req.MaterialDigest}
+						}
+						lastRejected.RejectReason = strings.TrimSpace("no account sequence became free; " + lastRejected.RejectReason)
+						account.giveUp(req, sequenceWaits, errors.New(lastRejected.RejectReason))
+						break
+					}
+					// Neither this wait nor the refusal that led to it is a used attempt: the other
+					// Submit sends its transaction again only every few blocks.
+					attempt--
+					if refused {
+						attempt--
+					}
+					sequence = 0
+					turn.give()
+					if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
+						return Observation{}, err
+					}
+					continue
+				}
 			}
 		}
+		timeout = account.unusedTimeout(payloadDigest, sequence, timeout)
 		price := b.gasPrice(ctx, fee.Denom)
 		exemptAt := func(gas uint64) bool {
 			return zeroFee && price != nil && price.Sign() > 0 && gas <= ProtocolFeeExemptMaxGas
+		}
+		if !gasSized && exemptAt(0) {
+			// Not simulated yet: tx.gas_limit may be above the exempt bound, and a fee the signer
+			// cannot pay fails the simulation as well, so that the gas would stay there.
+			gasLimit = min(gasLimit, ProtocolFeeExemptMaxGas)
 		}
 		exempt := exemptAt(gasLimit)
 		paid, err := b.feeOrExempt(exempt, fee, gasLimit, feeFloor, price)
@@ -401,7 +510,8 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		signed, err := b.cfg.Signer.Sign(ctx, signReq)
 		if err == nil && !gasSized {
 			gasSized = true
-			if sized := b.sizeGas(ctx, req, signed, gasLimit); sized != gasLimit {
+			var sized uint64
+			if sized, unsimulated = b.sizeGas(ctx, req, signed, gasLimit); sized != gasLimit {
 				gasLimit, signReq.GasLimit = sized, sized
 				// The fee follows the gas (gas × price), within the fee cap.
 				exempt = exemptAt(gasLimit)
@@ -414,6 +524,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		}
 		if err != nil {
 			if retryableDependencyError(err) && attempt+1 < b.cfg.MaxAttempts {
+				turn.give()
 				if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
 					return Observation{}, err
 				}
@@ -421,10 +532,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			}
 			return Observation{}, err
 		}
-		result, err := b.broadcastSigned(ctx, signed)
-		if err != nil {
-			return Observation{}, err
-		}
+		result, unanswered, err := b.broadcastSigned(ctx, signed)
 		obs := Observation{
 			TaskID:          req.TaskID,
 			Kind:            req.Kind,
@@ -437,20 +545,119 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			DeadlineHeight:  timeout,
 			MaterialDigest:  req.MaterialDigest,
 		}
+		if unanswered || result.Code == CodeOK {
+			account.sent(payloadDigest, sequence, timeout)
+		}
+		if unanswered {
+			// The chain may already have this transaction. Unless the node judged these very
+			// bytes and refused them, keep them: signing the message again could put it on the
+			// chain twice.
+			obs.TxHash = cosmosTxHash(signed)
+			if err != nil || result.Code == CodeWrongSequence || result.Code == CodeTxInMempoolCache || result.Code == CodeMempoolFull {
+				b.rememberPending(payloadDigest, pendingTx{signed: signed, obs: obs, address: address})
+			}
+			if err == nil && result.Code == CodeTxInMempoolCache {
+				result = BroadcastResult{Code: CodeOK, TxHash: obs.TxHash}
+			}
+			if err == nil && (result.Code == CodeWrongSequence || result.Code == CodeMempoolFull) {
+				// This transaction, by now in a block or in the node's mempool, or another one
+				// took the sequence; or the node takes nothing right now, which says nothing about
+				// this one. Give the index of the block time to appear, then find out.
+				held := account.hold(sequence, timeout)
+				turn.give()
+				if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
+					held()
+					return obs, err
+				}
+				p, _ := b.pendingFor(payloadDigest)
+				out, done, err := b.resumePending(ctx, req, payloadDigest, p)
+				held()
+				if done || err != nil {
+					return out, err
+				}
+				unpin()
+			}
+		}
+		if err != nil {
+			if unanswered {
+				account.hold(sequence, timeout)() // it may still land
+			}
+			return Observation{}, err
+		}
 		switch {
 		case result.Code == CodeOK:
 			if strings.TrimSpace(obs.TxHash) == "" {
+				account.hold(sequence, timeout)() // it may still land
 				return Observation{}, fmt.Errorf("BroadcastTx response transaction hash is required")
 			}
 			obs.Status = LifecycleBroadcast
 			if err := b.record(ctx, req, obs, LifecycleBroadcast, 0, ""); err != nil {
+				account.hold(sequence, timeout)() // it may still land
 				return obs, err
 			}
 			b.rememberPending(payloadDigest, pendingTx{signed: signed, obs: obs, address: address})
-			return b.awaitPending(ctx, req, payloadDigest, obs)
+			held := account.hold(sequence, timeout)
+			unpin()
+			turn.give()
+			out, err := b.awaitPending(ctx, req, payloadDigest, obs)
+			if errors.Is(err, errTxRefused) {
+				pinned, pinnedAt, release = true, sequence, held
+				gasSized = false
+			} else {
+				held()
+			}
+			if errors.Is(err, errTxDead) {
+				seenHeight = max(seenHeight, out.IncludedHeight)
+				lastRejected = obs
+				lastRejected.RejectReason = err.Error()
+				sequence = 0
+				if errors.Is(err, errTxUnpaid) && unpaidInBlock < maxUnpaidInBlock {
+					unpaidInBlock++
+					attempt--
+				}
+				continue
+			}
+			return out, err
+		case result.Code == CodeMempoolFull:
+			// The node takes nothing right now (its mempool is full, or it has just started and
+			// has not run a block yet). The sequence is unused.
+			lastRejected = obs
+			sequence = 0
+			turn.give()
+			if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
+				return obs, err
+			}
+			continue
 		case retryableBroadcastCode(result.Code):
 			lastRejected = obs
 			sequence = 0
+			if result.Code == CodeWrongSequence {
+				expected = expectedSequence(result.Log)
+				unpin()
+				if account != nil && unsimulated {
+					gasSized = false // a simulation checks the sequence too: tried again with the next one
+				}
+			}
+			continue
+		case result.Code == CodeInsufficientFee && exempt && b.executionFails(ctx, signed):
+			// The node would not run the message either: it is behind the chain, or the message is
+			// not due yet or no longer. Paying would not change that, so it is not paid for.
+			if !b.mayWait(req, notDueWaits) {
+				return refuse(obs, result.Log)
+			}
+			pause := b.cfg.PollInterval
+			if notDueWaits >= maxNotDuePolls {
+				pause = b.cfg.FundsWait
+			}
+			notDueWaits++
+			attempt = -1
+			lastRejected = obs
+			sequence = 0
+			freePinned()
+			turn.give()
+			if err := waitPoll(ctx, pause); err != nil {
+				return obs, err
+			}
 			continue
 		case result.Code == CodeInsufficientFee && exempt:
 			// The chain did not exempt this zero-fee protocol transaction (this signer does not
@@ -460,13 +667,32 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			slog.Warn("zero-fee protocol transaction refused for its fee; signing it again with the fee",
 				"kind", string(req.Kind), "task_id", req.TaskID, "signer", address, "sequence", sequence, "log", result.Log)
 			zeroFee = false
-			b.raiseFee(fee, signReq.Fee, result.Log, &feeFloor)
+			b.priceAfterRefusal(ctx, fee, signReq.Fee, gasLimit, result.Log, &feeFloor)
 			lastRejected = obs
 			continue
-		case result.Code == CodeInsufficientFee && b.raiseFee(fee, signReq.Fee, result.Log, &feeFloor):
-			// The node's minimum-gas-prices is above tx.gas_price: signed again with the fee it
-			// asked for, still within the cap. CheckTx refused it, so the sequence is unused.
+		case result.Code == CodeInsufficientFee && b.priceAfterRefusal(ctx, fee, signReq.Fee, gasLimit, result.Log, &feeFloor):
+			// The minimum gas price is above the one paid: signed again with the higher fee, still
+			// within the cap. CheckTx refused it, so the sequence is unused.
 			lastRejected = obs
+			continue
+		case unpaid(result.Code, result.Log) && b.mayWait(req, fundsWaits):
+			// The signer cannot pay, or the node asks for more than the price it reports, which
+			// just changed. The chain may take the message free again, or the fee may be paid,
+			// before its window closes (timeoutFor ends the wait then).
+			if fundsWaits == 0 {
+				slog.Error("the transaction fee was refused; waiting to send the protocol message again",
+					"kind", string(req.Kind), "task_id", req.TaskID, "signer", address, "fee", signReq.Fee.Amount, "denom", signReq.Fee.Denom, "log", result.Log)
+			}
+			fundsWaits++
+			attempt = -1
+			zeroFee = true
+			lastRejected = obs
+			sequence = 0
+			freePinned()
+			turn.give()
+			if err := waitPoll(ctx, b.cfg.FundsWait); err != nil {
+				return obs, err
+			}
 			continue
 		case result.Code == CodeTxTimeoutHeight:
 			// The chain is past this bound: the same bytes are refused for
@@ -478,19 +704,18 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				return obs, err
 			}
 			seenHeight = max(seenHeight, heightFromTimeoutLog(result.Log), timeout)
-			if seenHeight < windowClose(req) {
+			if seenHeight < windowClose(req) || account != nil && windowOpen(req, seenHeight) {
 				lastRejected = obs
 				continue
 			}
-			return obs, &DeadlinePassedError{TaskID: req.TaskID, Kind: req.Kind, DeadlineHeight: timeout,
+			passed := &DeadlinePassedError{TaskID: req.TaskID, Kind: req.Kind, DeadlineHeight: timeout,
 				WindowCloseHeight: windowClose(req), Height: seenHeight, TxHash: obs.TxHash}
-		default:
-			obs.Rejected = true
-			obs.Status = LifecycleRejected
-			if err := b.record(ctx, req, obs, LifecycleRejected, 0, result.Log); err != nil {
-				return obs, err
+			if sequenceWaits > 0 {
+				account.giveUp(req, sequenceWaits, passed)
 			}
-			return obs, nil
+			return obs, passed
+		default:
+			return refuse(obs, result.Log)
 		}
 	}
 	if lastRejected.RejectReason == "" {
@@ -584,31 +809,34 @@ func (b *Broadcaster) raiseFee(capFee, paid Coin, log string, floor *uint64) boo
 // state the limit was not chosen for does the same to any kind. current (tx.gas_limit) is
 // returned only when the RPC cannot simulate or the simulation fails: a simulated transaction is
 // signed with its simulated gas even below tx.gas_limit, since its fee is that gas × the price.
-func (b *Broadcaster) sizeGas(ctx context.Context, req Request, signed []byte, current uint64) uint64 {
+// The bool reports a failed simulation.
+func (b *Broadcaster) sizeGas(ctx context.Context, req Request, signed []byte, current uint64) (uint64, bool) {
 	sim, ok := b.cfg.RPC.(GasSimulator)
 	if !ok {
-		return current
+		return current, false
 	}
 	simCtx, cancel := context.WithTimeout(ctx, simulateGasTimeout)
 	defer cancel()
 	used, err := sim.Simulate(simCtx, signed)
 	if err != nil || used == 0 {
-		return current
+		return current, true
 	}
 	need := (used+requestGasReserve(req))*simulatedGasMarginNum/simulatedGasMarginDen + simulatedGasHeadroom
-	return min(need, uint64(maxSimulatedGas))
+	return min(need, uint64(maxSimulatedGas)), false
 }
 
-func (b *Broadcaster) broadcastSigned(ctx context.Context, signed []byte) (BroadcastResult, error) {
+// broadcastSigned broadcasts signed, again after a transport failure. The bool reports that an
+// attempt ended without an answer, so the node may hold the transaction whatever came after.
+func (b *Broadcaster) broadcastSigned(ctx context.Context, signed []byte) (BroadcastResult, bool, error) {
 	expectedHash := cosmosTxHash(signed)
 	var lastErr error
 	for attempt := 0; attempt < b.cfg.MaxAttempts; attempt++ {
 		result, err := b.cfg.RPC.BroadcastTx(ctx, signed)
 		if err == nil {
-			return result, nil
+			return result, attempt > 0, nil
 		}
 		if !retryableDependencyError(err) {
-			return BroadcastResult{}, err
+			return BroadcastResult{}, attempt > 0 || ctx.Err() != nil, err
 		}
 		lastErr = err
 
@@ -617,23 +845,23 @@ func (b *Broadcaster) broadcastSigned(ctx context.Context, signed []byte) (Broad
 		included, txErr := b.cfg.RPC.Tx(ctx, expectedHash)
 		if txErr == nil {
 			if !strings.EqualFold(strings.TrimSpace(included.TxHash), expectedHash) {
-				return BroadcastResult{}, fmt.Errorf("included transaction hash mismatch")
+				return BroadcastResult{}, true, fmt.Errorf("included transaction hash mismatch")
 			}
-			return BroadcastResult{Code: CodeOK, TxHash: expectedHash}, nil
+			return BroadcastResult{Code: CodeOK, TxHash: expectedHash}, true, nil
 		}
 		if !errors.Is(txErr, ErrTxNotFound) && !retryableDependencyError(txErr) {
-			return BroadcastResult{}, txErr
+			return BroadcastResult{}, true, txErr
 		}
 		if attempt+1 < b.cfg.MaxAttempts {
 			if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
-				return BroadcastResult{}, err
+				return BroadcastResult{}, true, err
 			}
 		}
 	}
-	return BroadcastResult{}, lastErr
+	return BroadcastResult{}, true, lastErr
 }
 
-func (b *Broadcaster) waitForInclusionAndConfirmation(ctx context.Context, req Request, obs Observation) (Observation, error) {
+func (b *Broadcaster) waitForInclusionAndConfirmation(ctx context.Context, req Request, obs Observation, again *rebroadcaster) (Observation, error) {
 	var included InclusionResult
 	for attempt := 0; attempt < b.cfg.PollAttempts; attempt++ {
 		result, err := b.cfg.RPC.Tx(ctx, obs.TxHash)
@@ -643,6 +871,11 @@ func (b *Broadcaster) waitForInclusionAndConfirmation(ctx context.Context, req R
 		}
 		if !errors.Is(err, ErrTxNotFound) && !retryableDependencyError(err) {
 			return obs, err
+		}
+		if errors.Is(err, ErrTxNotFound) {
+			if err := again.tick(ctx); err != nil {
+				return obs, err
+			}
 		}
 		if err := waitPoll(ctx, b.cfg.PollInterval); err != nil {
 			return obs, err
@@ -655,6 +888,19 @@ func (b *Broadcaster) waitForInclusionAndConfirmation(ctx context.Context, req R
 		return obs, fmt.Errorf("included transaction hash mismatch")
 	}
 	obs.IncludedHeight = included.Height
+	if b.cfg.Sequences != nil && (included.Code == CodeWrongSequence || included.Code == CodeTxTimeoutHeight && windowOpen(req, included.Height)) {
+		// In a block, but refused before its messages ran: it had no effect and its sequence is
+		// not used. Those after it in the same block are refused for their sequence.
+		slog.Warn("transaction is in a block without effect; signing the message again",
+			"kind", string(req.Kind), "task_id", req.TaskID, "tx_hash", obs.TxHash, "sequence", obs.AccountSequence, "height", included.Height, "code", included.Code)
+		return obs, errTxDead
+	}
+	if unpaid(included.Code, included.Log) {
+		// The same: the fee was refused before the messages ran.
+		slog.Warn("transaction is in a block without effect because its fee was refused; signing the message again",
+			"kind", string(req.Kind), "task_id", req.TaskID, "tx_hash", obs.TxHash, "sequence", obs.AccountSequence, "height", included.Height, "code", included.Code, "log", included.Log)
+		return obs, errTxUnpaid
+	}
 	if included.Code == CodeTxTimeoutHeight && included.Height >= windowClose(req) {
 		obs.Rejected, obs.RejectReason, obs.Status = true, included.Log, LifecycleRejected
 		if err := b.record(ctx, req, obs, LifecycleRejected, included.Height, included.Log); err != nil {

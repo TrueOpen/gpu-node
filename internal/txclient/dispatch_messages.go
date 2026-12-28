@@ -20,17 +20,23 @@ import (
 const (
 	MsgClaimDispatchCompensation       Kind = "/task.v1.MsgClaimDispatchCompensation"
 	MsgChallengeDispatchOmission       Kind = "/task.v1.MsgChallengeDispatchOmission"
+	MsgChallengeDispatchDraw           Kind = "/task.v1.MsgChallengeDispatchDraw"
 	MsgReportDispatchRosterUnavailable Kind = "/task.v1.MsgReportDispatchRosterUnavailable"
 	// MsgSubmitSignedMaterialReceipt is the Worker's V1 material self-rescue
 	// (C4): it carries the Task Builder's signed receipt unchanged.
 	MsgSubmitSignedMaterialReceipt Kind = "/task.v1.MsgSubmitSignedMaterialReceipt"
+	// MsgRegisterAuditMaterial registers the bundle this Worker committed to
+	// without a Task Builder (material_lock_rule 1).
+	MsgRegisterAuditMaterial Kind = "/task.v1.MsgRegisterAuditMaterial"
 )
 
 var dispatchKinds = map[Kind]func() proto.Message{
 	MsgClaimDispatchCompensation:       func() proto.Message { return &taskv1.MsgClaimDispatchCompensation{} },
 	MsgChallengeDispatchOmission:       func() proto.Message { return &taskv1.MsgChallengeDispatchOmission{} },
+	MsgChallengeDispatchDraw:           func() proto.Message { return &taskv1.MsgChallengeDispatchDraw{} },
 	MsgReportDispatchRosterUnavailable: func() proto.Message { return &taskv1.MsgReportDispatchRosterUnavailable{} },
 	MsgSubmitSignedMaterialReceipt:     func() proto.Message { return &taskv1.MsgSubmitSignedMaterialReceipt{} },
+	MsgRegisterAuditMaterial:           func() proto.Message { return &taskv1.MsgRegisterAuditMaterial{} },
 }
 
 func isDispatchKind(k Kind) bool { _, ok := dispatchKinds[k]; return ok }
@@ -81,6 +87,14 @@ func validateDispatchMessage(kind Kind, msg proto.Message) error {
 			return fmt.Errorf("omission challenge of round %d needs first_round_roster (KC §10.17)", m.GetDispatchRound())
 		}
 		return nil
+	case *taskv1.MsgChallengeDispatchDraw:
+		switch {
+		case len(m.GetTaskId()) != 32 || m.GetChallengerAddress() == "" || m.GetRoster() == nil:
+			return fmt.Errorf("draw challenge needs task_id, challenger_address and roster")
+		case m.GetDispatchRound() != 0 && m.GetFirstRoundRoster() == nil:
+			return fmt.Errorf("draw challenge of round %d needs first_round_roster (KC §10.17)", m.GetDispatchRound())
+		}
+		return nil
 	case *taskv1.MsgReportDispatchRosterUnavailable:
 		if len(m.GetTaskId()) != 32 || m.GetReporterAddress() == "" {
 			return fmt.Errorf("roster report needs task_id and reporter_address")
@@ -91,6 +105,12 @@ func validateDispatchMessage(kind Kind, msg proto.Message) error {
 		if m.GetSubmitterAddress() == "" || r == nil || len(r.GetTaskId()) != 32 || len(r.GetMaterialBundleHash()) != 32 ||
 			len(r.GetAuditKeyFingerprint()) != 32 || len(r.GetBuilderServiceSignature()) != 64 || r.GetBuilderOperatorAddress() == "" {
 			return fmt.Errorf("material self-rescue needs submitter_address and a complete signed receipt")
+		}
+		return nil
+	case *taskv1.MsgRegisterAuditMaterial:
+		if m.GetSubmitterAddress() == "" || len(m.GetTaskId()) != 32 || len(m.GetMaterialBundleHash()) != 32 ||
+			len(m.GetAuditKeyFingerprint()) != 32 || m.GetMaterialSizeBytes() == 0 {
+			return fmt.Errorf("material registration needs submitter_address, task_id, bundle hash, size and key fingerprint")
 		}
 		return nil
 	}

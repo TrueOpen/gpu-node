@@ -185,6 +185,7 @@ the corresponding flag always has higher precedence.
 | `CORTEX_MODEL_MAX_CONCURRENCY` | `--model-max-concurrency` | `model_management.max_concurrency` |
 | `CORTEX_NODE_RPC` | `--node-rpc` | `node.rpc_endpoint` |
 | `CORTEX_NODE_REST` | `--node-rest` | `node.rest_endpoint` |
+| `CORTEX_NODE_GRPC` | `--node-grpc` | `node.grpc_endpoint` (optional; Keeper state reads over the node's gRPC server) |
 | `CORTEX_NODE_TLS_CA_FILE` | `--node-tls-ca-file` | `node.tls.ca_file` |
 | `CORTEX_NODE_TLS_PUBKEY_HASH` | `--node-tls-pubkey-hash` | `node.tls.pubkey_hash` |
 | `CORTEX_KEEPER_API` | `--keeper-api` | deprecated compatibility setting; Keeper reads use `node.rpc_endpoint` |
@@ -516,7 +517,13 @@ Core sections:
   per supported profile, and the stream's `keepalive_ms` and `max_missed` have
   no built-in default; with `tx.enabled`, `receipt_rescue_margin_blocks` and
   `omission.*` are required too. Without `tx.enabled` the node submits no
-  compensation claim, receipt rescue or omission challenge. Each stream is a
+  compensation claim, receipt rescue or omission challenge.
+  `draw_challenge.enabled` (off by default) also checks the Worker draw of
+  every order those Builders record and challenges one that does not follow
+  it. When a Builder does not serve a roster the check needs, the node may
+  report the round, and goes on with the roster the Builder then puts on the
+  chain. Several nodes act in turn. `draw_challenge.max_per_day` bounds the
+  transactions (default 200); it needs `tx.shared_sequences`. Each stream is a
   `dispatch_stream:<builder>` readiness row; `/readyz` needs at least one bound.
 - `tx`: fee, gas, retry, inclusion, and Keeper-confirmation settings.
 - `evidence` and `store`: durable local evidence root and Pebble `path`.
@@ -896,6 +903,161 @@ node:
 
 `cortexctl` commands that read the chain directly (`--rpc`) do not read
 `node.tls`; point them at a node the system roots trust, or set `SSL_CERT_FILE`.
+
+### Audit material endpoint
+
+A Worker with `audit_material.enabled` serves two calls on
+`audit_material.key_service_listen`, over TLS: `AuditKeyService` for the task's
+Builders, and `WorkerMaterialService`, which hands the encrypted audit bundle to
+the task's Builders and, once the chain has opened the task's sources, to its
+Verifiers. The second call matters only for tasks under the chain parameter
+`material_lock_rule` 1. For tasks under rule 0 the Worker's uploads and
+transactions are unchanged.
+
+Upgrade in this order:
+
+1. Upgrade the chain to `v0.6.20-task-lifecycle`. An earlier chain does not
+   accept the endpoint kind below.
+2. Upgrade this node, as a Worker and as a Verifier.
+3. Publish the endpoint in the Worker's service descriptor
+   (`MsgUpdateServiceDescriptor`). A descriptor is replaced as a whole, so list
+   the endpoints it already has as well:
+   - `endpoint_kind`: `SERVICE_ENDPOINT_KIND_WORKER_MATERIAL`
+   - `uri`: `audit_material.key_service_endpoint`. It must be `https`, and
+     Verifiers must be able to reach it from the public internet: a host
+     with only loopback or private addresses does not count as published.
+   - `protocol_version`: `v2`. It says that this node keeps the material of
+     orders that were not sampled (below). A node that serves image, video or
+     speech orders without a disk copy does not, and publishes `v1`; the log
+     line below names the right one.
+   - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
+     (SubjectPublicKeyInfo).
+4. When every node publishes `v2`, governance sets `material_lock_rule` to 1 and
+   the `recheck_*` and `must_audit_*` parameters in one proposal. The chain does
+   not accept one without the others.
+
+The node compares the published endpoint with the one it serves at startup and
+every five minutes. When they differ it logs `material endpoint: publish it`
+with the values to publish. Under `material_lock_rule` 1 it also takes no
+new orders until they match; a different `protocol_version` alone stops them only
+while `recheck_unpaid_orders` is not 0.
+
+`audit_material.lifecycle_cap_blocks` must be at least 194,475 (default
+195,000); the node does not start with less.
+
+`key_service_listen` is the local address the node binds, `key_service_endpoint`
+the one others connect to. Behind a port mapping or a proxy that passes TLS
+through, they differ. A proxy that terminates TLS does not work: the pinned key
+is this node's.
+
+The generated certificate is kept in `<artifacts.root>/audit-tls`. Back that
+directory up: with a new key the published hash no longer matches, and Verifiers
+refuse the connection until the descriptor is updated. A changed host name keeps
+the key.
+
+Keep the node online until its sampled tasks have concluded. A sampled task
+whose material could not be verified is refunded to the user and not paid. A
+node that is offline for a long time can lose all its unpaid income from that
+period. Its stake is not touched for this.
+
+#### Material of orders that were not sampled
+
+The chain can audit an order after its draw, until the order is paid (chain
+parameter `recheck_unpaid_orders`; 0 never does it). The node keeps the material
+until the chain says that it is no longer needed:
+
+- Text orders: `cortexctl evidence cleanup` leaves the evidence of such an order.
+- Image, video and speech orders: the bundle is encrypted and written to
+  `<disk_copy_dir>/parked`, and then the staged files are released. This needs
+  the disk copy described below. Without it the node logs an alarm, and such an
+  order is refunded to the user if it is audited. If the write fails, or less
+  than `audit_material.min_free_disk_bytes` (default 20 GiB) would stay free, the
+  staged files stay and the node takes no new orders until a write succeeds.
+  Plan the disk for all orders of the time between two payments. Two nodes must
+  not share one `disk_copy_dir`.
+
+#### Material that survives a reboot
+
+The chain never takes a second bundle for a task, so a Worker that alone holds a
+locked bundle must still have it after a reboot. The working copy is in RAM
+(`audit_material.key_dir`). A second copy is on disk, in
+`<artifacts.root>/audit-material` (`audit_material.disk_copy_dir`), until the
+audit concludes, 48 hours at most. The bundles are encrypted. Their keys are
+encrypted under a random master key, and that one under a secret you provide.
+
+The secret has to be there when the machine starts, without anybody typing it:
+the Verifiers wait about 20 minutes. The node uses the first of these:
+
+1. `audit_material.disk_key_file`: a file with at least 16 bytes, for example
+   one that a cloud key service writes to a tmpfs at boot.
+2. The systemd credential `trueopen-audit-material`, which can be bound to the
+   machine's TPM:
+
+   ```sh
+   head -c 32 /dev/urandom | base64 |
+     systemd-creds encrypt --with-key=host+tpm2 --name=trueopen-audit-material - /etc/trueopen/audit-material.cred
+   # in the cortexd unit:
+   # LoadCredentialEncrypted=trueopen-audit-material:/etc/trueopen/audit-material.cred
+   ```
+3. `signer.password_file`, then `signer.password_env`. `signer.password_stdin`
+   is not used for this.
+
+Without a secret, or with `audit_material.memory_only: true`, the material is in
+RAM only and a reboot loses it. The node says so at startup. If the disk is full
+or fails, the node logs an alarm and goes on from RAM.
+
+What this protects:
+
+- Someone who has only the disk, or a backup of it, cannot read the bundles if
+  the secret is not on that disk. The node warns when it is.
+- Someone who takes the whole machine, with a secret it can read on its own, can
+  read the inputs and outputs of the tasks whose audit is open. Only a secret
+  that you can revoke remotely, such as a cloud key service's, prevents that.
+  Replace the service key at once in that case.
+- The input and output of text orders are also in the evidence directory, which
+  is not encrypted.
+
+If the secret is lost, the bundles on disk cannot be opened. That costs the pay
+of the open tasks whose bundle no Task Builder holds, and nothing else. To
+change the secret, stop taking orders, wait until the sampled tasks have
+concluded, and restart with the new one. Leave the directory out of backups.
+
+### Keeper state reads over gRPC (optional)
+
+By default every Keeper state read goes through CometBFT `/abci_query`, and the
+committed height through `/abci_info`. On the node both reach the application
+through CometBFT's local ABCI client, whose single mutex also serializes
+`FinalizeBlock` and `Commit`: on a validator, every read holds up block
+execution while it runs and waits behind it while a block executes.
+
+Setting `node.grpc_endpoint` sends those reads to the node's Cosmos SDK gRPC
+server instead, which reads the committed state without that lock:
+
+```yaml
+node:
+  rpc_endpoint: https://node.example:26667
+  rest_endpoint: https://node.example:1443
+  grpc_endpoint: grpcs://node.example:9443
+  tls:
+    pubkey_hash: "<64 lowercase hex>"
+```
+
+- Same answers: both paths dispatch to the same query router and build the
+  query context the same way. A read pinned to a height sends it in the
+  `x-cosmos-block-height` header; the height the node reports serving is
+  checked exactly as on the ABCI path.
+- `grpcs://` (or `https://`) is TLS with the same `node.tls` trust as the other
+  node endpoints; `grpc://` is plaintext and, in real mode, only accepted on
+  loopback. With `node.tls` set the endpoint must be TLS.
+- Fallback: an answer from the application (found, not found, not yet, invalid
+  request, unknown query) is final. A read that gets no answer -- endpoint
+  unreachable, timeout, internal error, or the SDK's transient invalid-height
+  refusal while a block commits -- is repeated once over `node.rpc_endpoint`,
+  and logged (`keeper gRPC read fell back to CometBFT RPC`, at most every 30 s).
+- Block, block-result and status reads stay on `node.rpc_endpoint`; they read
+  CometBFT's block store, not the application.
+- Environment: `CORTEX_NODE_GRPC`; flag: `--node-grpc`. Empty keeps the old
+  behaviour.
 
 Start troubleshooting with:
 

@@ -137,7 +137,7 @@ func (localFailRosters) GetDispatchRoster(context.Context, string, *nexusv1.GetD
 
 func TestOmissionNeverCountsALocalRosterFailureAsAMiss(t *testing.T) {
 	x := newOmission(t, omLeaf(2, 250, "m"))
-	x.w.cfg.Rosters = localFailRosters{}
+	x.w.rosters.source = localFailRosters{}
 	x.observe()
 	for _, h := range []uint64{201, 206} {
 		x.chain.mu.Lock()

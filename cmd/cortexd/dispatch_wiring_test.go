@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/evidence"
 	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
+	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
 
 func TestWireDispatchRunnerConfigWithoutStreamsLeavesTheRunnerAlone(t *testing.T) {
@@ -53,4 +55,29 @@ func TestEvidenceCleanupStatusFollowsTheScopeOwner(t *testing.T) {
 	if !strings.HasPrefix(daemon.StreamDependencyName("b"), "dispatch_stream:") {
 		t.Fatal("stream row name")
 	}
+
+	// The evidence of an order that can still be audited is an open matter.
+	id := [32]byte{9}
+	if err := layout.InferAssignmentBatch(ctx, db, task, layout.TaskRecord{}, layout.InferRecord{TaskID: hex.EncodeToString(id[:]), DispatchTicketHash: ticket, Stage: layout.StageSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.TaskTerminalBatch(ctx, db, task, layout.Evidence{TaskID: hex.EncodeToString(id[:]), TerminalOrSettled: true}); err != nil {
+		t.Fatal(err)
+	}
+	chain := &recheckView{possible: true}
+	cc = newEvidenceCleanupConfig(config.Config{}, &daemon.Runtime{Store: db, Dependencies: daemon.Dependencies{Keeper: chain}}, 10)
+	for _, chain.possible = range []bool{true, false} {
+		if status, err := cc.TaskStatus(ctx, codec.Hash(scope)); err != nil || status.OpenChallenge != chain.possible {
+			t.Fatalf("audit possible %v: %+v, %v", chain.possible, status, err)
+		}
+	}
+}
+
+type recheckView struct {
+	daemon.KeeperClient
+	possible bool
+}
+
+func (c *recheckView) V1AuditMaterial(context.Context, []byte) (*taskv1.V1AuditMaterialViewV1, error) {
+	return &taskv1.V1AuditMaterialViewV1{AuditKnown: true, DrawHeight: 5, RecheckPossible: c.possible}, nil
 }

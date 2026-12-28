@@ -133,6 +133,9 @@ func (g dispatchGate) DeliveryState(ctx context.Context, ticket codec.Hash) (wor
 	}
 	switch rec.State {
 	case layout.DispatchAccepted:
+		if rec.DeliverAfterRecord {
+			return worker.DeliveryState{Paused: true, Reason: unrecordedHoldReason}, nil
+		}
 		return worker.DeliveryState{}, nil
 	case layout.DispatchRecorded:
 		return worker.DeliveryState{RecordedHeight: rec.RecordedHeight, InferDeadlineHeight: rec.InferDeadlineHeight}, nil

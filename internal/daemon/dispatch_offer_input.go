@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TrueOpen/wire/dispatch"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
@@ -74,6 +75,9 @@ type offerInputCheck struct {
 	inputSize    uint64
 	answerBy     time.Time
 	requestedAt  time.Time
+	diffusion    bool // the input is checked against this node's input rules
+	attest       offerAttestation
+	rec          layout.DispatchRecord
 
 	chunks   map[uint32][]byte
 	count    uint32
@@ -84,13 +88,21 @@ type offerInputCheck struct {
 	// input is the verified input once the check let the offer be accepted;
 	// sendAccept commits it.
 	input []byte
+	// again asks for the input once more, after a serving that did not match.
+	// Nil once used, and where the input is not required.
+	again func(context.Context) error
+	// stopPending stops the timer of the input pending message.
+	stopPending func() bool
 }
 
 // offerInputResult is how one check ended.
 type offerInputResult struct {
-	refusal string // non-empty: reject INVALID_TICKET
-	why     string // why the offer is accepted unchecked, for the log
-	input   []byte // the verified input
+	refusal string   // non-empty: reject INVALID_TICKET
+	media   *verdict // the refusal of a text order whose input is not text
+	why     string   // why the offer is accepted unchecked, for the log
+	input   []byte   // the verified input
+	held    bool     // the accept may say input_held
+	stored  bool     // the input is in the evidence store (holdInput)
 }
 
 // putInlineInput stages verified inline_input bytes for sendAccept, which
@@ -115,12 +127,24 @@ func (d *Dispatcher) dropInlineInput(ticket layout.StoredHash) {
 // is about to accept (the caller holds the work lock and the lease). started
 // is false when there is no time left for a read: the caller accepts at once.
 func (d *Dispatcher) startOfferInputCheck(ctx context.Context, enq DispatchEnqueuer, rec layout.DispatchRecord, t *taskv1.DispatchTicketV1,
-	o *taskv1.TaskOrderV3, nonce uint64, registration string) (started bool, err error) {
-	if d.cfg.OfferInputCheckOff || d.cfg.Diffusion == nil {
+	o *taskv1.TaskOrderV3, nonce uint64, registration string, attest offerAttestation) (started bool, err error) {
+	diffusion := registration != ""
+	if diffusion && (d.cfg.OfferInputCheckOff || d.cfg.Diffusion == nil) && !attest.required {
 		return false, nil
 	}
 	now := d.cfg.Now()
-	answerBy := d.acceptDeadline(rec).Add(-d.cfg.AcceptSignMargin - d.cfg.OfferInputAnswerMargin)
+	margin := d.cfg.AcceptSignMargin + d.cfg.OfferInputAnswerMargin
+	if attest.on {
+		margin = d.cfg.AcceptSignMargin + max(d.cfg.OfferInputAnswerMargin, d.cfg.AttestationAnswerMargin)
+	}
+	answerBy := d.acceptDeadline(rec).Add(-margin)
+	if attest.on && !attest.required {
+		// The accept without input_held is due before answer_by_ms, with the
+		// same margin to sign, store and send it.
+		if by := attest.answerBy.Add(-margin); by.Before(answerBy) {
+			answerBy = by
+		}
+	}
 	if !now.Add(minOfferInputWindow).Before(answerBy) {
 		d.cfg.Logger.Info("offer-stage input read skipped: the accept window is too short; accepting unchecked",
 			"builder", rec.Builder, "ticket", rec.TicketHash.String(), "left", d.acceptDeadline(rec).Sub(now).String())
@@ -139,6 +163,7 @@ func (d *Dispatcher) startOfferInputCheck(ctx context.Context, enq DispatchEnque
 		workUnits: o.GetGenerationParams().GetMaxOutputTokens(), taskType: uint32(o.GetTaskType()),
 		taskID: hex.EncodeToString(rec.TaskID[:]), inputHash: rec.InputHash, inputSize: rec.InputSizeBytes,
 		answerBy: answerBy, requestedAt: now, chunks: map[uint32][]byte{},
+		diffusion: diffusion && !d.cfg.OfferInputCheckOff && d.cfg.Diffusion != nil, attest: attest, rec: rec,
 	}
 	d.offerMu.Lock()
 	if old := d.offerChecks[rec.TicketHash]; old != nil && !old.done {
@@ -148,17 +173,35 @@ func (d *Dispatcher) startOfferInputCheck(ctx context.Context, enq DispatchEnque
 	}
 	d.offerChecks[rec.TicketHash] = c
 	d.offerMu.Unlock()
-	if _, err := enq.Enqueue(ctx, dispatchstream.Outgoing{Message: m, ExpiresAtUnixMilli: answerBy.UnixMilli()}); err != nil {
+	request := func(ctx context.Context) error {
+		_, err := enq.Enqueue(ctx, dispatchstream.Outgoing{Message: m, ExpiresAtUnixMilli: answerBy.UnixMilli()})
+		return err
+	}
+	if attest.required {
+		c.again = request
+	}
+	if attest.inline != nil {
+		c.checking, c.again = true, nil // nothing to read
+	} else if err := request(ctx); err != nil {
 		d.forgetOfferInputCheck(rec.TicketHash, c)
 		d.cfg.Logger.Warn("offer-stage input read not sent; accepting unchecked", "builder", rec.Builder, "ticket", rec.TicketHash.String(), "err", err)
 		return false, nil
 	}
 	stop := d.afterFunc(answerBy.Sub(now), func() {
-		d.finishOfferInputCheck(c, offerInputResult{why: "the input was not read and checked in time"})
+		d.finishOfferInputCheck(c, offerInputResult{why: "the input was not read and checked in time", input: attest.inline})
 	})
+	var stopPending func() bool
+	if attest.required && attest.inline == nil {
+		// Said before answer_by_ms; the wait goes on.
+		stopPending = d.afterFunc(max(attest.answerBy.Add(-inputPendingMargin).Sub(now), 0), func() { d.offerInputPending(c) })
+	}
 	d.offerMu.Lock()
-	c.stop = stop
+	c.stop, c.stopPending = stop, stopPending
 	d.offerMu.Unlock()
+	if attest.inline != nil {
+		d.goOfferInputCheck(c, attest.inline)
+		return true, nil
+	}
 	d.cfg.Logger.Info("offer-stage input read requested", "builder", rec.Builder, "ticket", rec.TicketHash.String(),
 		"input_bytes", rec.InputSizeBytes, "answer_by_ms", answerBy.Sub(now).Milliseconds())
 	return true, nil
@@ -202,29 +245,78 @@ func (d *Dispatcher) offerInputChunk(rec layout.DispatchRecord, r *nexusv1.Dispa
 		input = append(input, c.chunks[i]...)
 	}
 	c.chunks, c.checking = nil, true
-	go d.runOfferInputCheck(c, input)
+	d.goOfferInputCheck(c, input)
 	return nil
+}
+
+// goOfferInputCheck runs runOfferInputCheck on its own goroutine. Run waits for
+// it on shutdown, so it never writes to a closed store.
+func (d *Dispatcher) goOfferInputCheck(c *offerInputCheck, input []byte) {
+	d.inputCommitWG.Add(1)
+	go func() {
+		defer d.inputCommitWG.Done()
+		d.runOfferInputCheck(c, input)
+	}()
 }
 
 // runOfferInputCheck checks the assembled input and answers the offer.
 func (d *Dispatcher) runOfferInputCheck(c *offerInputCheck, input []byte) {
-	if uint64(len(input)) != c.inputSize || sha256.Sum256(input) != c.inputHash {
+	if match := uint64(len(input)) == c.inputSize && sha256.Sum256(input) == c.inputHash; !match && c.attest.on {
+		// Such input has not arrived: the accept does not claim it, and where
+		// one is needed the wait goes on for a serving that matches.
+		if c.attest.required {
+			d.offerMu.Lock()
+			c.chunks, c.count, c.staged, c.checking = map[uint32][]byte{}, 0, 0, false
+			again := c.again
+			c.again = nil
+			d.offerMu.Unlock()
+			if again == nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), offerInputFinishTimeout)
+			defer cancel()
+			if err := again(ctx); err != nil {
+				d.cfg.Logger.Warn("offer-stage input not asked for again", "builder", c.builder, "ticket", c.ticketHash.String(), "err", err)
+			}
+			return
+		}
+		d.finishOfferInputCheck(c, offerInputResult{why: "the input the Builder served does not match the order's input_hash and input_size_bytes"})
+		return
+	} else if !match {
 		// The chunks are the Builder's signed answer to this ticket: input it
 		// cannot serve for the order's own input_hash would not come right
 		// after the accept either.
 		d.finishOfferInputCheck(c, offerInputResult{refusal: "the input the Builder served does not match the order's input_hash and input_size_bytes"})
 		return
 	}
+	if !c.diffusion && dispatch.InlineInputTaskType(c.taskType) {
+		if v := mediaInputRefusal(input); v != nil {
+			d.finishOfferInputCheck(c, offerInputResult{refusal: v.detail, media: v})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), max(c.answerBy.Sub(d.cfg.Now()), 0))
-	err := d.cfg.Diffusion.CheckInput(ctx, c.registration, c.workUnits, c.taskType, c.taskID, input)
+	var err error
+	if c.diffusion {
+		err = d.cfg.Diffusion.CheckInput(ctx, c.registration, c.workUnits, c.taskType, c.taskID, input)
+	}
 	cancel()
+	var held, stored bool
+	if c.attest.on && !IsInputRefusal(err) && !d.cfg.StoreInputBeforeAccept {
+		held = true // sendAccept has it stored behind the accept
+	} else if c.attest.on && !IsInputRefusal(err) {
+		hctx, hcancel := context.WithTimeout(context.Background(), offerInputFinishTimeout)
+		held = d.holdInput(hctx, c.rec, input)
+		hcancel()
+		stored = held
+	}
 	switch {
 	case err == nil:
-		d.finishOfferInputCheck(c, offerInputResult{input: input})
+		d.finishOfferInputCheck(c, offerInputResult{input: input, held: held, stored: stored})
 	case IsInputRefusal(err):
 		d.finishOfferInputCheck(c, offerInputResult{refusal: err.Error()})
 	default:
-		d.finishOfferInputCheck(c, offerInputResult{why: err.Error(), input: input})
+		d.finishOfferInputCheck(c, offerInputResult{why: err.Error(), input: input, held: held, stored: stored})
 	}
 }
 
@@ -241,8 +333,11 @@ func (d *Dispatcher) finishOfferInputCheck(c *offerInputCheck, res offerInputRes
 	if c.stop != nil {
 		c.stop()
 	}
-	if res.refusal == "" {
-		c.input = res.input
+	if c.stopPending != nil {
+		c.stopPending()
+	}
+	if res.refusal == "" && !res.stored && c.attest.inline == nil {
+		c.input = res.input // stored input is started from the store
 	}
 	d.offerMu.Unlock()
 
@@ -260,6 +355,16 @@ func (d *Dispatcher) finishOfferInputCheck(c *offerInputCheck, res offerInputRes
 	}
 	// The accept took the input (sendAccept); whatever is left goes.
 	d.forgetOfferInputCheck(c.ticketHash, c)
+}
+
+// offerInputPending reports an input still missing shortly before answer_by_ms.
+func (d *Dispatcher) offerInputPending(c *offerInputCheck) {
+	d.offerMu.Lock()
+	open := !c.done && d.offerChecks[c.ticketHash] == c
+	d.offerMu.Unlock()
+	if open {
+		d.sendInputPending(c.ticketHash, c.builder, c.ticket.GetTaskId())
+	}
 }
 
 func (d *Dispatcher) answerOfferInputCheck(ctx context.Context, c *offerInputCheck, res offerInputResult, elapsed int64) error {
@@ -281,7 +386,22 @@ func (d *Dispatcher) answerOfferInputCheck(ctx context.Context, c *offerInputChe
 	if res.refusal != "" {
 		d.cfg.Logger.Info("offer-stage input check refused the order input", "builder", rec.Builder, "ticket", rec.TicketHash.String(),
 			"reason", res.refusal, "elapsed_ms", elapsed)
-		err := d.reject(ctx, enq, rec, c.ticket, c.nonce, refuse(reasonInvalid, classDiffusionInputRefused, "%s", res.refusal))
+		v := res.media
+		if v == nil {
+			v = refuse(reasonInvalid, classDiffusionInputRefused, "%s", res.refusal)
+		}
+		err := d.reject(ctx, enq, rec, c.ticket, c.nonce, v)
+		if errors.Is(err, ErrOfferDropped) {
+			return nil
+		}
+		return err
+	}
+	if c.attest.required && !res.held {
+		v := inputNotReceived("the complete order input did not arrive in time")
+		if res.input != nil {
+			v = refuse(reasonNoCapacity, classInputNotStored, "the order input could not be stored")
+		}
+		err := d.reject(ctx, enq, rec, c.ticket, c.nonce, v)
 		if errors.Is(err, ErrOfferDropped) {
 			return nil
 		}
@@ -293,7 +413,11 @@ func (d *Dispatcher) answerOfferInputCheck(ctx context.Context, c *offerInputChe
 	} else {
 		d.cfg.Logger.Info("offer-stage input check passed", "builder", rec.Builder, "ticket", rec.TicketHash.String(), "elapsed_ms", elapsed)
 	}
-	err = d.accept(ctx, enq, rec, c.ticket, c.nonce)
+	if c.attest.inline != nil && !res.held {
+		d.putInlineInput(rec.TicketHash, c.attest.inline)
+		defer d.dropInlineInput(rec.TicketHash)
+	}
+	err = d.accept(ctx, enq, rec, c.ticket, c.nonce, res.held)
 	if errors.Is(err, ErrOfferDropped) {
 		return nil
 	}

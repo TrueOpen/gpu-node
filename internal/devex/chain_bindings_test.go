@@ -31,7 +31,7 @@ func TestChainBindingsMatchReleasedDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72" {
 		t.Fatalf("pinned wire descriptor changed: %s", got)
 	}
 	var set descriptorpb.FileDescriptorSet
@@ -44,11 +44,11 @@ func TestChainBindingsMatchReleasedDescriptor(t *testing.T) {
 		if !strings.HasPrefix(name, "hub/v1/") && !strings.HasPrefix(name, "task/v1/") && !strings.HasPrefix(name, "shared/v1/") && !strings.HasPrefix(name, "nexus/v1/") {
 			continue
 		}
-		// Builder-to-Builder replication (SyncRequest) and the Builder's
-		// shielded relay: Cortex is not a party to either and neither
+		// Builder-to-Builder replication (SyncRequest, audit replicas) and the
+		// Builder's shielded relay: Cortex is not a party to any and neither
 		// ingress.proto nor audit_material.proto imports them, so wiregen
 		// does not generate them.
-		if name == "nexus/v1/builder_sync.proto" || name == "nexus/v1/shield_relay.proto" {
+		if name == "nexus/v1/builder_sync.proto" || name == "nexus/v1/audit_replica.proto" || name == "nexus/v1/shield_relay.proto" {
 			continue
 		}
 		actual, err := protoregistry.GlobalFiles.FindFileByPath(name)

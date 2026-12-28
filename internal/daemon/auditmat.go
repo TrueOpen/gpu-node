@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -43,6 +44,7 @@ type AuditMaterialKeeper interface {
 	V1AuditMaterial(ctx context.Context, taskID []byte) (*taskv1.V1AuditMaterialViewV1, error)
 	CommittedCurrentServiceKey(ctx context.Context, participantType, operatorAddress string) (chainclient.ServiceKeySnapshot, uint64, error)
 	SelectedTaskBuilders(ctx context.Context, taskID string) ([]string, error)
+	TaskBillingAttestation(ctx context.Context, taskID []byte) (*taskv1.QueryTaskBillingAttestationResponse, error)
 }
 
 // auditMaterialChain adapts the Keeper client to auditmat.Chain.
@@ -149,15 +151,24 @@ func (s auditMaterialSource) Bundle(ctx context.Context, task auditmat.TaskRef) 
 			}}, nil
 		}
 	}
-	if !haveRecord {
-		return auditmaterial.Bundle{}, fmt.Errorf("no local infer record for task %x", task.TaskID)
+	var inputHash, ticket layout.StoredHash
+	if haveRecord {
+		tr, err := layout.GetTaskRecord(ctx, s.store, taskHash)
+		if err != nil {
+			return auditmaterial.Bundle{}, err
+		}
+		inputHash, ticket = tr.AcceptedInputHash, rec.DispatchTicketHash
+	} else {
+		// Settled already: an order that was not sampled then can be audited now.
+		var worked layout.WorkedTask
+		taskHash, worked, err = layout.FindWorkedTask(ctx, s.store, hex.EncodeToString(task.TaskID[:]))
+		if err != nil {
+			return auditmaterial.Bundle{}, fmt.Errorf("no local record of task %x: %w", task.TaskID, err)
+		}
+		inputHash, ticket = worked.AcceptedInputHash, worked.DispatchTicketHash
 	}
-	tr, err := layout.GetTaskRecord(ctx, s.store, taskHash)
-	if err != nil {
-		return auditmaterial.Bundle{}, err
-	}
-	scope := codec.Hash(layout.DispatchEvidenceScope(taskHash, rec.DispatchTicketHash))
-	if rec.DispatchTicketHash.IsZero() {
+	scope := codec.Hash(layout.DispatchEvidenceScope(taskHash, ticket))
+	if ticket.IsZero() {
 		scope = codec.Hash(taskHash)
 	}
 	if _, _, err := s.evidence.ReadBundleManifest(evidence.WorkerAnchorBundle(scope)); err == nil {
@@ -167,7 +178,7 @@ func (s auditMaterialSource) Bundle(ctx context.Context, task auditmat.TaskRef) 
 	if err != nil {
 		return auditmaterial.Bundle{}, fmt.Errorf("task input: %w", err)
 	}
-	if codec.HashBytes(input) != codec.Hash(tr.AcceptedInputHash) {
+	if codec.HashBytes(input) != codec.Hash(inputHash) {
 		return auditmaterial.Bundle{}, fmt.Errorf("kept task input does not hash to the accepted input hash")
 	}
 	output, err := s.evidence.ReadTaskKind(ctx, scope, "worker-output")
@@ -285,12 +296,37 @@ func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, t
 		return err
 	}
 	digest := codec.HashWithDomain("TRUEOPEN_C4_MATERIAL_SELF_RESCUE_V1", append(append([]byte(nil), taskID[:]...), m.GetReceipt().GetAuditKeyFingerprint()...))
-	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest})
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest,
+		// The plane advances one task after another and reads the lock again before it sends again.
+		CallerRetries: true})
 	if err != nil {
 		return err
 	}
 	if obs.Rejected {
 		return fmt.Errorf("self-rescue rejected: %s", obs.RejectReason)
+	}
+	return nil
+}
+
+// RegisterAuditMaterial implements auditmat.Rescuer.
+func (r auditMaterialRescuer) RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial) error {
+	tx, addr := r.submitter()
+	if tx == nil || addr == "" {
+		return builderclient.Retryable(errors.New("workload is not active: no service address to register the material"))
+	}
+	m := proto.Clone(msg).(*taskv1.MsgRegisterAuditMaterial)
+	m.SubmitterAddress = addr
+	payload, err := txclient.MarshalDispatchMessage(txclient.MsgRegisterAuditMaterial, m)
+	if err != nil {
+		return err
+	}
+	digest := codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REGISTRATION_V1", append(append([]byte(nil), taskID[:]...), m.GetMaterialBundleHash()...))
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgRegisterAuditMaterial, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest})
+	if err != nil {
+		return err
+	}
+	if obs.Rejected {
+		return fmt.Errorf("registration rejected: %s", obs.RejectReason)
 	}
 	return nil
 }
@@ -311,11 +347,21 @@ type AuditMaterialPlaneConfig struct {
 	LifecycleCap   uint64
 	// KeyListen serves the AuditKeyService over TLS; KeyEndpoint is its
 	// externally reachable https URL. TLSCertFile/TLSKeyFile name the
-	// operator's certificate; both empty keep a self-signed one in KeyDir.
+	// operator's certificate; both empty keep a self-signed one in TLSDir, a
+	// directory that survives a reboot (KeyDir when empty).
 	KeyListen   string
 	KeyEndpoint string
 	TLSCertFile string
 	TLSKeyFile  string
+	TLSDir      string
+	// AllowPrivateHosts accepts a published endpoint with a loopback or
+	// private address (a dev stack, whose Verifiers dial those as well).
+	AllowPrivateHosts bool
+	// DiskDir holds the copy of the key directory that survives a reboot; empty
+	// keeps none. DiskSecret opens it.
+	DiskDir     string
+	DiskSecret  *auditmat.DiskSecret
+	MinFreeDisk uint64
 	// Limits bound the key directory (ramfs).
 	Limits      auditmat.Limits
 	Keeper      AuditMaterialKeeper
@@ -342,6 +388,22 @@ type AuditMaterialPlane struct {
 
 	watch *auditWatch
 	wake  chan struct{}
+	// roomAsked is when the chain was last asked about a held reservation, by
+	// pass; only decideWaitingRoom uses it and roomPass.
+	roomAsked map[[32]byte]uint64
+	roomPass  uint64
+
+	// unreachable: the Verifiers could not fetch from this Worker although the
+	// chain counts on it (checkMaterialEndpoint).
+	unreachable atomic.Bool
+	// notKeptAt is when the material of an order that was not sampled could last
+	// not be kept on disk, 0 once one was (keepUnsampled).
+	notKeptAt    atomic.Int64
+	noDiskMu     sync.Mutex
+	noDiskWarned time.Time
+	// parked is when the chain is asked next about each parked bundle; only
+	// sweepParked uses it.
+	parked map[[32]byte]parkedCheck
 
 	keyAddrMu sync.Mutex
 	keyAddr   string
@@ -356,11 +418,23 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	keys, err := auditmat.OpenKeyStoreWithLimits(cfg.KeyDir, cfg.AllowNoRAMFS, cfg.Limits)
+	var disk *auditmat.DiskCopy
+	if cfg.DiskDir != "" {
+		var err error
+		if disk, err = auditmat.OpenDiskCopy(auditmat.DiskConfig{Dir: cfg.DiskDir, ChainID: cfg.ChainID, Secret: cfg.DiskSecret, MinFreeBytes: cfg.MinFreeDisk, Log: cfg.Logger}); err != nil {
+			cfg.Logger.Error("ALARM: no disk copy of the audit material: it is kept in memory only, which a reboot loses", "dir", cfg.DiskDir, "error", err)
+			disk = nil
+		}
+	}
+	keys, err := auditmat.OpenKeyStoreWithDisk(cfg.KeyDir, cfg.AllowNoRAMFS, cfg.Limits, disk)
 	if err != nil {
 		return nil, err
 	}
-	identity, err := auditmat.LoadKeyServiceTLS(cfg.KeyDir, cfg.KeyEndpoint, cfg.TLSCertFile, cfg.TLSKeyFile)
+	tlsDir := nonEmpty(cfg.TLSDir, cfg.KeyDir)
+	if err := auditmat.MoveKeyServiceTLS(cfg.KeyDir, tlsDir); err != nil {
+		return nil, fmt.Errorf("audit key service TLS: %w", err)
+	}
+	identity, err := auditmat.LoadKeyServiceTLS(tlsDir, cfg.KeyEndpoint, cfg.TLSCertFile, cfg.TLSKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("audit key service TLS: %w", err)
 	}
@@ -382,11 +456,15 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 			"reserved_bytes", u.Reserved, "reservations", u.Reservations)
 	}
 	serviceAddress, _ := cfg.Runtime.WorkloadIdentity()
+	var check func(context.Context, [32]byte, auditmaterial.Key, []byte) error
+	if keeper, ok := cfg.Keeper.(V1VerifyKeeper); ok {
+		check = checkOwnBundle(cfg.ChainID, V1VerifyChain{Keeper: keeper}.Facts)
+	}
 	svc, err := auditmat.New(auditmat.Config{
 		ChainID: cfg.ChainID, WorkerOperator: cfg.Operator, WorkerServiceAddress: nonEmpty(serviceAddress, cfg.Operator),
 		Sign: cfg.Runtime.DispatchSigner(), Keys: keys, HTTP: cfg.UploadHTTP,
 		RescueMarginBlocks: cfg.RescueMargin, LifecycleCapBlocks: cfg.LifecycleCap, Log: cfg.Logger,
-		KeyServiceEndpoint: cfg.KeyEndpoint, KeyServiceCertSHA256: identity.LeafSHA256,
+		KeyServiceEndpoint: cfg.KeyEndpoint, KeyServiceCertSHA256: identity.LeafSHA256, CheckBundle: check,
 	}, auditMaterialChain{keeper: cfg.Keeper}, auditMaterialSource{evidence: cfg.Evidence, store: cfg.Store, diffusion: cfg.Diffusion},
 		auditMaterialBuilders{endpoints: cfg.Endpoints, transport: cfg.Transport, http: cfg.BuilderHTTP},
 		auditMaterialRescuer{submitter: cfg.Runtime.WorkloadSubmitter, feeCap: cfg.Runtime.TxFeeCap()})
@@ -404,14 +482,25 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	room := cfg.Runtime.AuditMaterialRoom()
 	room.Bind(keys)
 	cfg.Diffusion.setMaterialRoom(room)
+	cfg.Diffusion.setMaterialKeeper(p.keepUnsampled)
 	// The sampling and material events of the Keeper poller drive the plane.
 	cfg.Runtime.SetAuditMaterialObserver(p.ObserveEvent)
 	return p, nil
 }
 
-// AdmissionBrake reports a key directory at its admission threshold; the
+// AdmissionBrake reports a key directory at its admission threshold, material that
+// cannot be kept on disk, or a
+// material endpoint that is not published while material_lock_rule 1 is on; the
 // handraise capability gate reads it so the node takes no new orders.
-func (p *AuditMaterialPlane) AdmissionBrake() interface{ AdmissionBrakeActive() bool } { return p.keys }
+func (p *AuditMaterialPlane) AdmissionBrake() interface{ AdmissionBrakeActive() bool } {
+	return planeBrake{p}
+}
+
+type planeBrake struct{ p *AuditMaterialPlane }
+
+func (b planeBrake) AdmissionBrakeActive() bool {
+	return b.p.unreachable.Load() || b.p.materialNotKept(b.p.notKeptAt.Load()) || b.p.keys.AdmissionBrakeActive()
+}
 
 func nonEmpty(a, b string) string {
 	if a != "" {
@@ -428,7 +517,7 @@ func (p *AuditMaterialPlane) advance(ctx context.Context, task auditmat.TaskRef)
 	return status
 }
 
-// ServeKeys serves cortex.v1.AuditKeyService over TLS on cfg.KeyListen until
+// ServeKeys serves cortex.v1.AuditKeyService and WorkerMaterialService over TLS on cfg.KeyListen until
 // ctx ends. The leaf certificate's SHA-256 is what every upload confirmation
 // signs, so a Task Builder pins exactly this certificate.
 func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
@@ -436,9 +525,11 @@ func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
-	server := &auditmat.KeyServer{ChainID: p.cfg.ChainID, WorkerOperator: p.cfg.Operator, Keys: p.keys, Chain: auditMaterialChain{keeper: p.cfg.Keeper}}
+	chain := auditMaterialChain{keeper: p.cfg.Keeper}
 	mux := http.NewServeMux()
-	path, handler := cortexv1connect.NewAuditKeyServiceHandler(server)
+	path, handler := cortexv1connect.NewAuditKeyServiceHandler(auditmat.NewKeyServer(p.cfg.ChainID, p.cfg.Operator, p.keys, chain), connect.WithReadMaxBytes(64<<10))
+	mux.Handle(path, handler)
+	path, handler = cortexv1connect.NewWorkerMaterialServiceHandler(auditmat.NewMaterialServer(p.cfg.ChainID, p.cfg.Operator, p.keys, chain), connect.WithReadMaxBytes(64<<10))
 	mux.Handle(path, handler)
 	listener, err := net.Listen("tcp", p.cfg.KeyListen)
 	if err != nil {
@@ -447,10 +538,10 @@ func (p *AuditMaterialPlane) ServeKeys(ctx context.Context) error {
 	p.keyAddrMu.Lock()
 	p.keyAddr = listener.Addr().String()
 	p.keyAddrMu.Unlock()
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second,
+	srv := &http.Server{Handler: auditmat.WithDeadlines(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{p.tls.Certificate}, MinVersion: tls.VersionTLS12}}
 	done := make(chan error, 1)
-	go func() { done <- srv.ServeTLS(listener, "", "") }()
+	go func() { done <- srv.ServeTLS(auditmat.LimitConns(listener), "", "") }()
 	p.log.Info("audit key service listening (TLS)", "listen", listener.Addr().String(), "endpoint", p.cfg.KeyEndpoint,
 		"tls_leaf_sha256", hex.EncodeToString(p.tls.LeafSHA256[:]))
 	select {

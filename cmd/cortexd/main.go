@@ -102,6 +102,7 @@ type daemonFlags struct {
 	modelMaxConcurrency                 string
 	modelIdleConnTimeoutMS              string
 	nodeRPC                      string
+	nodeGRPC                     string
 	nodeREST                     string
 	keeperAPI                    string
 	keeperPollInterval           string
@@ -174,7 +175,7 @@ func newRootCommand(ctx context.Context, stdout io.Writer) *cobra.Command {
 				"model-endpoint": "model_endpoint", "model-transport": "model_transport",
 				"model-max-concurrency":         "model_max_concurrency",
 				"model-idle-conn-timeout-ms":    "model_idle_conn_timeout_ms",
-				"node-rpc":              "node_rpc", "node-rest": "node_rest", "keeper-api": "keeper_api",
+				"node-rpc":              "node_rpc", "node-rest": "node_rest", "node-grpc": "node_grpc", "keeper-api": "keeper_api",
 				"keeper-poll-interval-ms": "keeper_poll_interval_ms", "keeper-max-lag-blocks": "keeper_max_lag_blocks",
 				"keeper-read-behind-blocks":        "keeper_read_behind_blocks",
 				"keeper-fast-join-lookback-blocks": "keeper_fast_join_lookback_blocks", "task-retry-delay-ms": "task_retry_delay_ms",
@@ -243,6 +244,7 @@ func newRootCommand(ctx context.Context, stdout io.Writer) *cobra.Command {
 	flags.StringVar(&values.modelMaxConcurrency, "model-max-concurrency", "", "concurrent inference requests the model service can hold (required for transport local)")
 	flags.StringVar(&values.modelIdleConnTimeoutMS, "model-idle-conn-timeout-ms", "", "pooled HTTP idle keep-alive timeout to the local model engine in milliseconds (0 uses default 4000ms)")
 	flags.StringVar(&values.nodeRPC, "node-rpc", "", "CometBFT RPC endpoint")
+	flags.StringVar(&values.nodeGRPC, "node-grpc", "", "Cosmos SDK gRPC endpoint (grpcs://host:port) for Keeper state reads; empty keeps them on --node-rpc")
 	flags.StringVar(&values.nodeREST, "node-rest", "", "Cosmos REST endpoint")
 	flags.StringVar(&values.keeperAPI, "keeper-api", "", "deprecated Keeper REST endpoint (ignored for reads)")
 	flags.StringVar(&values.keeperPollInterval, "keeper-poll-interval-ms", "", "Keeper polling interval in milliseconds")
@@ -552,6 +554,13 @@ func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *da
 		if g, ok := rt.IntakeGate().Status(); ok {
 			state.IntakeGate = &observability.IntakeGateState{Accepting: g.Accepting, Changes: g.Changes}
 		}
+		if s := rt.NodeSwitch; s != nil {
+			nodes, changes := s.State()
+			state.ChainNodes = &observability.ChainNodesState{Changes: changes, Failed: s.Failed()}
+			for _, n := range nodes {
+				state.ChainNodes.Nodes = append(state.ChainNodes.Nodes, observability.ChainNodeRow{InUse: n.InUse, Answered: n.Answered, Height: n.Height})
+			}
+		}
 		if n, ok := rt.EngineGenerations(); ok {
 			state.EngineGenerationsInFlight = &n
 		}
@@ -560,6 +569,10 @@ func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *da
 			state.PanelDuties = &observability.PanelDutiesState{Open: p.Open, Max: p.Max, SkippedHandraises: p.SkippedHandraises}
 		}
 		state.ProfileTokenizers, state.VocabularyUnknownIDFallbacks, state.TokenizerWarmupRefusals = profileTokenizerMetrics(rt)
+		if rt.TxSequences != nil {
+			gaveUp := rt.TxSequences.GaveUp()
+			state.SequenceWaitsGivenUp = &gaveUp
+		}
 		if rt.Store != nil && rt.Dispatch != nil {
 			answers, err := layout.DispatchAnswerCounts(ctx, rt.Store)
 			if err != nil {
@@ -736,7 +749,10 @@ func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height
 			if err != nil {
 				return evidence.TaskCleanupStatus{}, err
 			}
-			openChallenge := false
+			openChallenge, err := daemon.AuditMaterialNeeded(ctx, runtime.Dependencies.Keeper, metadata)
+			if err != nil {
+				return evidence.TaskCleanupStatus{}, err
+			}
 			if reader, ok := runtime.Dependencies.Keeper.(interface {
 				TaskChallengeSummary(context.Context, string, string) (chainclient.TaskChallengeSummarySnapshot, error)
 			}); ok && metadata.SessionID != "" && metadata.TaskID != "" {
@@ -744,7 +760,7 @@ func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height
 				if err != nil {
 					return evidence.TaskCleanupStatus{}, err
 				}
-				openChallenge = summary.OpenChallengeCount > 0
+				openChallenge = openChallenge || summary.OpenChallengeCount > 0
 			}
 			return evidence.TaskCleanupStatus{TerminalOrSettled: metadata.TerminalOrSettled, OpenChallenge: openChallenge}, nil
 		},
@@ -805,6 +821,9 @@ func runtimeRunnersWithHealthAndTaskRunner(cfg config.Config, rt *daemon.Runtime
 		return runs
 	}
 	poller := newKeeperPollerWithTaskRunner(cfg, rt, taskRunner)
+	if rt.NodeSwitch != nil {
+		runners = append(runners, rt.NodeSwitch.Run)
+	}
 	if poller != nil {
 		runners = append(runners, poller.Run)
 		if tip := rt.ChainTip; tip != nil {
@@ -1115,6 +1134,7 @@ func newTaskRunnerWithDiffusion(cfg config.Config, rt *daemon.Runtime, diffusion
 			return nil, err
 		}
 		link.Bind(plane)
+		rt.SetTaskSettledObserver(plane.ObserveSettled)
 	}
 	return runner, nil
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/denom"
 	"github.com/TrueOpen/cortex/internal/identity"
 	"github.com/TrueOpen/cortex/internal/imgvid"
+	"github.com/TrueOpen/cortex/internal/tlstrust"
 )
 
 // The three deployment modes sit on two independent axes, which is why there
@@ -746,6 +747,26 @@ type DispatchConfig struct {
 	// refuse such an input INVALID_TICKET, which no one counts, instead of
 	// accepting it and timing out on it.
 	OfferInputCheckOff bool `yaml:"offer_input_check_off"`
+	// UnrecordedDeliveryLimitOff turns off the bound on output sent to a
+	// Builder before the order's record is on chain. On by default: above the
+	// bound an order is still accepted and generated, and its output is sent
+	// once the chain has recorded it.
+	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
+	// IssueHeightToleranceBlocks is how many blocks the issue_height of a
+	// dispatch ticket may be from this node's own height (wire PHASE1_CONTRACT
+	// "Input attestation"). 0 means the default, 50.
+	IssueHeightToleranceBlocks uint64 `yaml:"issue_height_tolerance_blocks"`
+	// InputStoreBeforeAccept stores the order input before an accept that says
+	// input_held (wire PHASE1_CONTRACT "Input attestation"). Off by default:
+	// the accept goes once the input has arrived and matches the order, and the
+	// input is stored behind it, before the inference starts. On, a restart in
+	// between never needs the input from the Builder again, and the accept
+	// waits for the disk.
+	InputStoreBeforeAccept bool `yaml:"input_store_before_accept"`
+	// AttestationAnswerMarginMS is how long before a ticket's answer_by_ms an
+	// accept under input attestation is answered: the time to sign, store and
+	// send it. 0 means the default, 400.
+	AttestationAnswerMarginMS uint64 `yaml:"attestation_answer_margin_ms"`
 	// InlineInputMaxBytes is the largest order input this node takes inline
 	// in a dispatch offer (wire DispatchOfferV1.inline_input), so that a text
 	// order starts without a separate input read. 0, the default, takes
@@ -794,9 +815,11 @@ type DispatchConfig struct {
 	ChainPauseRefreshMS uint64               `yaml:"chain_pause_refresh_ms"`
 	Stream              DispatchStreamConfig `yaml:"stream"`
 	// ReceiptRescueMarginBlocks: blocks before infer_deadline_height an
-	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11).
+	// unaccepted receipt is self-submitted (CD §8.5, S5 Q11). The node uses
+	// at least 20 blocks and the blocks made in 10 seconds.
 	ReceiptRescueMarginBlocks uint64                 `yaml:"receipt_rescue_margin_blocks"`
 	Omission                  DispatchOmissionConfig `yaml:"omission"`
+	DrawChallenge             DrawChallengeConfig    `yaml:"draw_challenge"`
 	AnchorAdmission           AnchorAdmissionConfig  `yaml:"anchor_admission"`
 	IntakeGate                IntakeGateConfig       `yaml:"intake_gate"`
 }
@@ -919,6 +942,29 @@ type DispatchStreamConfig struct {
 type DispatchOmissionConfig struct {
 	RosterGraceBlocks     uint64 `yaml:"roster_grace_blocks"`
 	ChallengeMarginBlocks uint64 `yaml:"challenge_margin_blocks"`
+}
+
+// DrawChallengeConfig switches the check of every order the configured
+// Builders record against the chain's Worker draw. A record that does not
+// follow the draw is challenged with MsgChallengeDispatchDraw, paced by
+// dispatch.omission. Off by default. It needs tx.enabled, tx.shared_sequences
+// and a signing service that knows the message.
+type DrawChallengeConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// MaxPerDay bounds the transactions the check sends in one UTC day, each of
+	// which costs its fee. 0 is DefaultDrawChallengesPerDay.
+	MaxPerDay uint64 `yaml:"max_per_day"`
+}
+
+// DefaultDrawChallengesPerDay is the default dispatch.draw_challenge.max_per_day.
+const DefaultDrawChallengesPerDay = 200
+
+// PerDay is MaxPerDay with its default.
+func (c DrawChallengeConfig) PerDay() uint64 {
+	if c.MaxPerDay == 0 {
+		return DefaultDrawChallengesPerDay
+	}
+	return c.MaxPerDay
 }
 
 // Enabled reports whether this node runs Phase 1 dispatch at all.
@@ -1130,6 +1176,12 @@ func (c *Config) dispatchProblems() []string {
 			problems = append(problems, "dispatch.omission.roster_grace_blocks and dispatch.omission.challenge_margin_blocks are required with tx.enabled (no built-in default)")
 		}
 	}
+	if d.DrawChallenge.Enabled && !c.Tx.Enabled {
+		problems = append(problems, "dispatch.draw_challenge.enabled needs tx.enabled: a draw challenge is a transaction of this node")
+	}
+	if d.DrawChallenge.Enabled && c.Tx.Enabled && !c.Tx.SharedSequences {
+		problems = append(problems, "dispatch.draw_challenge.enabled needs tx.shared_sequences: a challenge must not take the account sequence of a commit or reveal that has a deadline")
+	}
 	if c.Mode == ModeReal {
 		if profiles, err := c.LocalIdentity.ModelProfiles(); err == nil {
 			for _, p := range profiles {
@@ -1325,12 +1377,47 @@ func (m ModelManagementConfig) IdleConnTimeout() time.Duration {
 type NodeConfig struct {
 	RPCEndpoint  string `yaml:"rpc_endpoint"`
 	RESTEndpoint string `yaml:"rest_endpoint"`
+	// GRPCEndpoint, when set, is the node's Cosmos SDK gRPC server
+	// (grpcs://host:port, or grpc://host:port on loopback). Keeper state
+	// reads then go there instead of CometBFT /abci_query and /abci_info,
+	// which share the ABCI lock with block execution on the node; a read that
+	// gets no gRPC answer falls back to rpc_endpoint. Block and event reads
+	// stay on rpc_endpoint. Empty keeps every read on rpc_endpoint.
+	GRPCEndpoint string `yaml:"grpc_endpoint"`
 	// TLS names the chain node's certificate for a node that serves a
 	// self-signed one: either the certificate / CA file or the public key
-	// fingerprint. It applies to every connection to rpc_endpoint and
-	// rest_endpoint, which must then both be https://. Left empty, those
-	// connections verify against the system root CAs.
+	// fingerprint. It applies to every connection to rpc_endpoint,
+	// rest_endpoint and grpc_endpoint, which must then all use TLS. Left
+	// empty, those connections verify against the system root CAs.
 	TLS NodeTLSConfig `yaml:"tls"`
+	// Backups are other nodes of the same chain, in order of preference. With
+	// any set, the node above is left when it stops answering or falls more
+	// than SwitchLagBlocks behind the best of them, and used again once it has
+	// kept up for ReturnAfterMS. One node serves everything at any moment.
+	Backups         []NodeBackupConfig `yaml:"backups"`
+	SwitchLagBlocks uint64             `yaml:"switch_lag_blocks"`
+	ReturnAfterMS   uint64             `yaml:"return_after_ms"`
+}
+
+// NodeBackupConfig is one of node.backups.
+type NodeBackupConfig struct {
+	RPCEndpoint  string        `yaml:"rpc_endpoint"`
+	RESTEndpoint string        `yaml:"rest_endpoint"`
+	GRPCEndpoint string        `yaml:"grpc_endpoint"` // as node.grpc_endpoint; used only when that is set
+	TLS          NodeTLSConfig `yaml:"tls"`
+}
+
+// DefaultSwitchLagBlocks is node.switch_lag_blocks when the file leaves it out.
+// It is well below keeper.max_lag_blocks (20 by default), so that a node that
+// falls behind is left before intake stops.
+const DefaultSwitchLagBlocks = 8
+
+// EffectiveSwitchLagBlocks is node.switch_lag_blocks or its default.
+func (n NodeConfig) EffectiveSwitchLagBlocks() uint64 {
+	if n.SwitchLagBlocks == 0 {
+		return DefaultSwitchLagBlocks
+	}
+	return n.SwitchLagBlocks
 }
 
 // PeerTLSConfig names how cortex trusts a peer that serves a self-signed
@@ -1361,6 +1448,9 @@ func (t PeerTLSConfig) Enabled() bool {
 // made every wait of a Verifier seat run out on a commit that was already in a block.
 const DefaultTxPollAttempts = 300
 
+// MaxTxRebroadcastBlocks bounds tx.rebroadcast_blocks.
+const MaxTxRebroadcastBlocks = 100
+
 type TxConfig struct {
 	Enabled      bool   `yaml:"enabled"`
 	MaxFeeAmount uint64 `yaml:"max_fee_amount"`
@@ -1373,7 +1463,16 @@ type TxConfig struct {
 	// cover how far the configured node can run behind the chain head: the node shows an
 	// included transaction only once it has executed its block.
 	PollAttempts int    `yaml:"poll_attempts"`
-	GasLimit     uint64 `yaml:"gas_limit"`
+	// RebroadcastBlocks is how many blocks a broadcast transaction that is in no block yet is
+	// waited for before the same signed bytes are sent again. Left out or 0, it is 5.
+	RebroadcastBlocks uint64 `yaml:"rebroadcast_blocks"`
+	// SharedSequences lets every path of this process that signs as one account take its sequence
+	// from one place, and have several transactions of the account in flight. Off (the default),
+	// each path reads the account from the node and a seat's transactions go one at a time.
+	// Another process that signs as the same account (cortexctl) is not covered: do not run one
+	// next to the node.
+	SharedSequences bool   `yaml:"shared_sequences"`
+	GasLimit        uint64 `yaml:"gas_limit"`
 	// GasPrice is fee_denom per unit of gas, a plain decimal (e.g. "0.005"): the least price a
 	// transaction pays. Every transaction pays its gas limit (its simulated gas with margin) ×
 	// max(gas_price, the node's minimum-gas-prices read from /cosmos/base/node/v1beta1/config),
@@ -1406,6 +1505,14 @@ func (t TxConfig) GasPriceRat() *big.Rat {
 // retention window is the span the node already keeps a task's data for, and
 // is the recommended value.
 const MinFastJoinLookbackBlocks = 7200
+
+// MinEvidenceRetentionBlocks is the smallest artifacts.minimum_retention_blocks:
+// the largest receipt_pending_blocks, the time a receipt may wait for the
+// recording Builder's check. The material of such a task is asked for only after
+// that wait. A chain halt during the wait adds its blocks to it, up to
+// outage_extension_max_blocks (14,400 recommended): 57,600 in all, which the
+// recommended retention covers.
+const MinEvidenceRetentionBlocks = 43200
 
 // DefaultSupportCheckIntervalMS is keeper.support_check_interval_ms when the
 // file leaves it out.
@@ -1907,6 +2014,7 @@ var deploymentEnvironment = map[string]string{
 	"CORTEX_MODEL_IDLE_CONN_TIMEOUT_MS":              "model_idle_conn_timeout_ms",
 	"CORTEX_NODE_RPC":                           "node_rpc",
 	"CORTEX_NODE_REST":                          "node_rest",
+	"CORTEX_NODE_GRPC":                          "node_grpc",
 	"CORTEX_KEEPER_API":                         "keeper_api",
 	"CORTEX_KEEPER_POLL_INTERVAL_MS":            "keeper_poll_interval_ms",
 	"CORTEX_KEEPER_MAX_LAG_BLOCKS":              "keeper_max_lag_blocks",
@@ -1996,6 +2104,8 @@ func setDeploymentValue(cfg *Config, key, value string) error {
 		cfg.Node.RPCEndpoint = value
 	case "node_rest":
 		cfg.Node.RESTEndpoint = value
+	case "node_grpc":
+		cfg.Node.GRPCEndpoint = value
 	case "keeper_api":
 		cfg.Keeper.APIURL = value
 	case "keeper_poll_interval_ms":
@@ -2382,6 +2492,9 @@ func (c *Config) Validate() error {
 	if c.Artifacts.MinimumRetentionBlocks == 0 {
 		c.Artifacts.MinimumRetentionBlocks = 100800
 	}
+	if c.Artifacts.MinimumRetentionBlocks < MinEvidenceRetentionBlocks {
+		problems = append(problems, fmt.Sprintf("artifacts.minimum_retention_blocks must be at least %d", MinEvidenceRetentionBlocks))
+	}
 	if c.Keeper.SupportCheckIntervalMS > DefaultSupportCheckIntervalMS {
 		problems = append(problems, fmt.Sprintf("keeper.support_check_interval_ms must be at most %d", DefaultSupportCheckIntervalMS))
 	}
@@ -2414,6 +2527,7 @@ func (c *Config) Validate() error {
 		problems = append(problems, fmt.Sprintf("model_management.anchor_seed_rule must be empty or %q", AnchorSeedRuleV2))
 	}
 	problems = append(problems, c.nodeTLSProblems()...)
+	problems = append(problems, c.nodeGRPCProblems()...)
 	if modelTransport == "local" && c.ModelManagement.MaxConcurrency == 0 {
 		problems = append(problems, "model_management.max_concurrency must be greater than zero for transport local")
 	}
@@ -2522,6 +2636,9 @@ func (c *Config) Validate() error {
 			}
 			if c.Tx.PollAttempts <= 0 {
 				problems = append(problems, "tx.poll_attempts must be above 0 (leave it out for the default)")
+			}
+			if c.Tx.RebroadcastBlocks > MaxTxRebroadcastBlocks {
+				problems = append(problems, fmt.Sprintf("tx.rebroadcast_blocks must be at most %d: past that a lost transaction can miss its window", MaxTxRebroadcastBlocks))
 			}
 		}
 		// Narrowed from "the whole feature is frozen" to "the deadline-risk
@@ -2715,10 +2832,10 @@ func (t PeerTLSConfig) validate(field string) error {
 // configured node.tls is never silently unused because an endpoint is
 // plaintext.
 func (c *Config) nodeTLSProblems() []string {
+	problems := c.nodeBackupProblems()
 	if !c.Node.TLS.Enabled() {
-		return nil
+		return problems
 	}
-	var problems []string
 	if err := c.Node.TLS.validate("node.tls"); err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -2733,6 +2850,59 @@ func (c *Config) nodeTLSProblems() []string {
 	return problems
 }
 
+// nodeGRPCProblems checks the shape of node.grpc_endpoint in every mode.
+func (c *Config) nodeGRPCProblems() []string {
+	return grpcEndpointProblems("node", c.Node.GRPCEndpoint, c.Node.TLS)
+}
+
+// grpcEndpointProblems checks field's grpc_endpoint and that its tls is used.
+func grpcEndpointProblems(field, value string, tls NodeTLSConfig) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	useTLS, _, err := tlstrust.GRPCEndpoint(value)
+	if err != nil {
+		return []string{field + ".grpc_endpoint: " + err.Error()}
+	}
+	if tls.Enabled() && !useTLS {
+		return []string{fmt.Sprintf("%s.tls is set but %s.grpc_endpoint %q is plaintext: use grpcs://", field, field, value)}
+	}
+	return nil
+}
+
+// nodeBackupProblems checks node.backups in every mode.
+func (c *Config) nodeBackupProblems() []string {
+	var problems []string
+	seen := map[string]string{strings.TrimRight(strings.TrimSpace(c.Node.RPCEndpoint), "/"): "node.rpc_endpoint"}
+	for i, b := range c.Node.Backups {
+		field := fmt.Sprintf("node.backups[%d]", i)
+		if b.TLS.Enabled() {
+			if err := b.TLS.validate(field + ".tls"); err != nil {
+				problems = append(problems, err.Error())
+			}
+		}
+		for _, e := range []struct{ name, value string }{{".rpc_endpoint", b.RPCEndpoint}, {".rest_endpoint", b.RESTEndpoint}} {
+			value := strings.TrimSpace(e.value)
+			if value == "" {
+				problems = append(problems, field+e.name+" is required")
+			} else if b.TLS.Enabled() && !strings.HasPrefix(strings.ToLower(value), "https://") {
+				problems = append(problems, fmt.Sprintf("%s.tls is set but %s%s %q is not https://", field, field, e.name, value))
+			}
+		}
+		problems = append(problems, grpcEndpointProblems(field, b.GRPCEndpoint, b.TLS)...)
+		if strings.TrimSpace(b.GRPCEndpoint) != "" && strings.TrimSpace(c.Node.GRPCEndpoint) == "" {
+			problems = append(problems, field+".grpc_endpoint is set but node.grpc_endpoint is not")
+		}
+		rpc := strings.TrimRight(strings.TrimSpace(b.RPCEndpoint), "/")
+		if other, ok := seen[rpc]; ok && rpc != "" {
+			problems = append(problems, fmt.Sprintf("%s.rpc_endpoint repeats %s", field, other))
+		}
+		seen[rpc] = field + ".rpc_endpoint"
+	}
+	return problems
+}
+
 // realModeTransportProblems is the deployment security baseline's transport check
 // in real mode:
 //   - a non-loopback node.rpc_endpoint / rest_endpoint must be https://;
@@ -2743,11 +2913,27 @@ func (c *Config) nodeTLSProblems() []string {
 // and is allowed.
 func (c *Config) realModeTransportProblems(modelTransport string) []string {
 	var problems []string
-	for _, endpoint := range []struct{ field, value string }{
+	endpoints := []struct{ field, value string }{
 		{"node.rpc_endpoint", c.Node.RPCEndpoint}, {"node.rest_endpoint", c.Node.RESTEndpoint},
-	} {
+	}
+	for i, b := range c.Node.Backups {
+		endpoints = append(endpoints,
+			struct{ field, value string }{fmt.Sprintf("node.backups[%d].rpc_endpoint", i), b.RPCEndpoint},
+			struct{ field, value string }{fmt.Sprintf("node.backups[%d].rest_endpoint", i), b.RESTEndpoint})
+	}
+	for _, endpoint := range endpoints {
 		if err := requireHTTPSUnlessLoopback(endpoint.field, endpoint.value); err != nil {
 			problems = append(problems, err.Error())
+		}
+	}
+	grpcEndpoints := []struct{ field, value string }{{"node.grpc_endpoint", c.Node.GRPCEndpoint}}
+	for i, b := range c.Node.Backups {
+		grpcEndpoints = append(grpcEndpoints, struct{ field, value string }{fmt.Sprintf("node.backups[%d].grpc_endpoint", i), b.GRPCEndpoint})
+	}
+	for _, e := range grpcEndpoints {
+		value := strings.TrimSpace(e.value)
+		if useTLS, _, err := tlstrust.GRPCEndpoint(value); value != "" && err == nil && !useTLS && !isLoopbackEndpoint(value) {
+			problems = append(problems, fmt.Sprintf("%s %q must use grpcs:// in real mode unless it is a loopback address", e.field, value))
 		}
 	}
 	if modelTransport == "grpc" && !c.ModelManagement.TLS.Enabled() && !isLoopbackEndpoint(c.ModelManagement.Endpoint) {

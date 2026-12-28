@@ -137,3 +137,23 @@ func TestOmissionAndRosterReportPayloads(t *testing.T) {
 		t.Fatal("a report needs its reporter")
 	}
 }
+
+func TestDrawChallengePayload(t *testing.T) {
+	roster := &taskv1.DispatchRosterV1{TaskId: bytes.Repeat([]byte{3}, 32)}
+	m := &taskv1.MsgChallengeDispatchDraw{TaskId: bytes.Repeat([]byte{3}, 32), ChallengerAddress: "trueopen1service", Roster: roster}
+	payload, err := MarshalDispatchMessage(MsgChallengeDispatchDraw, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRequest(Request{TaskID: "t", Kind: MsgChallengeDispatchDraw, Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	m.DispatchRound = 1
+	if _, err := MarshalDispatchMessage(MsgChallengeDispatchDraw, m); err == nil {
+		t.Fatal("round != 0 needs first_round_roster")
+	}
+	m.DispatchRound, m.Roster = 0, nil
+	if _, err := MarshalDispatchMessage(MsgChallengeDispatchDraw, m); err == nil {
+		t.Fatal("a draw challenge needs the roster")
+	}
+}

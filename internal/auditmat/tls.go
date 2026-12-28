@@ -26,12 +26,42 @@ import (
 type KeyServiceTLS struct {
 	Certificate tls.Certificate
 	LeafSHA256  [32]byte
+	// SPKISHA256 is the SHA-256 of the certificate's SubjectPublicKeyInfo
+	// (DER): the tls_pubkey_hash of this Worker's material endpoint in its
+	// service descriptor.
+	SPKISHA256 [32]byte
 }
 
 // keyServiceTLSDir holds the self-signed identity inside the key directory
 // (ramfs): it lives exactly as long as the keys it protects. The name is not
 // a task directory, so the key store never lists or counts it.
 const keyServiceTLSDir = ".tls"
+
+// MoveKeyServiceTLS copies the self-signed identity kept in keyDir to dir,
+// unless dir has one. The service descriptor pins the public key, so it is kept
+// on disk: the ramfs loses it with a reboot.
+func MoveKeyServiceTLS(keyDir, dir string) error {
+	to, from := filepath.Join(dir, keyServiceTLSDir), filepath.Join(keyDir, keyServiceTLSDir)
+	if _, err := os.Stat(filepath.Join(to, "key.pem")); err == nil || filepath.Clean(to) == filepath.Clean(from) {
+		return nil
+	}
+	if _, err := tls.LoadX509KeyPair(filepath.Join(from, "cert.pem"), filepath.Join(from, "key.pem")); err != nil {
+		return nil // nothing usable to keep
+	}
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		data, err := os.ReadFile(filepath.Join(from, name))
+		if err != nil {
+			return err
+		}
+		if err := writeReplace(filepath.Join(to, name), data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // selfSignedValidity is long on purpose: the certificate is pinned by hash,
 // not checked against a CA, and it is regenerated whenever the ramfs is lost.
@@ -54,7 +84,8 @@ func ParseKeyServiceEndpoint(endpoint string) (string, error) {
 // keyFile it loads the operator's certificate. Otherwise it uses the
 // self-signed certificate kept (0600, in a 0700 directory) in the key
 // directory, creating one for the endpoint's host when none exists or the one
-// there does not name that host.
+// there does not name that host. A new certificate keeps the private key that
+// is there, so a pinned public key stays valid.
 func LoadKeyServiceTLS(keyDir, endpoint, certFile, keyFile string) (KeyServiceTLS, error) {
 	host, err := ParseKeyServiceEndpoint(endpoint)
 	if err != nil {
@@ -84,7 +115,7 @@ func LoadKeyServiceTLS(keyDir, endpoint, certFile, keyFile string) (KeyServiceTL
 			return keyServiceTLS(cert)
 		}
 	}
-	certPEM, keyPEM, err := selfSigned(host)
+	certPEM, keyPEM, err := selfSigned(host, readECKey(keyPath))
 	if err != nil {
 		return KeyServiceTLS{}, err
 	}
@@ -105,13 +136,35 @@ func keyServiceTLS(cert tls.Certificate) (KeyServiceTLS, error) {
 	if len(cert.Certificate) == 0 {
 		return KeyServiceTLS{}, errors.New("key service TLS certificate is empty")
 	}
-	return KeyServiceTLS{Certificate: cert, LeafSHA256: sha256.Sum256(cert.Certificate[0])}, nil
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return KeyServiceTLS{}, fmt.Errorf("key service TLS certificate: %w", err)
+	}
+	return KeyServiceTLS{Certificate: cert, LeafSHA256: sha256.Sum256(cert.Certificate[0]), SPKISHA256: sha256.Sum256(leaf.RawSubjectPublicKeyInfo)}, nil
 }
 
-func selfSigned(host string) (certPEM, keyPEM []byte, err error) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// readECKey is the private key in path, or nil.
+func readECKey(path string) *ecdsa.PrivateKey {
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, err
+		return nil
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return nil
+	}
+	key, err := x509.ParseECPrivateKey(block.Bytes)
+	if err != nil {
+		return nil
+	}
+	return key
+}
+
+func selfSigned(host string, priv *ecdsa.PrivateKey) (certPEM, keyPEM []byte, err error) {
+	if priv == nil {
+		if priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
+			return nil, nil, err
+		}
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {

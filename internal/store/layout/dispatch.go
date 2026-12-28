@@ -196,6 +196,10 @@ type DispatchRecord struct {
 	InputChunksReceived uint32 `json:"input_chunks_received,omitempty"`
 	InputStagedBytes    uint64 `json:"input_staged_bytes,omitempty"`
 	InputCommitted      bool   `json:"input_committed,omitempty"`
+	// InputHeld: the complete input had arrived and matched the order before
+	// the accept was signed, and the accept says so (input_held). Written with
+	// the accept. It does not say that the input is in the evidence store.
+	InputHeld bool `json:"input_held,omitempty"`
 
 	Revoke []byte `json:"revoke,omitempty"`
 
@@ -234,6 +238,10 @@ type DispatchRecord struct {
 	// the ticket when it accepted it (D9): a restart counts an accepted, unrecorded ticket against
 	// the bond again from it. Empty on records written before D9.
 	LiabilityNeed string `json:"liability_need,omitempty"`
+	// DeliverAfterRecord: the order was accepted above the bound on output
+	// delivered ahead of the record, so nothing of its output leaves this node
+	// until the chain has recorded it. Decided once, at the accept.
+	DeliverAfterRecord bool `json:"deliver_after_record,omitempty"`
 	// GCFromHeight anchors retention of a record without ClaimFromHeight (a
 	// revoke tombstone): the height the GC first saw it at. Write-once.
 	GCFromHeight uint64 `json:"gc_from_height,omitempty"`
@@ -275,6 +283,7 @@ type DispatchOpenEntry struct {
 	InputRequestedAtUnixMs int64         `json:"input_requested_at_unix_ms,omitempty"`
 	ClaimFromHeight        uint64        `json:"claim_from_height,omitempty"`
 	InferDeadlineHeight    uint64        `json:"infer_deadline_height,omitempty"`
+	InputHeld              bool          `json:"input_held,omitempty"`
 }
 
 func putDispatch(b *store.Batch, rec DispatchRecord) error {
@@ -287,7 +296,7 @@ func putDispatch(b *store.Batch, rec DispatchRecord) error {
 			State: rec.State, Builder: rec.Builder, AcceptDeadlineUnixMs: rec.AcceptDeadlineUnixMs, AcceptSeq: rec.AcceptSeq,
 			AcceptEnqueuing: rec.AcceptEnqueuing, InputRequestSeq: rec.InputRequestSeq,
 			InputRequestedAtUnixMs: rec.InputRequestedAtUnixMs, ClaimFromHeight: rec.ClaimFromHeight,
-			InferDeadlineHeight: rec.InferDeadlineHeight,
+			InferDeadlineHeight: rec.InferDeadlineHeight, InputHeld: rec.InputHeld,
 		})
 	} else {
 		err = b.Delete(DispatchOpenKey(rec.TicketHash))
@@ -333,6 +342,9 @@ func checkDispatchUpdate(cur, next DispatchRecord) error {
 		if len(f.cur) > 0 && !bytes.Equal(f.cur, f.next) {
 			return fmt.Errorf("%w: dispatch %s is write-once", ErrConflict, f.name)
 		}
+	}
+	if len(cur.Accept) > 0 && next.InputHeld != cur.InputHeld {
+		return fmt.Errorf("%w: dispatch input_held is written with the accept", ErrConflict)
 	}
 	if !cur.AcceptDigest.IsZero() && next.AcceptDigest != cur.AcceptDigest {
 		return fmt.Errorf("%w: dispatch accept digest is write-once", ErrConflict)
