@@ -95,6 +95,11 @@ type MetadataStore interface {
 	MergeEvidence(context.Context, codec.Hash, func(layout.Evidence, bool) (layout.Evidence, error)) (layout.Evidence, error)
 	DeleteEvidence(context.Context, codec.Hash) error
 	CleanupEvidence(context.Context, codec.Hash) error
+	// WithSharedArtifactLock is held by a publication. Publications of
+	// different objects run side by side: lockPublication keeps one object to
+	// one writer, and the index merge is one batch.
+	WithSharedArtifactLock(func() error) error
+	// WithArtifactLock is held by whatever retires or deletes objects.
 	WithArtifactLock(func() error) error
 	ListEvidenceChallenges(context.Context, codec.Hash) ([]string, error)
 }
@@ -240,7 +245,7 @@ func (s *Store) Write(ctx context.Context, req WriteRequest) (Ref, error) {
 	// names bytes which were never published would make a restart report
 	// ErrEvidenceUnavailable for work that simply had not happened yet.
 	artifact := layout.EvidenceArtifact{Kind: layout.ArtifactKind(req.Kind), Digest: layout.StoredHash(digest), Size: uint64(size)}
-	err := s.index.WithArtifactLock(func() error {
+	err := s.index.WithSharedArtifactLock(func() error {
 		if err := publish(); err != nil {
 			return err
 		}
@@ -446,7 +451,7 @@ func (s *Store) WriteBatch(ctx context.Context, reqs []WriteRequest) ([]Ref, err
 		return refs, nil
 	}
 
-	err := s.index.WithArtifactLock(func() error {
+	err := s.index.WithSharedArtifactLock(func() error {
 		if err := publishBatch(); err != nil {
 			return err
 		}

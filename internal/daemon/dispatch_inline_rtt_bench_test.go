@@ -139,6 +139,7 @@ type latencyBuilderServer struct {
 	nexusv1connect.UnimplementedIngressAPIHandler
 	srv         *httptest.Server
 	oneWayNanos atomic.Int64
+	attests     atomic.Bool // the streams declare input attestation
 
 	mu    sync.Mutex
 	conns map[string]chan *latencyConn
@@ -223,6 +224,9 @@ func waitUntil(ctx context.Context, target time.Time) bool {
 }
 
 func (s *latencyBuilderServer) DispatchStream(ctx context.Context, st *connect.BidiStream[nexusv1.DispatchStreamRequest, nexusv1.DispatchStreamResponse]) error {
+	if s.attests.Load() {
+		st.ResponseHeader().Set(dispatch.InputAttestationCapabilityHeader, dispatch.InputAttestationCapabilityValue)
+	}
 	first, err := st.Receive()
 	if err != nil {
 		return err
@@ -490,7 +494,7 @@ type benchWorkerNode struct {
 // startBenchWorkerNode starts a real Cortex dispatch plane (stream session,
 // Dispatcher, task runner over a real store) that reaches the Builder test
 // server at url; inlineMax is its dispatch.inline_input_max_bytes.
-func startBenchWorkerNode(t *testing.T, srv *latencyBuilderServer, url string, inlineMax uint64) *benchWorkerNode {
+func startBenchWorkerNode(t *testing.T, srv *latencyBuilderServer, url string, inlineMax uint64, opts ...func(*DispatchPlaneConfig)) *benchWorkerNode {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	st, err := store.Open(ctx, t.TempDir())
@@ -534,7 +538,7 @@ func startBenchWorkerNode(t *testing.T, srv *latencyBuilderServer, url string, i
 		PollInterval: 1 * time.Millisecond, DispatchWaitInterval: 1 * time.Millisecond,
 		MaxConcurrency: 32, LocalWorkerAddress: hrCortex, ChainID: dpChainID,
 	})
-	plane, err := NewDispatchPlane(ctx, DispatchPlaneConfig{
+	pc := DispatchPlaneConfig{
 		Streams: streams, Runner: runner, Evidence: ev, Store: st,
 		ChainID: dpChainID, Operator: hrCortex, FeeDenom: dpFeeDenom, Profiles: hrProfileRefs(),
 		Dispatch: config.DispatchConfig{
@@ -548,7 +552,11 @@ func startBenchWorkerNode(t *testing.T, srv *latencyBuilderServer, url string, i
 		Submitter:      func() (txclient.Client, string) { return tx, e2eServiceAddress },
 		HandraiseChain: hc, DispatchChain: dc, VerifierChain: hc,
 		EvalEvery: 5 * time.Millisecond, SweepEvery: 50 * time.Millisecond,
-	})
+	}
+	for _, opt := range opts {
+		opt(&pc)
+	}
+	plane, err := NewDispatchPlane(ctx, pc)
 	if err != nil {
 		t.Fatal(err)
 	}

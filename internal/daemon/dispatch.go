@@ -102,6 +102,7 @@ var _ DispatchEnqueuer = (*dispatchstream.Session)(nil)
 // §5.1). *evidence.Store satisfies it.
 type DispatchInputSink interface {
 	Write(context.Context, evidence.WriteRequest) (evidence.Ref, error)
+	ReadTaskKind(ctx context.Context, taskHash codec.Hash, kind string) ([]byte, error)
 }
 
 var _ DispatchInputSink = (*evidence.Store)(nil)
@@ -110,6 +111,9 @@ var _ DispatchInputSink = (*evidence.Store)(nil)
 // *evidence.Store satisfies it.
 type DispatchEvidenceDropper interface {
 	DropNamespace(context.Context, codec.Hash) error
+	HasNamespace(codec.Hash) (bool, error)
+	DropInput(context.Context, codec.Hash) (bool, error)
+	SweepTrash(ctx context.Context, grace time.Duration) (int, error)
 }
 
 var _ DispatchEvidenceDropper = (*evidence.Store)(nil)
@@ -190,6 +194,9 @@ type DispatcherConfig struct {
 	// Evidence retires the evidence scope of a never-recorded ticket at GC
 	// (S6). Nil: store rows only.
 	Evidence DispatchEvidenceDropper
+	// TrashGrace is how long a retired evidence directory stays on disk before
+	// GC deletes it (artifacts.sweep_grace_period).
+	TrashGrace time.Duration
 	// ClaimRetryBlocks spaces compensation claim re-submissions (default 5),
 	// ClaimRecheckBlocks re-reads of a pending claim past its rebuttal
 	// deadline (default 10), GCEveryBlocks GC passes (default 10). Local
@@ -249,6 +256,18 @@ type DispatcherConfig struct {
 	// check: the check is given up (and the offer accepted as before) when
 	// it has not finished by then. Default 300 ms.
 	OfferInputAnswerMargin time.Duration
+	// StoreInputBeforeAccept stores the order input before an accept that says
+	// input_held. Off, the accept goes once the input is checked, and the input
+	// is stored behind it, before the inference starts.
+	StoreInputBeforeAccept bool
+	// AttestationAnswerMargin is how long before a ticket's answer_by_ms, and
+	// before the accept deadline, an accept under input attestation is
+	// answered with what is stored by then: the time to sign, store and send
+	// it. Default 400 ms.
+	AttestationAnswerMargin time.Duration
+	// IssueHeightTolerance is how many blocks a ticket's issue_height may be
+	// from the height the offer is evaluated at. Default 50.
+	IssueHeightTolerance uint64
 }
 
 // Dispatcher answers DispatchOfferV1, DispatchRevokeV1 and
@@ -263,6 +282,8 @@ type Dispatcher struct {
 	// head is the newest committed height RunWarm read; it judges whether the
 	// held read-ahead height is fresh enough to answer an offer at.
 	head atomic.Uint64
+	// attestation is the input attestation schedule last read.
+	attestation atomic.Pointer[attestationSchedule]
 
 	// work serialises the store-side state machine: offer answers, revokes,
 	// input responses and sweeps. It is a semaphore so a waiter gives up with
@@ -286,7 +307,8 @@ type Dispatcher struct {
 	// pass; recoveryDue holds the Builders whose once-per-process gap
 	// recovery is still owed (nil: not planned yet); conflictAlerted the tickets whose winner conflict was
 	// alerted; claimTxWarned the one warning for claims without a Tx client;
-	// gcAt and gcCursor pace and resume the GC.
+	// gcAt and gcCursor pace and resume the GC; gcReads and gcReadTime are the
+	// chain reads of the running pass (work lock).
 	settledAt       uint64
 	recoveryDue     map[string]bool
 	conflictAlerted map[layout.StoredHash]bool
@@ -298,6 +320,8 @@ type Dispatcher struct {
 	// lock.
 	blocks             blockClock
 	rescueMarginLogged uint64
+	gcReads         int
+	gcReadTime      time.Duration
 	// liab holds the task liability of accepted tickets the chain has not recorded yet (D9).
 	liab *acceptedLiabilities
 	// unrecorded bounds the output delivered ahead of the record; nil when off.
@@ -327,6 +351,9 @@ type Dispatcher struct {
 	// and a redelivered offer leave them alone. inputCommitWG counts them.
 	inputCommits  map[layout.StoredHash]struct{}
 	inputCommitWG sync.WaitGroup
+	// trashSweeping is set while a trash sweep of GC runs; trashWG counts it.
+	trashSweeping atomic.Bool
+	trashWG       sync.WaitGroup
 	// beforeInputCommitLock, when set (tests), runs in commitInlineInputAsync
 	// after the input is published and before the work lock is taken.
 	beforeInputCommitLock func()
@@ -393,6 +420,12 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if cfg.OfferInputAnswerMargin <= 0 {
 		cfg.OfferInputAnswerMargin = defaultOfferInputAnswerMargin
+	}
+	if cfg.AttestationAnswerMargin <= 0 {
+		cfg.AttestationAnswerMargin = defaultAttestationAnswerMargin
+	}
+	if cfg.IssueHeightTolerance == 0 {
+		cfg.IssueHeightTolerance = defaultIssueHeightTolerance
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

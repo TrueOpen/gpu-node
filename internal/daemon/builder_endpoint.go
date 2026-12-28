@@ -115,6 +115,10 @@ func (r receivingBuilders) RefreshReceivingBuilder(
 // selection reader there is nothing to fall back to that would be correct --
 // answering with the one assigned Builder would claim a complete list while
 // returning a subset -- so the resolver refuses instead.
+//
+// A member whose service key the chain records as revoked is left out: it can
+// neither authenticate nor confirm what it is sent. Every other failure still
+// refuses the whole list.
 func (r receivingBuilders) ResolveReceivingBuilders(
 	ctx context.Context,
 	task worker.ReceivingBuilderRef,
@@ -160,12 +164,19 @@ func (r receivingBuilders) resolveAll(
 		})
 	}
 	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
+	usable := make([]worker.BuilderEndpoint, 0, len(endpoints))
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			usable = append(usable, endpoints[i])
+		case !errors.Is(err, builderdirectory.ErrServiceKeyRevoked):
 			return nil, err
 		}
 	}
-	return endpoints, nil
+	if len(usable) == 0 {
+		return nil, fmt.Errorf("task %s/%s has no Task Builder with an active service key: %w", task.SessionID, task.TaskID, errors.Join(errs...))
+	}
+	return usable, nil
 }
 
 func (r receivingBuilders) resolve(
