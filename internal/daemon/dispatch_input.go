@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
@@ -178,22 +179,67 @@ func (d *Dispatcher) inputCommitInFlight(ticket layout.StoredHash) bool {
 	return ok
 }
 
+// afterUnlock holds what a HandleOffer runs once it has released the work lock.
+type afterUnlock struct {
+	mu     sync.Mutex
+	closed bool
+	fns    []func()
+}
+
+type afterUnlockKey struct{}
+
+func withAfterUnlock(ctx context.Context) (context.Context, *afterUnlock) {
+	a := &afterUnlock{}
+	return context.WithValue(ctx, afterUnlockKey{}, a), a
+}
+
+// run runs what was added, in order; nothing can be added afterwards.
+func (a *afterUnlock) run() {
+	a.mu.Lock()
+	fns := a.fns
+	a.fns, a.closed = nil, true
+	a.mu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+// runAfterUnlock leaves fn to the HandleOffer ctx belongs to. It reports false,
+// and does nothing, when there is none or it has already returned.
+func runAfterUnlock(ctx context.Context, fn func()) bool {
+	a, _ := ctx.Value(afterUnlockKey{}).(*afterUnlock)
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return false
+	}
+	a.fns = append(a.fns, fn)
+	return true
+}
+
 // commitInlineInputAsync commits the inline input of rec, whose accept is on
-// the stream (acceptOnTheWire), on its own goroutine, so the stream loop goes
-// on to the next frame. The input's files are written without the work lock
+// the stream (acceptOnTheWire), without the caller's work lock. Within a
+// HandleOffer that is on the stream loop, right after the lock is released: on
+// its own goroutine the commit competes with what the loop does next for the
+// lock and the disk, and the inference starts later. With
+// AsyncInlineInputCommit, or from any other caller, it is on its own goroutine,
+// so that the caller goes on. The input's files are written without the work lock
 // (idempotent); then, under the work lock, the record is read again and the
 // inference is started only if the ticket is still answered by this accept and
 // the input not yet committed or requested -- a revoke, supersede or release
 // that came in between wins. A failure falls back to asking the Builder for
 // the input, as the synchronous path does. While it runs, the sweep and a
 // redelivered offer leave the ticket alone (inputCommitInFlight).
-func (d *Dispatcher) commitInlineInputAsync(enq DispatchEnqueuer, rec layout.DispatchRecord, input []byte) {
+func (d *Dispatcher) commitInlineInputAsync(ctx context.Context, enq DispatchEnqueuer, rec layout.DispatchRecord, input []byte) {
 	ticket := rec.TicketHash
 	d.offerMu.Lock()
 	d.inputCommits[ticket] = struct{}{}
 	d.offerMu.Unlock()
 	d.inputCommitWG.Add(1)
-	go func() {
+	commit := func() {
 		defer d.inputCommitWG.Done()
 		defer func() {
 			d.offerMu.Lock()
@@ -202,15 +248,21 @@ func (d *Dispatcher) commitInlineInputAsync(enq DispatchEnqueuer, rec layout.Dis
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), inlineInputCommitTimeout)
 		defer cancel()
+		// As in HandleOffer, the store writes share one WAL sync:
+		// StartDispatchedInfer syncs before it wakes the runner, and the exit
+		// sync covers InputCommitted. The input's files keep their own syncs.
+		ctx = store.WithDeferredSync(ctx)
 		pubErr := d.publishInput(ctx, rec, input)
 		if d.beforeInputCommitLock != nil {
 			d.beforeInputCommitLock()
 		}
 		if err := d.lock(ctx); err != nil {
 			d.cfg.Logger.Warn("inline input not committed: no work lock", "ticket", ticket.String(), "err", err)
+			d.syncInputCommit(ticket)
 			return
 		}
 		defer d.unlock()
+		defer d.syncInputCommit(ticket)
 		cur, err := layout.GetDispatchRecord(ctx, d.cfg.Store, ticket)
 		if err != nil {
 			d.cfg.Logger.Warn("inline input not committed: dispatch record unreadable; the sweep asks for the input", "ticket", ticket.String(), "err", err)
@@ -235,7 +287,18 @@ func (d *Dispatcher) commitInlineInputAsync(enq DispatchEnqueuer, rec layout.Dis
 		if rerr := d.requestInput(ctx, enq, cur, d.cfg.Now().Add(d.cfg.InputRequestTTL)); rerr != nil {
 			d.cfg.Logger.Warn("input request after a failed inline commit not sent; the sweep asks again", "ticket", ticket.String(), "err", rerr)
 		}
-	}()
+	}
+	if d.cfg.AsyncInlineInputCommit || !runAfterUnlock(ctx, commit) {
+		go commit()
+	}
+}
+
+// syncInputCommit makes the writes of a commit, and those HandleOffer left to
+// it, durable.
+func (d *Dispatcher) syncInputCommit(ticket layout.StoredHash) {
+	if err := d.cfg.Store.SyncWAL(context.Background()); err != nil {
+		d.cfg.Logger.Error("inline input commit: WAL sync failed", "ticket", ticket.String(), "err", err)
+	}
 }
 
 // waitInputCommits waits for every off-loop inline input commit started so far

@@ -3,12 +3,14 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"math"
 	"time"
 
 	"github.com/TrueOpen/wire/dispatch"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	nexusv1 "github.com/TrueOpen/cortex/proto/nexus/v1"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
@@ -16,10 +18,11 @@ import (
 
 // Input attestation (wire PHASE1_CONTRACT "Input attestation"): on an order
 // under a row of DispatchParamsV1.input_attestation_schedule, the accept can
-// say that this node holds the complete order input. It is said only for a
+// say that the complete order input has arrived here. It is said only for a
 // ticket that carries issue_height, on a stream whose Builder declared it, and
-// only after the input is stored (holdInput). Everything else is answered as
-// before.
+// only after the input was checked against the order. The input is stored behind
+// the accept, off the work lock, or before it with StoreInputBeforeAccept.
+// Everything else is answered as before.
 
 const (
 	// defaultIssueHeightTolerance is the default IssueHeightTolerance.
@@ -28,6 +31,12 @@ const (
 	// published at least an epoch and the record deadline ahead, so a list this
 	// old has every row that is in force.
 	attestationRefreshEvery = 30 * time.Second
+
+	// defaultAttestationAnswerMargin is the default AttestationAnswerMargin.
+	defaultAttestationAnswerMargin = 400 * time.Millisecond
+	// inputPendingMargin is how long before answer_by_ms a missing input is
+	// reported.
+	inputPendingMargin = 100 * time.Millisecond
 
 	classTicketAttestation = "ticket_input_attestation"
 	classTicketIssueHeight = "ticket_issue_height"
@@ -46,12 +55,15 @@ type inputAttester interface {
 
 // offerAttestation is how one offer's accept deals with input_held.
 type offerAttestation struct {
-	// on: the accept carries input_held once the input is stored.
+	// on: the accept carries input_held once the input has arrived.
 	on bool
 	// required: without the input there is no accept.
 	required bool
 	// answerBy is the ticket's answer_by_ms.
 	answerBy time.Time
+	// inline is the input that came with the offer, already checked against the
+	// order; nil when the input is read from the Builder.
+	inline []byte
 }
 
 // attestationSchedule is the list last read.
@@ -152,11 +164,11 @@ func (d *Dispatcher) sendInputPending(rec layout.StoredHash, builder string, tas
 }
 
 // startHeldInput starts the inference of an accept that said input_held, from the
-// stored input. started is false when the accept is not on the stream in time;
-// the input is then asked for like any other, which the Builder serves only if it
-// took the accept.
+// stored input. started is false when the input is not in the store or the accept
+// is not on the stream in time; the input is then asked for like any other, which
+// the Builder serves only if it took the accept.
 func (d *Dispatcher) startHeldInput(ctx context.Context, enq DispatchEnqueuer, rec layout.DispatchRecord, deadline time.Time) (started bool) {
-	if !d.acceptOnTheWire(ctx, enq, rec, deadline) {
+	if !d.inputStored(ctx, rec) || !d.acceptOnTheWire(ctx, enq, rec, deadline) {
 		return false
 	}
 	if err := d.startCommittedInput(ctx, rec); err != nil {
@@ -164,4 +176,43 @@ func (d *Dispatcher) startHeldInput(ctx context.Context, enq DispatchEnqueuer, r
 		return false
 	}
 	return true
+}
+
+// inputStored reports whether the evidence store has rec's input, by its bytes.
+func (d *Dispatcher) inputStored(ctx context.Context, rec layout.DispatchRecord) bool {
+	in, err := d.cfg.Inputs.ReadTaskKind(ctx, codec.Hash(rec.TaskHash), string(layout.ArtifactTaskInput))
+	return err == nil && uint64(len(in)) == rec.InputSizeBytes && sha256.Sum256(in) == [32]byte(rec.InputHash)
+}
+
+// inputAtHand reports whether rec's input is staged in memory or stored.
+func (d *Dispatcher) inputAtHand(ctx context.Context, rec layout.DispatchRecord) bool {
+	d.offerMu.Lock()
+	c := d.offerChecks[rec.TicketHash]
+	staged := len(d.inlineInputs[rec.TicketHash]) > 0 || (c != nil && c.input != nil)
+	d.offerMu.Unlock()
+	return staged || d.inputStored(ctx, rec)
+}
+
+// storeInputAsync stores the input of an accept that is not on the stream yet,
+// without starting anything. While it runs the sweep leaves the ticket alone
+// (inputCommitInFlight).
+func (d *Dispatcher) storeInputAsync(rec layout.DispatchRecord, input []byte) {
+	d.offerMu.Lock()
+	d.inputCommits[rec.TicketHash] = struct{}{}
+	d.offerMu.Unlock()
+	d.inputCommitWG.Add(1)
+	go func() {
+		defer d.inputCommitWG.Done()
+		defer func() {
+			d.offerMu.Lock()
+			delete(d.inputCommits, rec.TicketHash)
+			d.offerMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), inlineInputCommitTimeout)
+		defer cancel()
+		defer d.syncInputCommit(rec.TicketHash)
+		if err := d.publishInput(ctx, rec, input); err != nil {
+			d.cfg.Logger.Warn("order input not stored behind the accept", "ticket", rec.TicketHash.String(), "err", err)
+		}
+	}()
 }

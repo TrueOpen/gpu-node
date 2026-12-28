@@ -78,7 +78,7 @@ func (d *Dispatcher) Sweep(ctx context.Context) error {
 			d.cfg.Logger.Warn("input attestation schedule not read; keeping the last one", "err", err)
 		}
 	}
-	if err := d.lock(ctx); err != nil {
+	if err := d.lockBehindInputCommits(ctx); err != nil {
 		return err
 	}
 	defer d.unlock()
@@ -103,8 +103,9 @@ func (d *Dispatcher) Sweep(ctx context.Context) error {
 		maybeSent := e.State != layout.DispatchAccepted || (e.AcceptSeq != 0 && enq.WasSent(e.AcceptSeq)) || (e.AcceptSeq == 0 && e.AcceptEnqueuing)
 		live := now.Before(d.deadlineOf(e.TicketHash, e.AcceptDeadlineUnixMs))
 		due := rebound[e.Builder] || now.Sub(time.UnixMilli(e.InputRequestedAtUnixMs)) >= d.cfg.InputRetryEvery
+		askDue := due
 		if e.InputHeld && e.State == layout.DispatchRecorded {
-			due = true // recorded: the stored input is all it needs
+			due = true // recorded: the stored input, if it is there, is all it needs
 		}
 		// Input is asked for until the ticket's own bound: D_ticket before
 		// the record (settleDeadlines decides the ticket there, I8),
@@ -125,7 +126,16 @@ func (d *Dispatcher) Sweep(ctx context.Context) error {
 		case maybeSent && due && !claimable:
 			act = func(rec layout.DispatchRecord) error {
 				if rec.InputHeld && rec.State == layout.DispatchRecorded {
-					return d.startCommittedInput(ctx, rec)
+					err := errors.New("the input is not in the store")
+					if d.inputStored(ctx, rec) {
+						if err = d.startCommittedInput(ctx, rec); err == nil || !askDue {
+							return err
+						}
+					}
+					if !askDue {
+						return nil // asked for already
+					}
+					d.cfg.Logger.Warn("inference not started from the stored input; requesting it", "ticket", rec.TicketHash.String(), "err", err)
 				}
 				return d.requestInput(ctx, enq, rec, now.Add(d.cfg.InputRequestTTL))
 			}
@@ -277,4 +287,32 @@ func (d *Dispatcher) recoverLeases(ctx context.Context) error {
 		d.cfg.Logger.Info("released a lease left by an interrupted dispatch", "ticket", ticket.String())
 	}
 	return nil
+}
+
+// sweepYield bounds how long a sweep lets input commits go first.
+const sweepYield = 100 * time.Millisecond
+
+// lockBehindInputCommits takes the work lock for a sweep. An input commit
+// (commitInlineInputAsync) gives the lock up while it writes its files and needs
+// it once more to start the inference; a sweep that got in between would hold it
+// for a whole pass over the open tickets. The sweep waits for such commits, no
+// longer than sweepYield.
+func (d *Dispatcher) lockBehindInputCommits(ctx context.Context) error {
+	for until := time.Now().Add(sweepYield); ; {
+		if err := d.lock(ctx); err != nil {
+			return err
+		}
+		d.offerMu.Lock()
+		busy := len(d.inputCommits) > 0
+		d.offerMu.Unlock()
+		if !busy || !time.Now().Before(until) {
+			return nil
+		}
+		d.unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
 }

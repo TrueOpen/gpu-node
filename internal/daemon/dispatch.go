@@ -102,6 +102,7 @@ var _ DispatchEnqueuer = (*dispatchstream.Session)(nil)
 // §5.1). *evidence.Store satisfies it.
 type DispatchInputSink interface {
 	Write(context.Context, evidence.WriteRequest) (evidence.Ref, error)
+	ReadTaskKind(ctx context.Context, taskHash codec.Hash, kind string) ([]byte, error)
 }
 
 var _ DispatchInputSink = (*evidence.Store)(nil)
@@ -243,6 +244,15 @@ type DispatcherConfig struct {
 	// check: the check is given up (and the offer accepted as before) when
 	// it has not finished by then. Default 300 ms.
 	OfferInputAnswerMargin time.Duration
+	// StoreInputBeforeAccept stores the order input before an accept that says
+	// input_held. Off, the accept goes once the input is checked, and the input
+	// is stored behind it, before the inference starts.
+	StoreInputBeforeAccept bool
+	// AttestationAnswerMargin is how long before a ticket's answer_by_ms, and
+	// before the accept deadline, an accept under input attestation is
+	// answered with what is stored by then: the time to sign, store and send
+	// it. Default 400 ms.
+	AttestationAnswerMargin time.Duration
 	// IssueHeightTolerance is how many blocks a ticket's issue_height may be
 	// from the height the offer is evaluated at. Default 50.
 	IssueHeightTolerance uint64
@@ -384,6 +394,9 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if cfg.OfferInputAnswerMargin <= 0 {
 		cfg.OfferInputAnswerMargin = defaultOfferInputAnswerMargin
+	}
+	if cfg.AttestationAnswerMargin <= 0 {
+		cfg.AttestationAnswerMargin = defaultAttestationAnswerMargin
 	}
 	if cfg.IssueHeightTolerance == 0 {
 		cfg.IssueHeightTolerance = defaultIssueHeightTolerance

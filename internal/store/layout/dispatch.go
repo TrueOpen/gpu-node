@@ -196,8 +196,9 @@ type DispatchRecord struct {
 	InputChunksReceived uint32 `json:"input_chunks_received,omitempty"`
 	InputStagedBytes    uint64 `json:"input_staged_bytes,omitempty"`
 	InputCommitted      bool   `json:"input_committed,omitempty"`
-	// InputHeld: the complete input was stored before the accept was signed,
-	// and the accept says so (input_held). Written with the accept.
+	// InputHeld: the complete input had arrived and matched the order before
+	// the accept was signed, and the accept says so (input_held). Written with
+	// the accept. It does not say that the input is in the evidence store.
 	InputHeld bool `json:"input_held,omitempty"`
 
 	Revoke []byte `json:"revoke,omitempty"`

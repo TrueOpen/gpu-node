@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 type attestHarness struct {
 	*dispatchHarness
 	inputs *failingInputs
+	first  bool // StoreInputBeforeAccept
 
 	mu     sync.Mutex
 	timers []heldTimer
@@ -39,6 +41,9 @@ type failingInputs struct {
 	*evidence.Store
 	mu   sync.Mutex
 	fail int
+	// hold, when set, keeps every write until it is closed; writing then says
+	// that one has begun.
+	hold, writing chan struct{}
 }
 
 func (f *failingInputs) Write(ctx context.Context, r evidence.WriteRequest) (evidence.Ref, error) {
@@ -47,7 +52,12 @@ func (f *failingInputs) Write(ctx context.Context, r evidence.WriteRequest) (evi
 	if failed {
 		f.fail--
 	}
+	hold := f.hold
 	f.mu.Unlock()
+	if hold != nil {
+		f.writing <- struct{}{}
+		<-hold
+	}
 	if failed {
 		return evidence.Ref{}, errors.New("no space left on device")
 	}
@@ -65,6 +75,7 @@ func newAttestHarness(t *testing.T, rows ...dispatch.InputAttestationRow) *attes
 		inlineOn(c)
 		h.inputs.Store = c.Inputs.(*evidence.Store)
 		c.Inputs = h.inputs
+		c.StoreInputBeforeAccept = h.first
 	})
 	h.holdTimers()
 	h.a.attests = true
@@ -73,6 +84,9 @@ func newAttestHarness(t *testing.T, rows ...dispatch.InputAttestationRow) *attes
 	h.fx.signTicket(hrBuilderKey)
 	return h
 }
+
+// storeFirst turns StoreInputBeforeAccept on.
+func (h *attestHarness) storeFirst() { h.first, h.d.cfg.StoreInputBeforeAccept = true, true }
 
 func (h *attestHarness) holdTimers() {
 	h.d.afterFunc = func(after time.Duration, f func()) func() bool {
@@ -126,6 +140,7 @@ func (h *attestHarness) answered(t *testing.T) layout.DispatchRecord {
 		_, open := h.d.offerChecks[layout.StoredHash(h.fx.ticketHash())]
 		h.d.offerMu.Unlock()
 		if !open {
+			h.d.waitInputCommits()
 			return h.record(t)
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -158,11 +173,13 @@ func (h *attestHarness) stored() bool {
 	return err == nil && bytes.Equal(got, h.fx.input)
 }
 
+// offerInline hands over an offer with its input and waits for the answer.
 func (h *attestHarness) offerInline(t *testing.T) {
 	t.Helper()
 	if err := h.d.HandleOffer(context.Background(), hrBuilderA, inlineOffer(h.dispatchHarness)); err != nil {
 		t.Fatal(err)
 	}
+	h.answered(t)
 }
 
 func (h *attestHarness) offer(t *testing.T) {
@@ -217,13 +234,18 @@ func TestInputAttestationOffKeepsThePath(t *testing.T) {
 	h.requireRefused(t, reasonInvalid, classTicketAttestation)
 }
 
-// The input is stored, and the bytes are the order's, before the accept that
-// says so is signed; the inference starts from them with no further read.
-func TestInputHeldIsSignedAfterTheInputIsStored(t *testing.T) {
+// The bytes are the order's before the accept that says so is signed, and with
+// StoreInputBeforeAccept they are stored too; the inference starts from the
+// stored input with no further read.
+func TestInputHeldIsSignedAfterTheInputArrived(t *testing.T) {
 	for name, inline := range map[string]bool{"inline": true, "read": false} {
-		for mode := uint32(1); mode <= 2; mode++ {
-			t.Run(name, func(t *testing.T) {
+		for i := range uint32(4) {
+			mode, first := i%2+1, i > 1
+			t.Run(fmt.Sprintf("%s/mode %d/store first %v", name, mode, first), func(t *testing.T) {
 				h := newAttestHarness(t, modeRow(mode))
+				if first {
+					h.storeFirst()
+				}
 				var storedAtSign []bool
 				h.signCancel = func() {}
 				h.signDuring = func(context.CancelFunc) { storedAtSign = append(storedAtSign, h.stored()) }
@@ -242,8 +264,8 @@ func TestInputHeldIsSignedAfterTheInputIsStored(t *testing.T) {
 				if !h.theAccept(t).GetInputHeld() || !rec.InputHeld || !rec.InputCommitted || rec.State != layout.DispatchAccepted {
 					t.Fatalf("record = %s held %v committed %v", rec.State, rec.InputHeld, rec.InputCommitted)
 				}
-				if len(storedAtSign) == 0 || !storedAtSign[len(storedAtSign)-1] {
-					t.Fatalf("the accept was signed before the input was stored: %v", storedAtSign)
+				if len(storedAtSign) == 0 || storedAtSign[len(storedAtSign)-1] != first || !h.stored() {
+					t.Fatalf("stored when the accept was signed: %v, want %v; stored now: %v", storedAtSign, first, h.stored())
 				}
 				if got := h.sent(); got != want || len(h.infer.starts()) != 1 {
 					t.Fatalf("sent = %s, starts = %d", got, len(h.infer.starts()))
@@ -272,7 +294,7 @@ func TestInputAttestationOptionalFallsBack(t *testing.T) {
 	// Not here by answer_by_ms, or not the order's bytes: the accept leaves the
 	// field out, and the input is requested behind it.
 	for name, answer := range map[string]func(*testing.T, *attestHarness){
-		"late":        func(t *testing.T, h *attestHarness) { h.fire(t, time.Second) },
+		"late":        func(t *testing.T, h *attestHarness) { h.fire(t, time.Second-defaultAttestationAnswerMargin) },
 		"other bytes": func(t *testing.T, h *attestHarness) { h.deliver(t, bytes.Repeat([]byte{'x'}, len(h.fx.input))) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -325,7 +347,7 @@ func TestInputAttestationRequiredNeedsTicketAndStream(t *testing.T) {
 	h.requireRefused(t, reasonInvalid, classTicketAttestation)
 }
 
-// Where the input is needed, a missing one is reported once at answer_by_ms and
+// Where the input is needed, a missing one is reported once before answer_by_ms and
 // the wait goes on: the input that then arrives is accepted, and one that never
 // does is rejected INPUT_NOT_RECEIVED.
 func TestInputAttestationRequiredWaitsForTheInput(t *testing.T) {
@@ -336,7 +358,7 @@ func TestInputAttestationRequiredWaitsForTheInput(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newAttestHarness(t, row)
 			h.offer(t)
-			h.fire(t, time.Second)
+			h.fire(t, time.Second-inputPendingMargin)
 			th := h.fx.ticketHash()
 			if len(h.a.pending) != 1 || !bytes.Equal(h.a.pending[0].GetDispatchTicketHash(), th[:]) || h.sent() != "DispatchInputRequestV1" {
 				t.Fatalf("pending = %v, sent = %s", h.a.pending, h.sent())
@@ -352,6 +374,15 @@ func TestInputAttestationRequiredWaitsForTheInput(t *testing.T) {
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
+			for range 1000 { // and the input is asked for once more
+				if len(h.a.messages()) > 1 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := h.sent(); got != "DispatchInputRequestV1,DispatchInputRequestV1" {
+				t.Fatalf("after other bytes: sent = %s", got)
+			}
 			h.deliver(t, h.fx.input)
 			if !h.answered(t).InputHeld || !h.theAccept(t).GetInputHeld() {
 				t.Fatal("the late input is not attested")
@@ -359,7 +390,7 @@ func TestInputAttestationRequiredWaitsForTheInput(t *testing.T) {
 
 			h = newAttestHarness(t, row)
 			h.offer(t)
-			h.fire(t, time.Second)
+			h.fire(t, time.Second-inputPendingMargin)
 			h.mu.Lock()
 			last := h.timers[0]
 			h.mu.Unlock()
@@ -396,9 +427,11 @@ func TestInputAttestationIssueHeightTolerance(t *testing.T) {
 	}
 }
 
-// An input that could not be stored is never attested.
+// With StoreInputBeforeAccept an input that could not be stored is never
+// attested.
 func TestInputNotStoredIsNotAttested(t *testing.T) {
 	h := newAttestHarness(t, modeRow(1))
+	h.storeFirst()
 	h.inputs.fail = 1
 	h.offerInline(t)
 	if rec := h.record(t); rec.State != layout.DispatchAccepted || rec.InputHeld || h.theAccept(t).GetInputHeld() {
@@ -406,11 +439,13 @@ func TestInputNotStoredIsNotAttested(t *testing.T) {
 	}
 
 	h = newAttestHarness(t, modeRow(2))
+	h.storeFirst()
 	h.inputs.fail = 1
 	h.offerInline(t)
 	h.requireRefused(t, reasonNoCapacity, classInputNotStored)
 
 	h = newAttestHarness(t, modeRow(2))
+	h.storeFirst()
 	h.inputs.fail = 1
 	h.offer(t)
 	h.deliver(t, h.fx.input)
@@ -421,13 +456,24 @@ func TestInputNotStoredIsNotAttested(t *testing.T) {
 // After a restart the stored accept is what a redelivered offer gets, byte for
 // byte, and a recorded order starts from the stored input without a read.
 func TestInputHeldSurvivesARestart(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		t.Run(fmt.Sprintf("store first %v", first), func(t *testing.T) { inputHeldSurvivesARestart(t, first) })
+	}
+}
+
+func inputHeldSurvivesARestart(t *testing.T, first bool) {
 	ctx := context.Background()
 	h := newAttestHarness(t, modeRow(1))
-	h.a.setFail(errors.New("outbox full"))
-	if err := h.d.HandleOffer(ctx, hrBuilderA, inlineOffer(h.dispatchHarness)); err == nil {
-		t.Fatal("the accept was enqueued")
+	if first {
+		h.storeFirst()
 	}
+	h.a.setFail(errors.New("outbox full"))
+	_ = h.d.HandleOffer(ctx, hrBuilderA, inlineOffer(h.dispatchHarness)) // fails, or is answered later
+	h.answered(t)
 	before := h.record(t)
+	if h.sent() != "" {
+		t.Fatalf("sent = %s", h.sent())
+	}
 	if !before.InputHeld || before.InputCommitted || !h.stored() {
 		t.Fatalf("record held %v committed %v stored %v", before.InputHeld, before.InputCommitted, h.stored())
 	}
@@ -475,5 +521,229 @@ func TestInputAttestationScheduleIsNotReadPerOffer(t *testing.T) {
 	}
 	if len(h.d.attestation.Load().rows) != 0 {
 		t.Fatal("the schedule was not read again when due")
+	}
+}
+
+// A recorded order whose stored input cannot be started asks the Builder for it.
+func TestInputHeldFallsBackToARequestOnceRecorded(t *testing.T) {
+	ctx := context.Background()
+	h := newAttestHarness(t, modeRow(1))
+	h.infer.setErrs(errors.New("not now"), nil)
+	h.offerInline(t)
+	h.recordLands(t)
+	requests := func() int { return strings.Count(h.sent(), "DispatchInputRequestV1") }
+	before := requests()
+	h.now = h.now.Add(time.Minute)
+	if err := h.d.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := requests(); got != before+1 {
+		t.Fatalf("%d input requests after the sweep, want %d", got, before+1)
+	}
+	h.infer.setErrs(nil, nil)
+	if err := h.d.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !h.record(t).InputCommitted || requests() != before+1 {
+		t.Fatal("the stored input was not used once it could be")
+	}
+}
+
+// Under mode 1 the answer is due before answer_by_ms by the configured margin,
+// which is what is left to sign, store and send it; the missing input is
+// reported before answer_by_ms too.
+func TestInputAttestationAnswersBeforeAnswerBy(t *testing.T) {
+	for _, margin := range []time.Duration{defaultAttestationAnswerMargin, 650 * time.Millisecond} {
+		h := newAttestHarness(t, modeRow(1))
+		h.d.cfg.AttestationAnswerMargin = margin
+		h.offer(t)
+		if len(h.timers) != 1 || h.timers[0].after >= time.Second || h.timers[0].after != time.Second-margin {
+			t.Fatalf("timers %v, want one %s before answer_by_ms", h.timers, margin)
+		}
+	}
+	h := newAttestHarness(t, modeRow(2))
+	h.offer(t)
+	if len(h.timers) != 2 || h.timers[1].after >= time.Second {
+		t.Fatalf("timers %v, want the second before answer_by_ms", h.timers)
+	}
+	// Too little time before answer_by_ms: the accept goes at once, unattested.
+	h = newAttestHarness(t, modeRow(1))
+	h.storeFirst()
+	h.d.cfg.AttestationAnswerMargin = 900 * time.Millisecond
+	h.offerInline(t)
+	if h.theAccept(t).GetInputHeld() || len(h.timers) != 0 || len(h.infer.starts()) != 1 {
+		t.Fatal("an inline offer with no time to store its input is not accepted as before")
+	}
+}
+
+// While one order's input is being written the work lock is free, and the
+// answer that is due before the write ends is the accept of an offer whose
+// input is not stored.
+func TestInputIsStoredOutsideTheWorkLock(t *testing.T) {
+	ctx := context.Background()
+	for name, mode := range map[string]uint32{"mode 1": 1, "mode 2": 2} {
+		t.Run(name, func(t *testing.T) {
+			h := newAttestHarness(t, modeRow(mode))
+			h.storeFirst()
+			h.inputs.hold, h.inputs.writing = make(chan struct{}), make(chan struct{}, 4)
+			if err := h.d.HandleOffer(ctx, hrBuilderA, inlineOffer(h.dispatchHarness)); err != nil {
+				t.Fatal(err)
+			}
+			<-h.inputs.writing
+			lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if err := h.d.lock(lctx); err != nil {
+				t.Fatalf("the work lock is held during the write: %v", err)
+			}
+			h.d.unlock()
+			if h.sent() != "" {
+				t.Fatalf("answered before the input is stored: %s", h.sent())
+			}
+			h.mu.Lock()
+			due := h.timers[0].run
+			h.mu.Unlock()
+			answered := make(chan struct{})
+			go func() { defer close(answered); due() }()
+			if mode == 2 {
+				<-answered
+				close(h.inputs.hold)
+				h.answered(t)
+				h.requireRefused(t, reasonNoCapacity, classInputNotStored)
+				if len(h.a.pending) != 0 {
+					t.Fatal("an input that came with the offer is reported missing")
+				}
+				return
+			}
+			<-h.inputs.writing // the accept is out; its input is committed as before
+			if h.theAccept(t).GetInputHeld() {
+				t.Fatal("the accept says the input is stored")
+			}
+			close(h.inputs.hold)
+			<-answered
+			if rec := h.answered(t); rec.InputHeld || !rec.InputCommitted || len(h.infer.starts()) != 1 || h.sent() != "DispatchAcceptV1" {
+				t.Fatalf("held %v committed %v starts %d sent %s", rec.InputHeld, rec.InputCommitted, len(h.infer.starts()), h.sent())
+			}
+		})
+	}
+}
+
+// By default the accept goes first: while the input is being written it is out,
+// the work lock is free and nothing has started.
+func TestInputIsStoredBehindTheAccept(t *testing.T) {
+	ctx := context.Background()
+	for name, inline := range map[string]bool{"inline": true, "read": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newAttestHarness(t, modeRow(2))
+			h.inputs.hold, h.inputs.writing = make(chan struct{}), make(chan struct{}, 4)
+			handled := make(chan error, 1)
+			if inline {
+				go func() { handled <- h.d.HandleOffer(ctx, hrBuilderA, inlineOffer(h.dispatchHarness)) }()
+			} else {
+				h.offer(t)
+				h.deliver(t, h.fx.input)
+				handled <- nil
+			}
+			<-h.inputs.writing
+			lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if err := h.d.lock(lctx); err != nil {
+				t.Fatalf("the work lock is held during the write: %v", err)
+			}
+			h.d.unlock()
+			if !h.theAccept(t).GetInputHeld() || h.stored() || len(h.infer.starts()) != 0 {
+				t.Fatalf("stored %v, starts %d", h.stored(), len(h.infer.starts()))
+			}
+			sent := h.sent()
+			close(h.inputs.hold)
+			if err := <-handled; err != nil {
+				t.Fatal(err)
+			}
+			if inline && !h.record(t).InputCommitted {
+				t.Fatal("the stream loop went on before the input was committed")
+			}
+			if rec := h.answered(t); !rec.InputCommitted || len(h.infer.starts()) != 1 || h.sent() != sent {
+				t.Fatalf("committed %v, starts %d, sent %s", rec.InputCommitted, len(h.infer.starts()), h.sent())
+			}
+		})
+	}
+}
+
+// An input lost behind its accept (it could not be written, or the node stopped
+// first) is asked for again, also once the order is recorded.
+func TestInputLostBehindTheAcceptIsRequested(t *testing.T) {
+	ctx := context.Background()
+	h := newAttestHarness(t, modeRow(1))
+	h.inputs.fail = 1
+	h.offerInline(t)
+	if got := h.sent(); got != "DispatchAcceptV1,DispatchInputRequestV1" || !h.theAccept(t).GetInputHeld() || len(h.infer.starts()) != 0 {
+		t.Fatalf("sent = %s, starts %d", got, len(h.infer.starts()))
+	}
+	h.recordLands(t)
+	h.open()
+	h.holdTimers()
+	for range 2 { // asked for once, not on every sweep
+		if err := h.d.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := strings.Count(h.sent(), "DispatchInputRequestV1")
+	h.now = h.now.Add(time.Minute)
+	if err := h.d.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(h.sent(), "DispatchInputRequestV1"); asked != 1 || got != 2 {
+		t.Fatalf("%d input requests, then %d", asked, got)
+	}
+	h.deliver(t, h.fx.input)
+	if !h.record(t).InputCommitted || len(h.infer.starts()) != 1 || !h.stored() {
+		t.Fatal("the requested input did not start the order")
+	}
+}
+
+// An accept that certainly never left is not sent once its input is lost.
+func TestUnsentAcceptWithoutItsInputIsNotSent(t *testing.T) {
+	ctx := context.Background()
+	h := newAttestHarness(t, modeRow(1))
+	h.a.setFail(errors.New("outbox full"))
+	h.inputs.fail = 1
+	if err := h.d.HandleOffer(ctx, hrBuilderA, inlineOffer(h.dispatchHarness)); err == nil {
+		t.Fatal("the accept was enqueued")
+	}
+	h.answered(t)
+	if rec := h.record(t); rec.State != layout.DispatchAccepted || !rec.InputHeld || h.stored() {
+		t.Fatalf("record = %s held %v stored %v", rec.State, rec.InputHeld, h.stored())
+	}
+	h.a.setFail(nil)
+	h.open()
+	h.holdTimers()
+	if err := h.d.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec := h.record(t); rec.State != layout.DispatchAcceptUnsent || h.sent() != "" || h.leaseHeld(t) {
+		t.Fatalf("record = %s, sent = %s", rec.State, h.sent())
+	}
+}
+
+// A sweep lets an input commit in flight take the work lock first, but does not
+// wait for it for ever.
+func TestSweepLetsInputCommitsGoFirst(t *testing.T) {
+	ctx := context.Background()
+	x := newDispatchHarness(t, 2, inlineOnAsync)
+	release := make(chan struct{})
+	x.d.beforeInputCommitLock = func() { <-release }
+	if err := x.d.HandleOffer(ctx, hrBuilderA, inlineOffer(x)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := x.d.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took < sweepYield {
+		t.Fatalf("the sweep ran after %v with a commit in flight", took)
+	}
+	close(release)
+	x.d.waitInputCommits()
+	if !x.record(t).InputCommitted {
+		t.Fatal("the input was not committed")
 	}
 }

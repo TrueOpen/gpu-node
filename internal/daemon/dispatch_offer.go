@@ -31,6 +31,8 @@ import (
 // read at one committed height, before the work lock is taken (I3); under the
 // lock the record is checked again and the answer is persisted and enqueued.
 func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nexusv1.DispatchOfferV1) (retErr error) {
+	ctx, after := withAfterUnlock(ctx)
+	defer after.run()
 	enq, ok := d.cfg.Builders[builder]
 	if !ok {
 		return d.drop(ctx, builder, layout.StoredHash{}, fmt.Errorf("offer from unconfigured Builder %s", builder))
@@ -105,9 +107,16 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 	// calls synchronously are deferred; the diffusion input check keeps its own
 	// synced writes, and the runner is woken only after a sync
 	// (StartDispatchedInfer).
+	// When the input is now being committed off the lock, that commit makes
+	// this sync: what is left unsynced is the note that the accept was sent, the
+	// sweep and a redelivery leave the ticket alone meanwhile, and a sync here
+	// would hold up the input's own.
 	base := ctx
 	ctx = store.WithDeferredSync(ctx)
 	defer func() {
+		if d.inputCommitInFlight(ticket) {
+			return
+		}
 		if err := d.cfg.Store.SyncWAL(base); err != nil {
 			d.cfg.Logger.Error("dispatch offer: WAL sync before release failed", "ticket", ticket.String(), "err", err)
 		}
@@ -255,18 +264,15 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 			return d.reject(ctx, enq, rec, t, ev.nonce, refuse(reasonNoCapacity, classMaterialRoom, "%v", rerr))
 		}
 	}
-	if len(inline) > 0 {
-		held := ev.attest.on && d.holdInput(ctx, rec, inline)
-		if ev.attest.required && !held {
-			return d.reject(ctx, enq, rec, t, ev.nonce, refuse(reasonNoCapacity, classInputNotStored, "the order input could not be stored"))
-		}
-		if !held {
-			d.putInlineInput(ticket, inline)
-			defer d.dropInlineInput(ticket)
-		}
-		return d.accept(ctx, enq, rec, t, ev.nonce, held)
+	if len(inline) > 0 && ev.attest.on && !d.cfg.StoreInputBeforeAccept {
+		d.putInlineInput(ticket, inline)
+		defer d.dropInlineInput(ticket)
+		return d.accept(ctx, enq, rec, t, ev.nonce, true)
 	}
 	if ev.diffusion != "" || ev.attest.on {
+		// Inline input that is stored before the accept goes this way too, so
+		// its file writes hold up no other offer.
+		ev.attest.inline = inline
 		// The input is read and checked first; the answer follows the check
 		// (offerInputCheck), the lease held meanwhile. It runs on its own and
 		// keeps synced writes: the deferred writes so far are synced first.
@@ -286,7 +292,15 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 		}
 	}
 	if ev.attest.required {
-		return d.reject(ctx, enq, rec, t, ev.nonce, inputNotReceived("no time is left to read the order input"))
+		v := inputNotReceived("no time is left to read the order input")
+		if len(inline) > 0 {
+			v = refuse(reasonNoCapacity, classInputNotStored, "no time is left to store the order input")
+		}
+		return d.reject(ctx, enq, rec, t, ev.nonce, v)
+	}
+	if len(inline) > 0 {
+		d.putInlineInput(ticket, inline)
+		defer d.dropInlineInput(ticket)
 	}
 	return d.accept(ctx, enq, rec, t, ev.nonce, false)
 }
@@ -899,6 +913,13 @@ func (d *Dispatcher) sendAccept(ctx context.Context, enq DispatchEnqueuer, rec l
 		if err := proto.Unmarshal(rec.Accept, m); err != nil {
 			return fmt.Errorf("stored accept: %w", err)
 		}
+		if rec.InputHeld && !rec.AcceptEnqueuing && !d.inputAtHand(ctx, rec) {
+			if d.inputCommitInFlight(rec.TicketHash) {
+				return nil // being stored; the sweep comes back
+			}
+			// The accept never left and its input is gone: it is not sent.
+			return d.release(ctx, rec, layout.DispatchAcceptUnsent, "accept not sent: its input is not held any more")
+		}
 		// While AcceptEnqueuing is set the accept may already be in the
 		// outbox; enqueueing the same signed bytes again is harmless (the
 		// Builder dedupes by digest, and acks the copy) and is the only way
@@ -921,6 +942,11 @@ func (d *Dispatcher) sendAccept(ctx context.Context, enq DispatchEnqueuer, rec l
 			}); uerr != nil {
 				return builderclient.Retryable(fmt.Errorf("enqueue accept: %w", errors.Join(err, uerr)))
 			}
+			if rec.InputHeld {
+				if input, _ := d.takeOfferInput(rec.TicketHash); input != nil {
+					d.storeInputAsync(rec, input) // for the next attempt
+				}
+			}
 			return enqueueErr("accept", err)
 		}
 		if rec.InputHeld || d.hasInlineInput(rec.TicketHash) {
@@ -942,10 +968,22 @@ func (d *Dispatcher) sendAccept(ctx context.Context, enq DispatchEnqueuer, rec l
 		if d.inputCommitInFlight(rec.TicketHash) {
 			return nil // its inline input is being committed (commitInlineInputAsync)
 		}
-		if rec.InputHeld && d.startHeldInput(ctx, enq, rec, deadline) {
+		input, inline := d.takeOfferInput(rec.TicketHash)
+		switch {
+		case !rec.InputHeld || rec.InputCommitted:
+		case input == nil:
+			if d.startHeldInput(ctx, enq, rec, deadline) {
+				return nil
+			}
+		case d.acceptOnTheWire(ctx, enq, rec, deadline):
+			// The input's files are written off the work lock, and the
+			// inference starts once they are.
+			d.commitInlineInputAsync(ctx, enq, rec, input)
 			return nil
+		default:
+			d.storeInputAsync(rec, input)
 		}
-		if input, inline := d.takeOfferInput(rec.TicketHash); input != nil && !rec.InputCommitted {
+		if input != nil && !rec.InputCommitted && !rec.InputHeld {
 			// The offer-stage read, or the offer itself, already brought the
 			// input, checked against input_hash: no second transfer. Input
 			// that came inline starts the inference only once the accept is on
@@ -953,7 +991,7 @@ func (d *Dispatcher) sendAccept(ctx context.Context, enq DispatchEnqueuer, rec l
 			// otherwise this node would compute an order whose Builder never
 			// took the accept.
 			if inline && d.cfg.AsyncInlineInputCommit && d.acceptOnTheWire(ctx, enq, rec, deadline) {
-				d.commitInlineInputAsync(enq, rec, input)
+				d.commitInlineInputAsync(ctx, enq, rec, input)
 				return nil
 			}
 			if !inline || (!d.cfg.AsyncInlineInputCommit && d.acceptOnTheWire(ctx, enq, rec, deadline)) {
