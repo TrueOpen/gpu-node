@@ -317,3 +317,75 @@ func TestServiceAssemble(t *testing.T) {
 		t.Fatal("a 500 is no answer")
 	}
 }
+
+func TestServiceDeleteOrder(t *testing.T) {
+	ctx := context.Background()
+	taskID := strings.Repeat("ab", 32)
+	var mode string
+	var gotPath, gotMethod string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotMethod = r.URL.Path, r.Method
+		if r.URL.Path == "/v1/health" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "role": "worker", "delete_order": mode != "no_flag"})
+			return
+		}
+		switch mode {
+		case "deleted_true":
+			_, _ = w.Write([]byte(`{"deleted":true}`))
+		case "deleted_false":
+			_, _ = w.Write([]byte(`{"deleted":false}`))
+		case "generating":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"order is generating"}`))
+		case "server_err":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"boom"}`))
+		case "missing_field":
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	svc := &Service{BaseURL: srv.URL}
+
+	mode = "deleted_true"
+	h, err := svc.Health(ctx)
+	if err != nil || !h.DeleteOrder {
+		t.Fatalf("health with delete_order: %+v, %v", h, err)
+	}
+	deleted, err := svc.DeleteOrder(ctx, "0x"+strings.ToUpper(taskID))
+	if err != nil || !deleted || gotMethod != http.MethodDelete || gotPath != "/v1/order/"+taskID {
+		t.Fatalf("deleted_true: deleted=%v err=%v method=%s path=%s", deleted, err, gotMethod, gotPath)
+	}
+
+	mode = "deleted_false"
+	deleted, err = svc.DeleteOrder(ctx, taskID)
+	if err != nil || deleted {
+		t.Fatalf("deleted_false: deleted=%v err=%v", deleted, err)
+	}
+
+	mode = "generating"
+	var svcErr *ServiceError
+	if _, err := svc.DeleteOrder(ctx, taskID); !errors.As(err, &svcErr) || svcErr.Status != http.StatusConflict {
+		t.Fatalf("409 generating: %v", err)
+	}
+
+	mode = "server_err"
+	if _, err := svc.DeleteOrder(ctx, taskID); !errors.As(err, &svcErr) || svcErr.Status != http.StatusInternalServerError {
+		t.Fatalf("500: %v", err)
+	}
+
+	mode = "missing_field"
+	if _, err := svc.DeleteOrder(ctx, taskID); err == nil {
+		t.Fatal("missing deleted field accepted")
+	}
+
+	if _, err := svc.DeleteOrder(ctx, "not-a-task-id"); err == nil {
+		t.Fatal("malformed task id accepted")
+	}
+
+	mode = "no_flag"
+	h, err = svc.Health(ctx)
+	if err != nil || h.DeleteOrder {
+		t.Fatalf("health without delete_order: %+v, %v", h, err)
+	}
+}

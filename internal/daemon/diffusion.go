@@ -113,6 +113,11 @@ type DiffusionWorker struct {
 	// disk at delivery and raises their parked height at the lottery draw.
 	videoKeeper atomic.Pointer[videoMaterialKeeper]
 
+	// serviceHealthProbed and serviceDeleteOrder record whether the ivc worker
+	// service's /v1/health advertised "delete_order": true.
+	serviceHealthProbed atomic.Bool
+	serviceDeleteOrder  atomic.Bool
+
 	// mm7Mu guards mm7Cache (bounded single-copy RAM cache), mm7KnownTasks
 	// (on-disk task record index rebuilt on restart), and mm7Ready (latest
 	// authenticated /internal/ivc/readyz snapshot).
@@ -1733,6 +1738,11 @@ type diffusionTaskRecord struct {
 	// repeat alarms on every pass. Regenerating the task after a restart clears
 	// it so the regenerated material is parked.
 	MaterialLost bool `json:"material_lost,omitempty"`
+	// PendingDelete marks a settled ivc-service order whose DELETE /v1/order/<id>
+	// has not yet been confirmed by the engine; the task record is retained as a
+	// durable retry queue until confirmed.
+	PendingDelete bool   `json:"pending_delete,omitempty"`
+	DeleteWhy     string `json:"delete_why,omitempty"`
 }
 
 // diffusionTaskStore keeps one JSON file per task, written atomically.
@@ -2132,6 +2142,9 @@ func (d *DiffusionWorker) forgetProtocols(records []diffusionTaskRecord) {
 }
 
 func (d *DiffusionWorker) stepTask(ctx context.Context, record diffusionTaskRecord) error {
+	if record.PendingDelete {
+		return d.forgetWithContext(ctx, record, nonEmpty(record.DeleteWhy, "pending delete retry"))
+	}
 	// The chain draws anchor audits only for tasks outside the V1 protocol. A
 	// task is asked about after a read found no audit, and skips the read only
 	// once the chain has said it is V1; every other task is read on each pass,
@@ -2352,6 +2365,10 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	if record.MM7Loopback || d.isMM7Loopback() {
 		d.DestroyMM7Stage(ctx, record.TaskID, why)
 		d.evictMM7Cache(record.TaskID)
+	} else if d.cfg.Service != nil {
+		if err := d.deleteServiceOrderForForget(ctx, &record, why); err != nil {
+			return err
+		}
 	}
 	d.files.Forget(record.TaskID)
 	if err := os.Remove(filepath.Join(d.cfg.StateDir, "openings", record.TaskID+".ivo")); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -2364,6 +2381,65 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	d.SweepExpiredPrivateCASLoRAs(0)
 	d.log.Info("diffusion task record dropped", "task_id", record.TaskID, "why", why)
 	return nil
+}
+
+func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, record *diffusionTaskRecord, why string) error {
+	if !d.serviceHealthProbed.Load() {
+		if !record.PendingDelete && !(d.keepsVideo(*record) && d.videoAuditMaterialEnabled()) {
+			return nil
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
+		health, err := d.cfg.Service.Health(probeCtx)
+		cancel()
+		if err == nil {
+			d.serviceDeleteOrder.Store(health.DeleteOrder)
+			d.serviceHealthProbed.Store(true)
+		} else {
+			var svcErr *imgvid.ServiceError
+			if errors.As(err, &svcErr) && svcErr.Status == http.StatusNotFound {
+				d.serviceDeleteOrder.Store(false)
+				d.serviceHealthProbed.Store(true)
+			} else {
+				_ = d.markPendingDelete(record, why)
+				d.log.Warn("ivc service health unread before order delete; keeping record to retry", "task_id", record.TaskID, "why", why, "error", err)
+				return err
+			}
+		}
+	}
+	if !d.serviceDeleteOrder.Load() {
+		return nil
+	}
+	if err := d.markPendingDelete(record, why); err != nil {
+		return err
+	}
+	deleted, err := d.cfg.Service.DeleteOrder(ctx, record.TaskID)
+	if err != nil {
+		var svcErr *imgvid.ServiceError
+		if errors.As(err, &svcErr) && (svcErr.Status == http.StatusNotFound || svcErr.Status == http.StatusMethodNotAllowed) {
+			probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
+			health, hErr := d.cfg.Service.Health(probeCtx)
+			cancel()
+			if hErr == nil && !health.DeleteOrder {
+				d.serviceDeleteOrder.Store(false)
+				return nil
+			}
+		}
+		d.log.Warn("ivc service order delete failed; keeping record to retry", "task_id", record.TaskID, "why", why, "error", err)
+		return err
+	}
+	d.log.Info("ivc service order deleted", "task_id", record.TaskID, "deleted", deleted, "why", why)
+	return nil
+}
+
+func (d *DiffusionWorker) markPendingDelete(record *diffusionTaskRecord, why string) error {
+	if record.PendingDelete && record.DeleteWhy != "" {
+		return nil
+	}
+	record.PendingDelete = true
+	if record.DeleteWhy == "" {
+		record.DeleteWhy = why
+	}
+	return d.tasks.update(*record)
 }
 
 func (d *DiffusionWorker) warnOnce(taskID, reason, message string, args ...any) {

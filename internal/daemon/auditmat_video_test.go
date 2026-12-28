@@ -96,9 +96,13 @@ type videoHarness struct {
 	serviceStatus int // 0 => normal 200
 	fileGone      bool
 	corruptFile   bool
+	advertDelete  bool
+	deleteStatus  int // 0 => 200 {"deleted": !deleteAbsent}
+	deleteAbsent  bool
 	readHits      atomic.Int64
 	deleteHits    atomic.Int64
 	srv           *httptest.Server
+	stateDir      string
 
 	keeper *videoPlaneKeeper
 	worker *DiffusionWorker
@@ -199,8 +203,23 @@ func newVideoHarness(t *testing.T, withPlane, withDisk bool) *videoHarness {
 		status := h.serviceStatus
 		gone := h.fileGone
 		corrupt := h.corruptFile
+		advertDelete := h.advertDelete
+		delStatus := h.deleteStatus
+		delAbsent := h.deleteAbsent
 		h.mu.Unlock()
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "role": "worker", "delete_order": advertDelete})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/order/"+taskID:
+			h.deleteHits.Add(1)
+			if delStatus != 0 {
+				w.WriteHeader(delStatus)
+				if delStatus == http.StatusConflict {
+					_, _ = w.Write([]byte(`{"error":"order is generating"}`))
+				}
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"deleted": !delAbsent})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/generate":
 			_, _ = io.Copy(io.Discard, r.Body)
 			h.mu.Lock()
@@ -254,10 +273,11 @@ func newVideoHarness(t *testing.T, withPlane, withDisk bool) *videoHarness {
 	h.keeper = &videoPlaneKeeper{
 		planeKeeper: &planeKeeper{height: 100, views: map[[32]byte]*taskv1.V1AuditMaterialViewV1{}},
 	}
+	h.stateDir = filepath.Join(t.TempDir(), "state")
 	w, err := NewDiffusionWorker(DiffusionWorkerConfig{
 		Service:       &imgvid.Service{BaseURL: h.srv.URL},
 		Registry:      registry,
-		StateDir:      filepath.Join(t.TempDir(), "state"),
+		StateDir:      h.stateDir,
 		PublicBaseURL: "https://video.example/ivc",
 		Operator:      "trueopen1worker",
 		Chain:         h.keeper,
@@ -610,5 +630,116 @@ func TestVideoV1PollingIsPacedAndGatedOnAuditMaterialPlane(t *testing.T) {
 	}
 	if got := withPlane.keeper.v1Queries.Load(); got != 2 {
 		t.Fatalf("after interval queries = %d, want 2", got)
+	}
+}
+
+// Item 3: notify engine via DELETE /v1/order/<id> when /v1/health advertises
+// delete_order=true; retain the task record as a durable retry queue across 409
+// generating, 5xx, and cortexd restarts until confirmed 200 {"deleted": ...}.
+func TestVideoDeleteOrderRetryQueueAndRestart(t *testing.T) {
+	ctx := context.Background()
+	h := newVideoHarness(t, true, true)
+	h.mu.Lock()
+	h.advertDelete = true
+	h.mu.Unlock()
+	if err := h.worker.Probe(ctx); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+
+	h.generate(t)
+	// Engine source must not be deleted at delivery before the draw.
+	if h.deleteHits.Load() != 0 {
+		t.Fatal("DELETE /v1/order called before lottery draw")
+	}
+
+	view := unsampledView(h.taskIDBytes, true)
+	view.DrawHeight = 300
+	h.keeper.mu.Lock()
+	h.keeper.height = 305
+	h.keeper.views[h.taskIDBytes] = view
+	h.keeper.mu.Unlock()
+
+	// 409 Conflict (order generating): record stays with PendingDelete=true, parked height already raised.
+	h.mu.Lock()
+	h.deleteStatus = http.StatusConflict
+	h.mu.Unlock()
+	if err := h.worker.Step(ctx); err == nil {
+		t.Fatal("Step succeeded despite 409 from DELETE /v1/order")
+	}
+	rec, err := h.worker.tasks.get(h.taskID)
+	if err != nil || !rec.PendingDelete {
+		t.Fatalf("record not retained as retry queue on 409: rec=%+v err=%v", rec, err)
+	}
+	if h.worker.holdsPreDrawTask(h.taskIDBytes) {
+		t.Fatal("holdsPreDrawTask must be false once PendingDelete is set")
+	}
+	if got, ok := h.plane.keys.ParkedTask(h.taskIDBytes); !ok || got.Height != 300 {
+		t.Fatalf("parked height not raised before delete: ok=%v %+v", ok, got)
+	}
+
+	// Retry on 500 does not re-query V1AuditMaterial and still keeps record.
+	queriesBefore := h.keeper.v1Queries.Load()
+	h.mu.Lock()
+	h.deleteStatus = http.StatusInternalServerError
+	h.mu.Unlock()
+	if err := h.worker.Step(ctx); err == nil {
+		t.Fatal("Step succeeded despite 500 from DELETE /v1/order")
+	}
+	if h.keeper.v1Queries.Load() != queriesBefore {
+		t.Fatal("PendingDelete retry emitted extra chain query")
+	}
+	if _, err := h.worker.tasks.get(h.taskID); err != nil {
+		t.Fatalf("record dropped on 500: %v", err)
+	}
+
+	// Simulate cortexd restart pointing at the same StateDir; engine now confirms 200 {"deleted": false} (idempotent).
+	restarted, err := NewDiffusionWorker(DiffusionWorkerConfig{
+		Service:       &imgvid.Service{BaseURL: h.srv.URL},
+		Registry:      h.registry,
+		StateDir:      h.stateDir,
+		PublicBaseURL: "https://video.example/ivc",
+		Operator:      "trueopen1worker",
+		Chain:         h.keeper,
+		RecordTTL:     time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.deleteStatus = 0
+	h.deleteAbsent = true
+	h.mu.Unlock()
+	if err := restarted.Step(ctx); err != nil {
+		t.Fatalf("restarted Step retry: %v", err)
+	}
+	if _, err := restarted.tasks.get(h.taskID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("record not dropped after confirmed delete: %v", err)
+	}
+	if h.deleteHits.Load() < 3 {
+		t.Fatalf("expected at least 3 DELETE attempts, got %d", h.deleteHits.Load())
+	}
+}
+
+// Item 3 compatibility: older ivc services without delete_order=true are not
+// sent DELETE /v1/order/<id>.
+func TestVideoDeleteOrderSkippedWhenNotAdvertised(t *testing.T) {
+	ctx := context.Background()
+	h := newVideoHarness(t, true, true)
+	h.generate(t)
+
+	view := unsampledView(h.taskIDBytes, true)
+	view.DrawHeight = 200
+	h.keeper.mu.Lock()
+	h.keeper.views[h.taskIDBytes] = view
+	h.keeper.mu.Unlock()
+
+	if err := h.worker.Step(ctx); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if h.deleteHits.Load() != 0 {
+		t.Fatalf("DELETE called %d times although health did not advertise delete_order", h.deleteHits.Load())
+	}
+	if _, err := h.worker.tasks.get(h.taskID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("record not dropped: %v", err)
 	}
 }

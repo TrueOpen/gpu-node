@@ -44,12 +44,13 @@ func maxAudioDurationMSFromContext(ctx context.Context) (uint64, bool) {
 // requests of one spec itself and keeps every committed request's opening,
 // delivered file and order input in its store:
 //
-//	GET  /v1/health                  {"ok", "role", "model", "env_class_id", "model_id", "specs"}
+//	GET  /v1/health                  {"ok", "role", "model", "env_class_id", "model_id", "specs", "delete_order"}
 //	POST /v1/assemble                {"input_b64", "registration_hash", "work_units", "task_id", "task_type"} -> {"request"} | {"request": null, "reason"}
 //	POST /v1/generate                {"request", "input_hex"} -> the commitment of that request
 //	GET  /v1/file/<task id hex>      the delivered file (PNG / MP4)
 //	GET  /v1/opening/<task id hex>   the opening file
 //	GET  /v1/input/<task id hex>     the order's input bytes
+//	DELETE /v1/order/<task id hex>   {"deleted": true|false} (409 while generating)
 //
 // A request already committed returns its existing commitment, so a Worker that
 // restarts in the middle of a task asks again rather than keeping its own copy.
@@ -83,6 +84,8 @@ const (
 	DefaultGenerateTimeout = 30 * time.Minute
 	// DefaultFetchTimeout bounds one read of a stored file.
 	DefaultFetchTimeout = 10 * time.Minute
+	// DefaultDeleteTimeout bounds one DELETE /v1/order/<id> call.
+	DefaultDeleteTimeout = 30 * time.Second
 	// DefaultMaxFileBytes matches the service's own body bound.
 	DefaultMaxFileBytes = 256 << 20
 	// maxServiceErrorBytes bounds the part of an error body kept in an error.
@@ -194,12 +197,13 @@ type ServiceCommitment struct {
 
 // ServiceHealth is the service's /v1/health answer.
 type ServiceHealth struct {
-	OK         bool            `json:"ok"`
-	Role       string          `json:"role"`
-	Model      string          `json:"model"`
-	EnvClassID string          `json:"env_class_id"`
-	ModelID    string          `json:"model_id"`
-	Specs      json.RawMessage `json:"specs"`
+	OK          bool            `json:"ok"`
+	Role        string          `json:"role"`
+	Model       string          `json:"model"`
+	EnvClassID  string          `json:"env_class_id"`
+	ModelID     string          `json:"model_id"`
+	Specs       json.RawMessage `json:"specs"`
+	DeleteOrder bool            `json:"delete_order,omitempty"`
 }
 
 // Health reads the service's health answer.
@@ -381,6 +385,34 @@ func (s *Service) Opening(ctx context.Context, taskID string) ([]byte, error) {
 // Input reads the order input bytes the service keeps with a committed task.
 func (s *Service) Input(ctx context.Context, taskID string) ([]byte, error) {
 	return s.stored(ctx, "input", taskID, orDefault64(s.MaxFileBytes, DefaultMaxFileBytes))
+}
+
+// DeleteOrder removes a committed order's material from the worker service. It
+// returns true when files were removed and false when the order was already
+// absent. HTTP 409 (order currently generating), 5xx, and transport failures
+// return an error so the caller retries later.
+func (s *Service) DeleteOrder(ctx context.Context, taskID string) (bool, error) {
+	taskID = strings.ToLower(strings.TrimPrefix(taskID, "0x"))
+	if !isLowerHex(taskID) || len(taskID) != RequestIDSize {
+		return false, fmt.Errorf("task ID must be %d hex characters, got %q", RequestIDSize, taskID)
+	}
+	timeout := min(orDefault(s.FetchTimeout, DefaultFetchTimeout), DefaultDeleteTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	body, err := s.do(ctx, http.MethodDelete, "/v1/order/"+taskID, nil, maxServiceJSONBytes)
+	if err != nil {
+		return false, err
+	}
+	var answer struct {
+		Deleted *bool `json:"deleted"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return false, fmt.Errorf("decode the ivc service delete answer: %w", err)
+	}
+	if answer.Deleted == nil {
+		return false, errors.New("the ivc service delete answer omitted \"deleted\"")
+	}
+	return *answer.Deleted, nil
 }
 
 func (s *Service) stored(ctx context.Context, kind, taskID string, limit int64) ([]byte, error) {

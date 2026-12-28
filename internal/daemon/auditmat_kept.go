@@ -167,19 +167,23 @@ func (d *DiffusionWorker) servesOnlyPersistedVideo() bool {
 	return hasVideo
 }
 
-// holdsPreDrawTask reports whether this worker still holds a diffusion task
-// record for id. While it does, the order may not have been drawn yet and
-// SweepParked must not drop its parked bundle on unknown chain answers. Read
-// errors fail safe (true) so a transient filesystem error never drops material.
+// holdsPreDrawTask reports whether this worker still holds an active (not
+// pending-delete) diffusion task record for id. While it does, the order may
+// not have been drawn yet and SweepParked must not drop its parked bundle on
+// unknown chain answers. Read errors fail safe (true) so a transient filesystem
+// error never drops material.
 func (d *DiffusionWorker) holdsPreDrawTask(id [32]byte) bool {
 	if d == nil {
 		return false
 	}
-	_, err := d.tasks.get(hex.EncodeToString(id[:]))
+	rec, err := d.tasks.get(hex.EncodeToString(id[:]))
 	if errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	return true
+	if err != nil {
+		return true
+	}
+	return !rec.PendingDelete
 }
 
 // servesVideo reports whether this node takes video orders whose material an audit
