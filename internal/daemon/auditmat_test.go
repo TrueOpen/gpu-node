@@ -37,45 +37,7 @@ func TestAuditMaterialSourceBuildsACheckableTextBundle(t *testing.T) {
 	for i := range taskID {
 		taskID[i] = 0x5a
 	}
-	taskHash := layout.StoredHash(codec.HashBytes([]byte("task hash")))
-	ticket := layout.StoredHash(codec.HashBytes([]byte("ticket")))
-	input, output := []byte("the order input"), []byte("the generated text")
-	if err := layout.InferAssignmentBatch(ctx, st, taskHash,
-		layout.TaskRecord{AcceptedInputHash: layout.StoredHash(codec.HashBytes(input)), BuilderOperatorAddress: "trueopen1builder"},
-		layout.InferRecord{TaskID: hex.EncodeToString(taskID[:]), DispatchTicketHash: ticket, Stage: layout.StageSucceeded, OutputDigest: layout.StoredHash(codec.HashBytes(output))},
-	); err != nil {
-		t.Fatal(err)
-	}
-	scope := codec.Hash(layout.DispatchEvidenceScope(taskHash, ticket))
-	if _, err := ev.Write(ctx, evidence.WriteRequest{TaskHash: codec.Hash(taskHash), TaskID: hex.EncodeToString(taskID[:]), Kind: string(layout.ArtifactTaskInput), Data: input}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ev.Write(ctx, evidence.WriteRequest{TaskHash: scope, TaskID: hex.EncodeToString(taskID[:]), Kind: "worker-output", Data: output}); err != nil {
-		t.Fatal(err)
-	}
-	hash := hex.EncodeToString(bytes.Repeat([]byte{7}, 32))
-	operator := "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
-	publish := func(id evidence.BundleID, kind string, arts map[string][]byte, order []string) {
-		m := evidencebundle.Manifest{ChainID: "c", EvidenceKind: kind, EvidenceSchemaHash: hash, Version: 1, ProducerKind: "WORKER",
-			ProducerOperator: operator, TaskHash: hash, TaskID: hex.EncodeToString(taskID[:]), VerifyRound: 1}
-		var data [][]byte
-		for _, name := range order {
-			m.Artifacts = append(m.Artifacts, evidencebundle.NewArtifact(name, arts[name]))
-			data = append(data, arts[name])
-		}
-		raw, err := m.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ev.PublishBundle(ctx, evidence.BundleRequest{ID: id, Manifest: raw, Artifacts: data}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	publish(evidence.WorkerTokenBundle(scope), evidencebundle.KindWorkerTokenOpening,
-		map[string][]byte{"generated_token_ids": {1, 2}, "generation_params": []byte("{}"), "input_token_ids": {3}},
-		[]string{"generated_token_ids", "generation_params", "input_token_ids"})
-	publish(evidence.WorkerValueBundle(scope), evidencebundle.KindWorkerValueOpening,
-		map[string][]byte{"worker_values": {9, 9, 9}}, []string{"worker_values"})
+	input, output, publish := writeTextOrder(t, st, ev, taskID)
 
 	src := auditMaterialSource{evidence: ev, store: st}
 	bundle, err := src.Bundle(ctx, auditmat.TaskRef{TaskID: taskID})
@@ -104,8 +66,55 @@ func TestAuditMaterialSourceBuildsACheckableTextBundle(t *testing.T) {
 	}
 
 	// A profile with the anchor opening is refused rather than half-built.
-	publish(evidence.WorkerAnchorBundle(scope), evidencebundle.KindWorkerAnchorOpening, map[string][]byte{"anchor_commit": {5}}, []string{"anchor_commit"})
+	publish(evidence.WorkerAnchorBundle, evidencebundle.KindWorkerAnchorOpening, map[string][]byte{"anchor_commit": {5}}, []string{"anchor_commit"})
 	if _, err := src.Bundle(ctx, auditmat.TaskRef{TaskID: taskID}); !errors.Is(err, auditmat.ErrUnsupportedProfile) {
 		t.Fatalf("anchor profile: %v", err)
 	}
+}
+
+// writeTextOrder writes the local records and evidence of a finished text order;
+// publish adds an evidence bundle of its own to them.
+func writeTextOrder(t *testing.T, st *store.Store, ev *evidence.Store, taskID [32]byte) (input, output []byte, publish func(bundle func(codec.Hash) evidence.BundleID, kind string, arts map[string][]byte, order []string)) {
+	t.Helper()
+	ctx := context.Background()
+	taskHash := layout.StoredHash(codec.HashBytes(append([]byte("task hash"), taskID[:]...)))
+	ticket := layout.StoredHash(codec.HashBytes([]byte("ticket")))
+	input, output = []byte("the order input"), []byte("the generated text")
+	if err := layout.InferAssignmentBatch(ctx, st, taskHash,
+		layout.TaskRecord{AcceptedInputHash: layout.StoredHash(codec.HashBytes(input)), BuilderOperatorAddress: "trueopen1builder"},
+		layout.InferRecord{TaskID: hex.EncodeToString(taskID[:]), DispatchTicketHash: ticket, Stage: layout.StageSucceeded, OutputDigest: layout.StoredHash(codec.HashBytes(output))},
+	); err != nil {
+		t.Fatal(err)
+	}
+	scope := codec.Hash(layout.DispatchEvidenceScope(taskHash, ticket))
+	if _, err := ev.Write(ctx, evidence.WriteRequest{TaskHash: codec.Hash(taskHash), TaskID: hex.EncodeToString(taskID[:]), Kind: string(layout.ArtifactTaskInput), Data: input}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ev.Write(ctx, evidence.WriteRequest{TaskHash: scope, TaskID: hex.EncodeToString(taskID[:]), Kind: "worker-output", Data: output}); err != nil {
+		t.Fatal(err)
+	}
+	hash := hex.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	operator := "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
+	publish = func(bundle func(codec.Hash) evidence.BundleID, kind string, arts map[string][]byte, order []string) {
+		m := evidencebundle.Manifest{ChainID: "c", EvidenceKind: kind, EvidenceSchemaHash: hash, Version: 1, ProducerKind: "WORKER",
+			ProducerOperator: operator, TaskHash: hash, TaskID: hex.EncodeToString(taskID[:]), VerifyRound: 1}
+		var data [][]byte
+		for _, name := range order {
+			m.Artifacts = append(m.Artifacts, evidencebundle.NewArtifact(name, arts[name]))
+			data = append(data, arts[name])
+		}
+		raw, err := m.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ev.PublishBundle(ctx, evidence.BundleRequest{ID: bundle(scope), Manifest: raw, Artifacts: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(evidence.WorkerTokenBundle, evidencebundle.KindWorkerTokenOpening,
+		map[string][]byte{"generated_token_ids": {1, 2}, "generation_params": []byte("{}"), "input_token_ids": {3}},
+		[]string{"generated_token_ids", "generation_params", "input_token_ids"})
+	publish(evidence.WorkerValueBundle, evidencebundle.KindWorkerValueOpening,
+		map[string][]byte{"worker_values": {9, 9, 9}}, []string{"worker_values"})
+	return input, output, publish
 }

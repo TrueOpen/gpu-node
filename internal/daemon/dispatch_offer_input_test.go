@@ -83,7 +83,7 @@ func (h *offerInputHarness) offered(t *testing.T) layout.DispatchRecord {
 		t.Fatalf("lease: %v %v", ok, err)
 	}
 	image := &taskv1.TaskOrderV3{TaskType: sharedv1.TaskType_TASK_TYPE_IMAGE_GENERATION, GenerationParams: &taskv1.GenerationParamsV1{MaxOutputTokens: 420}}
-	started, err := h.d.startOfferInputCheck(ctx, h.a, rec, h.fx.ticket, image, 3, h.diff.f.registration)
+	started, err := h.d.startOfferInputCheck(ctx, h.a, rec, h.fx.ticket, image, 3, h.diff.f.registration, offerAttestation{})
 	if err != nil || !started {
 		t.Fatalf("check started %v: %v", started, err)
 	}
@@ -267,12 +267,12 @@ func TestOfferStageCheckSkipped(t *testing.T) {
 	h := newOfferInputHarness(t, nil)
 	h.d.cfg.OfferInputCheckOff = true
 	image := &taskv1.TaskOrderV3{TaskType: sharedv1.TaskType_TASK_TYPE_IMAGE_GENERATION, GenerationParams: &taskv1.GenerationParamsV1{MaxOutputTokens: 420}}
-	if started, err := h.d.startOfferInputCheck(context.Background(), h.a, h.record0(t), h.fx.ticket, image, 3, h.diff.f.registration); started || err != nil {
+	if started, err := h.d.startOfferInputCheck(context.Background(), h.a, h.record0(t), h.fx.ticket, image, 3, h.diff.f.registration, offerAttestation{}); started || err != nil {
 		t.Fatalf("check off: started %v %v", started, err)
 	}
 	h = newOfferInputHarness(t, nil)
 	h.now = time.UnixMilli(int64(h.fx.ticket.GetAcceptDeadlineMs()) - 400)
-	if started, err := h.d.startOfferInputCheck(context.Background(), h.a, h.record0(t), h.fx.ticket, image, 3, h.diff.f.registration); started || err != nil {
+	if started, err := h.d.startOfferInputCheck(context.Background(), h.a, h.record0(t), h.fx.ticket, image, 3, h.diff.f.registration, offerAttestation{}); started || err != nil {
 		t.Fatalf("short window: started %v %v", started, err)
 	}
 	if n := len(h.sent()); n != 0 {

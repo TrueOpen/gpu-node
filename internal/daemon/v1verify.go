@@ -75,6 +75,20 @@ func (c V1VerifyChain) BlockTime(ctx context.Context, height uint64) (time.Time,
 	return bt.BlockTime(ctx, height)
 }
 
+// SelectedTaskBuilders implements v1verify.TaskBuilderLister when the Keeper
+// client reads a task's Task Builders.
+func (c V1VerifyChain) SelectedTaskBuilders(ctx context.Context, taskID [32]byte) ([]string, error) {
+	keeper, ok := c.Keeper.(taskBuildersKeeper)
+	if !ok {
+		return nil, errors.New("the Keeper client does not read a task's Task Builders")
+	}
+	return keeper.SelectedTaskBuilders(ctx, hex.EncodeToString(taskID[:]))
+}
+
+type taskBuildersKeeper interface {
+	SelectedTaskBuilders(ctx context.Context, taskID string) ([]string, error)
+}
+
 func (c V1VerifyChain) View(ctx context.Context, taskID [32]byte) (*taskv1.V1AuditMaterialViewV1, error) {
 	view, err := c.Keeper.V1AuditMaterial(ctx, taskID[:])
 	if errors.Is(err, chainclient.ErrNotFound) {
@@ -318,6 +332,9 @@ func (f V1VerifyFetcher) Fetch(ctx context.Context, holder string, taskID [32]by
 var (
 	V1DownloadDrainIdle = time.Second
 	V1DownloadDrainMax  = 10 * time.Second
+	// V1DownloadStall ends a download that brought no byte for this long, so
+	// that a Task Builder that hangs does not keep the seat from reporting.
+	V1DownloadStall = 60 * time.Second
 )
 
 // readEnvelope downloads the presigned object. The holder takes its TCP
@@ -327,7 +344,8 @@ var (
 // attempt ends the read drains -- it keeps going while bytes still arrive --
 // and is cut only after V1DownloadDrainIdle without one (the holder
 // stopped sending: no proof of full delivery exists) or V1DownloadDrainMax.
-// A node shutdown (ctx's parent) is handled by the caller, which reports
+// Before that it is cut only after V1DownloadStall without a byte (no proof of
+// full delivery exists then either). A node shutdown (ctx's parent) is handled by the caller, which reports
 // nothing then.
 func (f V1VerifyFetcher) readEnvelope(ctx context.Context, client *http.Client, url, dc string, limit uint64) ([]byte, error) {
 	reqCtx, cancelReq := context.WithCancel(context.WithoutCancel(ctx))
@@ -377,10 +395,25 @@ func (f V1VerifyFetcher) readEnvelope(ctx context.Context, client *http.Client, 
 		}
 		done <- result{body: buf.Bytes()}
 	}()
-	select {
-	case r := <-done:
-		return r.body, r.err
-	case <-ctx.Done():
+	stall := time.NewTicker(V1DownloadStall)
+	defer stall.Stop()
+	for last := int64(-1); ctx.Err() == nil; {
+		select {
+		case r := <-done:
+			return r.body, r.err
+		case <-ctx.Done():
+		case <-stall.C:
+			now := progress.Load()
+			if now == last {
+				cancelReq()
+				r := <-done
+				if r.err == nil {
+					return r.body, nil
+				}
+				return nil, fmt.Errorf("download from %s brought no byte for %s (%d bytes read)", dc, V1DownloadStall, now)
+			}
+			last = now
+		}
 	}
 	// The attempt ended: drain while bytes still arrive.
 	deadline := time.NewTimer(V1DownloadDrainMax)
@@ -449,7 +482,9 @@ func (f V1VerifyFetcher) checkDownloadHost(raw string) error {
 
 // V1VerifyTx submits this node's own V1 transactions: commit, reveal and
 // report under the current service address (never relayed by a Task
-// Builder), the reference verdict under the reference operator key.
+// Builder), the reference verdict under the reference operator key. The engine
+// sends a refused one again after a few blocks, so none waits here with the
+// signer's lock held (CallerRetries).
 type V1VerifyTx struct {
 	Runtime *Runtime
 	// Reference / ReferenceAddress sign MsgSubmitReferenceVerdict; nil when
@@ -476,8 +511,10 @@ func (t V1VerifyTx) referenceSerial() *sync.Mutex {
 	return t.ReferenceSerial
 }
 
-func lockSerial(m *sync.Mutex) func() {
-	if m == nil {
+// serial locks one signer's transactions. With tx.shared_sequences the Broadcaster gives them
+// different sequences, so none waits for the inclusion of another one.
+func (t V1VerifyTx) serial(m *sync.Mutex) func() {
+	if m == nil || t.Runtime != nil && t.Runtime.cfg.Tx.SharedSequences {
 		return func() {}
 	}
 	m.Lock()
@@ -518,9 +555,9 @@ func (t V1VerifyTx) SubmitCommit(ctx context.Context, c nodewire.VerifyCommitV1,
 	if err != nil {
 		return v1verify.TxOutcome{}, err
 	}
-	unlock := lockSerial(t.WorkloadSerial)
+	unlock := t.serial(t.WorkloadSerial)
 	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(c.TaskID), Kind: txclient.MsgSubmitVerifyCommit, Payload: payload,
-		DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_COMMIT_SELF_SUBMIT_V1", c.CommitHash),
+		DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_COMMIT_SELF_SUBMIT_V1", c.CommitHash),
 		V1Panel: true})
 	unlock()
 	if err != nil {
@@ -576,9 +613,9 @@ func (t V1VerifyTx) SubmitResult(ctx context.Context, r nodewire.ResultReceiptV3
 	if err != nil {
 		return v1verify.TxOutcome{}, err
 	}
-	unlock := lockSerial(t.WorkloadSerial)
+	unlock := t.serial(t.WorkloadSerial)
 	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(r.TaskID), Kind: txclient.MsgSubmitVerifyResult, Payload: payload,
-		DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_REVEAL_SELF_SUBMIT_V1", r.VerifierValueRoot)})
+		DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_PANEL_REVEAL_SELF_SUBMIT_V1", r.VerifierValueRoot)})
 	unlock()
 	if err != nil {
 		return v1verify.TxOutcome{}, err
@@ -594,17 +631,20 @@ func (t V1VerifyTx) SubmitReport(ctx context.Context, taskID [32]byte, reason ui
 		return v1verify.TxOutcome{}, err
 	}
 	name := txclient.DataUnavailableReasonBuilderUnavailable
-	if reason == v1verify.ReasonWorkerEvidenceInvalid {
+	switch reason {
+	case v1verify.ReasonWorkerEvidenceInvalid:
 		name = txclient.DataUnavailableReasonWorkerEvidenceInvalid
+	case v1verify.ReasonCheckVersionUnsupported:
+		name = txclient.DataUnavailableReasonCheckVersion
 	}
 	payload, err := txclient.MarshalMessage(txclient.MsgReportDataUnavailable, txclient.ReportDataUnavailableMessage{
 		TaskID: hex32(taskID[:]), VerifyRound: 1, SubmitterAddress: addr, EvidenceKind: txclient.EvidenceKindUnspecified, Reason: name})
 	if err != nil {
 		return v1verify.TxOutcome{}, err
 	}
-	unlock := lockSerial(t.WorkloadSerial)
+	unlock := t.serial(t.WorkloadSerial)
 	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgReportDataUnavailable, Payload: payload,
-		DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REPORT_V1", append(taskID[:], byte(reason)))})
+		DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REPORT_V1", append(taskID[:], byte(reason)))})
 	unlock()
 	if err != nil {
 		return v1verify.TxOutcome{}, err
@@ -623,7 +663,7 @@ func (t V1VerifyTx) SubmitReferenceVerdict(ctx context.Context, msg *taskv1.MsgS
 	if err != nil {
 		return v1verify.TxOutcome{}, err
 	}
-	unlock := lockSerial(t.referenceSerial())
+	unlock := t.serial(t.referenceSerial())
 	if open != nil {
 		// I5 item 2: the last check, under the signer's lock, right before
 		// signing (the verdict may have waited for this node's other
@@ -634,7 +674,7 @@ func (t V1VerifyTx) SubmitReferenceVerdict(ctx context.Context, msg *taskv1.MsgS
 		}
 	}
 	obs, err := t.Reference.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(m.GetTaskId()), Kind: txclient.MsgSubmitReferenceVerdict,
-		Payload: payload, DeadlineHeight: deadline, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_REFERENCE_VERDICT_V1", payload)})
+		Payload: payload, DeadlineHeight: deadline, CallerRetries: true, FeeCap: t.feeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_REFERENCE_VERDICT_V1", payload)})
 	unlock()
 	if err != nil {
 		return v1verify.TxOutcome{}, err

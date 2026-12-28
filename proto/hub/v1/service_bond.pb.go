@@ -8,6 +8,7 @@ package types
 
 import (
 	_ "github.com/TrueOpen/cortex/proto/cosmos_proto"
+	_ "github.com/TrueOpen/cortex/proto/gogoproto"
 	v1 "github.com/TrueOpen/cortex/proto/shared/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -92,9 +93,10 @@ type ServiceBondState struct {
 	NormalActionCountSinceJail uint32                 `protobuf:"varint,10,opt,name=normal_action_count_since_jail,json=normalActionCountSinceJail,proto3" json:"normal_action_count_since_jail,omitempty"`
 	LastStakeHeight            uint64                 `protobuf:"varint,11,opt,name=last_stake_height,json=lastStakeHeight,proto3" json:"last_stake_height,omitempty"`
 	LastUnstakeHeight          uint64                 `protobuf:"varint,12,opt,name=last_unstake_height,json=lastUnstakeHeight,proto3" json:"last_unstake_height,omitempty"`
-	// Accounts that funded the bond: the signer of the first stake message and
-	// of later top-ups from other accounts, at most four. A Verifier whose bond
-	// shares a funder with a Worker's bond is not drawn to audit that Worker.
+	// Accounts that funded the bond, ascending, at most four, recorded with
+	// MsgRegisterBondFunder. Operators that share a funder count as one entity: a
+	// Verifier whose bond shares a funder with a Worker's bond is not drawn to audit
+	// that Worker. Cleared when the operator exits.
 	BondFunderAddresses []string `protobuf:"bytes,13,rep,name=bond_funder_addresses,json=bondFunderAddresses,proto3" json:"bond_funder_addresses,omitempty"`
 	// The operator is not a Worker dispatch candidate while this is set. It may
 	// finish tasks already assigned and may still be drawn as a Verifier.
@@ -124,8 +126,10 @@ type ServiceBondState struct {
 	// Declared in-flight verification cap; 0 inherits
 	// default_verifier_max_concurrent.
 	MaxConcurrentVerifications uint32 `protobuf:"varint,24,opt,name=max_concurrent_verifications,json=maxConcurrentVerifications,proto3" json:"max_concurrent_verifications,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Bond floors frozen for this operator, ascending by resource_tier.
+	BondFloorSnapshots []*BondFloorSnapshotV1 `protobuf:"bytes,25,rep,name=bond_floor_snapshots,json=bondFloorSnapshots,proto3" json:"bond_floor_snapshots,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ServiceBondState) Reset() {
@@ -326,6 +330,79 @@ func (x *ServiceBondState) GetMaxConcurrentVerifications() uint32 {
 	return 0
 }
 
+func (x *ServiceBondState) GetBondFloorSnapshots() []*BondFloorSnapshotV1 {
+	if x != nil {
+		return x.BondFloorSnapshots
+	}
+	return nil
+}
+
+// BondFloorSnapshotV1 is the bond floor one operator joined a resource tier at.
+// It is written when the operator first meets WorkerBondFloorV1.min_bond of the
+// tier. From then on the floor that applies to the operator is the lower of this
+// and the current parameter, so a raised parameter reaches new operators only
+// and never asks an earlier one for more. The row ends when the operator exits
+// with its whole bond; a later return takes the parameter of that time.
+type BondFloorSnapshotV1 struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ResourceTier   uint32                 `protobuf:"varint,1,opt,name=resource_tier,json=resourceTier,proto3" json:"resource_tier,omitempty"`
+	MinBond        *v1.Amount             `protobuf:"bytes,2,opt,name=min_bond,json=minBond,proto3" json:"min_bond,omitempty"`
+	SnapshotHeight uint64                 `protobuf:"varint,3,opt,name=snapshot_height,json=snapshotHeight,proto3" json:"snapshot_height,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *BondFloorSnapshotV1) Reset() {
+	*x = BondFloorSnapshotV1{}
+	mi := &file_hub_v1_service_bond_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BondFloorSnapshotV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BondFloorSnapshotV1) ProtoMessage() {}
+
+func (x *BondFloorSnapshotV1) ProtoReflect() protoreflect.Message {
+	mi := &file_hub_v1_service_bond_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BondFloorSnapshotV1.ProtoReflect.Descriptor instead.
+func (*BondFloorSnapshotV1) Descriptor() ([]byte, []int) {
+	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *BondFloorSnapshotV1) GetResourceTier() uint32 {
+	if x != nil {
+		return x.ResourceTier
+	}
+	return 0
+}
+
+func (x *BondFloorSnapshotV1) GetMinBond() *v1.Amount {
+	if x != nil {
+		return x.MinBond
+	}
+	return nil
+}
+
+func (x *BondFloorSnapshotV1) GetSnapshotHeight() uint64 {
+	if x != nil {
+		return x.SnapshotHeight
+	}
+	return 0
+}
+
 // WorkerQuotaState is the order value one Worker has reserved and settled in
 // one settlement period (key (operator_address, period)). The quota of a
 // period is effective_active_bond * worker_quota_period_value_bps_of_bond /
@@ -346,7 +423,7 @@ type WorkerQuotaState struct {
 
 func (x *WorkerQuotaState) Reset() {
 	*x = WorkerQuotaState{}
-	mi := &file_hub_v1_service_bond_proto_msgTypes[1]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -358,7 +435,7 @@ func (x *WorkerQuotaState) String() string {
 func (*WorkerQuotaState) ProtoMessage() {}
 
 func (x *WorkerQuotaState) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_service_bond_proto_msgTypes[1]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -371,7 +448,7 @@ func (x *WorkerQuotaState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerQuotaState.ProtoReflect.Descriptor instead.
 func (*WorkerQuotaState) Descriptor() ([]byte, []int) {
-	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{1}
+	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *WorkerQuotaState) GetOperatorAddress() string {
@@ -409,23 +486,29 @@ func (x *WorkerQuotaState) GetUpdatedHeight() uint64 {
 	return 0
 }
 
-// UnbondingState is one open or matured service unbonding entry (6.4).
+// UnbondingState is one open or matured service unbonding entry (6.4). An entry
+// matures by time when mature_time is set and by mature_height otherwise.
 type UnbondingState struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	UnbondingId        []byte                 `protobuf:"bytes,1,opt,name=unbonding_id,json=unbondingId,proto3" json:"unbonding_id,omitempty"`
-	OperatorAddress    string                 `protobuf:"bytes,2,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
-	Amount             uint64                 `protobuf:"varint,3,opt,name=amount,proto3" json:"amount,omitempty"`
-	RequestHeight      uint64                 `protobuf:"varint,4,opt,name=request_height,json=requestHeight,proto3" json:"request_height,omitempty"`
-	MatureHeight       uint64                 `protobuf:"varint,5,opt,name=mature_height,json=matureHeight,proto3" json:"mature_height,omitempty"`
-	Status             UnbondingStatus        `protobuf:"varint,6,opt,name=status,proto3,enum=hub.v1.UnbondingStatus" json:"status,omitempty"`
-	SlashAppliedAmount uint64                 `protobuf:"varint,8,opt,name=slash_applied_amount,json=slashAppliedAmount,proto3" json:"slash_applied_amount,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	UnbondingId     []byte                 `protobuf:"bytes,1,opt,name=unbonding_id,json=unbondingId,proto3" json:"unbonding_id,omitempty"`
+	OperatorAddress string                 `protobuf:"bytes,2,opt,name=operator_address,json=operatorAddress,proto3" json:"operator_address,omitempty"`
+	Amount          uint64                 `protobuf:"varint,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	RequestHeight   uint64                 `protobuf:"varint,4,opt,name=request_height,json=requestHeight,proto3" json:"request_height,omitempty"`
+	// Zero when mature_time is set.
+	MatureHeight       uint64          `protobuf:"varint,5,opt,name=mature_height,json=matureHeight,proto3" json:"mature_height,omitempty"`
+	Status             UnbondingStatus `protobuf:"varint,6,opt,name=status,proto3,enum=hub.v1.UnbondingStatus" json:"status,omitempty"`
+	SlashAppliedAmount uint64          `protobuf:"varint,8,opt,name=slash_applied_amount,json=slashAppliedAmount,proto3" json:"slash_applied_amount,omitempty"`
+	// UNIX seconds the entry matures at, fixed when the request is made: request
+	// time + EconomicsParamsV1.service_unbonding_seconds. Zero for an entry that
+	// matures by height, which includes every entry written before this field.
+	MatureTime    uint64 `protobuf:"varint,9,opt,name=mature_time,json=matureTime,proto3" json:"mature_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UnbondingState) Reset() {
 	*x = UnbondingState{}
-	mi := &file_hub_v1_service_bond_proto_msgTypes[2]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -437,7 +520,7 @@ func (x *UnbondingState) String() string {
 func (*UnbondingState) ProtoMessage() {}
 
 func (x *UnbondingState) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_service_bond_proto_msgTypes[2]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -450,7 +533,7 @@ func (x *UnbondingState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnbondingState.ProtoReflect.Descriptor instead.
 func (*UnbondingState) Descriptor() ([]byte, []int) {
-	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{2}
+	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *UnbondingState) GetUnbondingId() []byte {
@@ -502,6 +585,13 @@ func (x *UnbondingState) GetSlashAppliedAmount() uint64 {
 	return 0
 }
 
+func (x *UnbondingState) GetMatureTime() uint64 {
+	if x != nil {
+		return x.MatureTime
+	}
+	return 0
+}
+
 // UnbondingReceiptState is the terminal receipt of one withdrawn or slashed unbonding (6.4).
 type UnbondingReceiptState struct {
 	state           protoimpl.MessageState         `protogen:"open.v1"`
@@ -519,7 +609,7 @@ type UnbondingReceiptState struct {
 
 func (x *UnbondingReceiptState) Reset() {
 	*x = UnbondingReceiptState{}
-	mi := &file_hub_v1_service_bond_proto_msgTypes[3]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -531,7 +621,7 @@ func (x *UnbondingReceiptState) String() string {
 func (*UnbondingReceiptState) ProtoMessage() {}
 
 func (x *UnbondingReceiptState) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_service_bond_proto_msgTypes[3]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -544,7 +634,7 @@ func (x *UnbondingReceiptState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnbondingReceiptState.ProtoReflect.Descriptor instead.
 func (*UnbondingReceiptState) Descriptor() ([]byte, []int) {
-	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{3}
+	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *UnbondingReceiptState) GetUnbondingId() []byte {
@@ -626,7 +716,7 @@ type TaskLiabilityReservationState struct {
 
 func (x *TaskLiabilityReservationState) Reset() {
 	*x = TaskLiabilityReservationState{}
-	mi := &file_hub_v1_service_bond_proto_msgTypes[4]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -638,7 +728,7 @@ func (x *TaskLiabilityReservationState) String() string {
 func (*TaskLiabilityReservationState) ProtoMessage() {}
 
 func (x *TaskLiabilityReservationState) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_service_bond_proto_msgTypes[4]
+	mi := &file_hub_v1_service_bond_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -651,7 +741,7 @@ func (x *TaskLiabilityReservationState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskLiabilityReservationState.ProtoReflect.Descriptor instead.
 func (*TaskLiabilityReservationState) Descriptor() ([]byte, []int) {
-	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{4}
+	return file_hub_v1_service_bond_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *TaskLiabilityReservationState) GetSchemaVersion() uint32 {
@@ -742,8 +832,7 @@ var File_hub_v1_service_bond_proto protoreflect.FileDescriptor
 
 const file_hub_v1_service_bond_proto_rawDesc = "" +
 	"\n" +
-	"\x19hub/v1/service_bond.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x13hub/v1/common.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xd5\n" +
-	"\n" +
+	"\x19hub/v1/service_bond.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x13hub/v1/common.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xaa\v\n" +
 	"\x10ServiceBondState\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x1f\n" +
 	"\vactive_bond\x18\x02 \x01(\x04R\n" +
@@ -771,13 +860,18 @@ const file_hub_v1_service_bond_proto_rawDesc = "" +
 	"\x17verifier_auto_suspended\x18\x15 \x01(\bR\x15verifierAutoSuspended\x12E\n" +
 	"\x1fverifier_suspended_until_height\x18\x16 \x01(\x04R\x1cverifierSuspendedUntilHeight\x12X\n" +
 	"\x1bauthorized_funder_addresses\x18\x17 \x03(\tB\x18Ҵ-\x14cosmos.AddressStringR\x19authorizedFunderAddresses\x12@\n" +
-	"\x1cmax_concurrent_verifications\x18\x18 \x01(\rR\x1amaxConcurrentVerifications\"\xe2\x01\n" +
+	"\x1cmax_concurrent_verifications\x18\x18 \x01(\rR\x1amaxConcurrentVerifications\x12S\n" +
+	"\x14bond_floor_snapshots\x18\x19 \x03(\v2\x1b.hub.v1.BondFloorSnapshotV1B\x04\xc8\xde\x1f\x00R\x12bondFloorSnapshots\"\x97\x01\n" +
+	"\x13BondFloorSnapshotV1\x12#\n" +
+	"\rresource_tier\x18\x01 \x01(\rR\fresourceTier\x122\n" +
+	"\bmin_bond\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\aminBond\x12'\n" +
+	"\x0fsnapshot_height\x18\x03 \x01(\x04R\x0esnapshotHeight\"\xe2\x01\n" +
 	"\x10WorkerQuotaState\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12%\n" +
 	"\x0ereserved_value\x18\x03 \x01(\x04R\rreservedValue\x12#\n" +
 	"\rsettled_value\x18\x04 \x01(\x04R\fsettledValue\x12%\n" +
-	"\x0eupdated_height\x18\x05 \x01(\x04R\rupdatedHeight\"\xdf\x02\n" +
+	"\x0eupdated_height\x18\x05 \x01(\x04R\rupdatedHeight\"\x80\x03\n" +
 	"\x0eUnbondingState\x12'\n" +
 	"\funbonding_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\vunbondingId\x12C\n" +
 	"\x10operator_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x16\n" +
@@ -785,7 +879,9 @@ const file_hub_v1_service_bond_proto_rawDesc = "" +
 	"\x0erequest_height\x18\x04 \x01(\x04R\rrequestHeight\x12#\n" +
 	"\rmature_height\x18\x05 \x01(\x04R\fmatureHeight\x12/\n" +
 	"\x06status\x18\x06 \x01(\x0e2\x17.hub.v1.UnbondingStatusR\x06status\x120\n" +
-	"\x14slash_applied_amount\x18\b \x01(\x04R\x12slashAppliedAmountJ\x04\b\a\x10\bR\x12pending_slash_hold\"\x97\x03\n" +
+	"\x14slash_applied_amount\x18\b \x01(\x04R\x12slashAppliedAmount\x12\x1f\n" +
+	"\vmature_time\x18\t \x01(\x04R\n" +
+	"matureTimeJ\x04\b\a\x10\bR\x12pending_slash_hold\"\x97\x03\n" +
 	"\x15UnbondingReceiptState\x12!\n" +
 	"\funbonding_id\x18\x01 \x01(\fR\vunbondingId\x12C\n" +
 	"\x10operator_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12'\n" +
@@ -828,32 +924,36 @@ func file_hub_v1_service_bond_proto_rawDescGZIP() []byte {
 }
 
 var file_hub_v1_service_bond_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_hub_v1_service_bond_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_hub_v1_service_bond_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_hub_v1_service_bond_proto_goTypes = []any{
 	(ServiceRoleLockV1)(0),                // 0: hub.v1.ServiceRoleLockV1
 	(*ServiceBondState)(nil),              // 1: hub.v1.ServiceBondState
-	(*WorkerQuotaState)(nil),              // 2: hub.v1.WorkerQuotaState
-	(*UnbondingState)(nil),                // 3: hub.v1.UnbondingState
-	(*UnbondingReceiptState)(nil),         // 4: hub.v1.UnbondingReceiptState
-	(*TaskLiabilityReservationState)(nil), // 5: hub.v1.TaskLiabilityReservationState
-	(ServiceBondStatus)(0),                // 6: hub.v1.ServiceBondStatus
-	(UnbondingStatus)(0),                  // 7: hub.v1.UnbondingStatus
-	(UnbondingReceiptTerminalStatus)(0),   // 8: hub.v1.UnbondingReceiptTerminalStatus
-	(v1.Duty)(0),                          // 9: shared.v1.Duty
-	(LiabilityStatus)(0),                  // 10: hub.v1.LiabilityStatus
+	(*BondFloorSnapshotV1)(nil),           // 2: hub.v1.BondFloorSnapshotV1
+	(*WorkerQuotaState)(nil),              // 3: hub.v1.WorkerQuotaState
+	(*UnbondingState)(nil),                // 4: hub.v1.UnbondingState
+	(*UnbondingReceiptState)(nil),         // 5: hub.v1.UnbondingReceiptState
+	(*TaskLiabilityReservationState)(nil), // 6: hub.v1.TaskLiabilityReservationState
+	(ServiceBondStatus)(0),                // 7: hub.v1.ServiceBondStatus
+	(*v1.Amount)(nil),                     // 8: shared.v1.Amount
+	(UnbondingStatus)(0),                  // 9: hub.v1.UnbondingStatus
+	(UnbondingReceiptTerminalStatus)(0),   // 10: hub.v1.UnbondingReceiptTerminalStatus
+	(v1.Duty)(0),                          // 11: shared.v1.Duty
+	(LiabilityStatus)(0),                  // 12: hub.v1.LiabilityStatus
 }
 var file_hub_v1_service_bond_proto_depIdxs = []int32{
-	6,  // 0: hub.v1.ServiceBondState.status:type_name -> hub.v1.ServiceBondStatus
+	7,  // 0: hub.v1.ServiceBondState.status:type_name -> hub.v1.ServiceBondStatus
 	0,  // 1: hub.v1.ServiceBondState.role_lock:type_name -> hub.v1.ServiceRoleLockV1
-	7,  // 2: hub.v1.UnbondingState.status:type_name -> hub.v1.UnbondingStatus
-	8,  // 3: hub.v1.UnbondingReceiptState.terminal_status:type_name -> hub.v1.UnbondingReceiptTerminalStatus
-	9,  // 4: hub.v1.TaskLiabilityReservationState.duty:type_name -> shared.v1.Duty
-	10, // 5: hub.v1.TaskLiabilityReservationState.status:type_name -> hub.v1.LiabilityStatus
-	6,  // [6:6] is the sub-list for method output_type
-	6,  // [6:6] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	2,  // 2: hub.v1.ServiceBondState.bond_floor_snapshots:type_name -> hub.v1.BondFloorSnapshotV1
+	8,  // 3: hub.v1.BondFloorSnapshotV1.min_bond:type_name -> shared.v1.Amount
+	9,  // 4: hub.v1.UnbondingState.status:type_name -> hub.v1.UnbondingStatus
+	10, // 5: hub.v1.UnbondingReceiptState.terminal_status:type_name -> hub.v1.UnbondingReceiptTerminalStatus
+	11, // 6: hub.v1.TaskLiabilityReservationState.duty:type_name -> shared.v1.Duty
+	12, // 7: hub.v1.TaskLiabilityReservationState.status:type_name -> hub.v1.LiabilityStatus
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_service_bond_proto_init() }
@@ -868,7 +968,7 @@ func file_hub_v1_service_bond_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hub_v1_service_bond_proto_rawDesc), len(file_hub_v1_service_bond_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

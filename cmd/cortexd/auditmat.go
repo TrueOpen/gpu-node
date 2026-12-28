@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/TrueOpen/cortex/internal/auditmat"
@@ -12,6 +15,50 @@ import (
 	"github.com/TrueOpen/cortex/internal/daemon"
 	"github.com/TrueOpen/cortex/internal/evidence"
 )
+
+// auditDiskCredential is the systemd credential that opens the disk copy of the
+// audit material.
+const auditDiskCredential = "trueopen-audit-material"
+
+// auditDiskCopy is the directory of the disk copy and the secret that opens it:
+// the first source that is configured, nil when none is. A secret that cannot be
+// read has no Value.
+func auditDiskCopy(cfg config.Config) (string, *auditmat.DiskSecret) {
+	a := cfg.AuditMaterial
+	if a.MemoryOnly {
+		return "", nil
+	}
+	dir := strings.TrimSpace(a.DiskCopyDir)
+	if dir == "" {
+		dir = filepath.Join(cfg.Artifacts.Root, "audit-material")
+	}
+	path, source := strings.TrimSpace(a.DiskKeyFile), "audit_material.disk_key_file"
+	if creds := os.Getenv("CREDENTIALS_DIRECTORY"); path == "" && creds != "" {
+		if p := filepath.Join(creds, auditDiskCredential); fileExists(p) {
+			path, source = p, "systemd credential "+auditDiskCredential
+		}
+	}
+	if path == "" {
+		path, source = strings.TrimSpace(cfg.Signer.PasswordFile), "signer.password_file"
+	}
+	if path != "" {
+		secret, err := auditmat.ReadDiskSecret(path, source)
+		if err != nil {
+			slog.Error("ALARM: the secret of the audit material's disk copy cannot be read", "source", source, "error", err)
+			return dir, &auditmat.DiskSecret{Source: source}
+		}
+		return dir, secret
+	}
+	if name := strings.TrimSpace(cfg.Signer.PasswordEnv); name != "" && os.Getenv(name) != "" {
+		return dir, &auditmat.DiskSecret{Value: []byte(os.Getenv(name)), Source: "signer.password_env"}
+	}
+	return dir, nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
 
 // newAuditMaterialPlane builds the Worker side of the V1 audit material plane
 // (C4) from the audit_material block, or nil when it is off. Off, the node
@@ -33,6 +80,7 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 	if err != nil {
 		return nil, fmt.Errorf("audit_material evidence store: %w", err)
 	}
+	diskDir, diskSecret := auditDiskCopy(cfg)
 	plane, err := daemon.NewAuditMaterialPlane(daemon.AuditMaterialPlaneConfig{
 		ChainID: cfg.ChainID, Operator: cfg.LocalIdentity.OperatorAddress,
 		KeyDir: a.KeyDir, AllowNoRAMFS: a.AllowNonRAMFSForTests,
@@ -40,6 +88,8 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 		ReconcileEvery: time.Duration(a.ReconcileIntervalMS) * time.Millisecond, WatchLimit: a.WatchLimit,
 		LifecycleCap: a.LifecycleCapBlocks, KeyListen: a.KeyServiceListen,
 		KeyEndpoint: a.KeyServiceEndpoint, TLSCertFile: a.KeyServiceTLSCertFile, TLSKeyFile: a.KeyServiceTLSKeyFile,
+		TLSDir: filepath.Join(cfg.Artifacts.Root, "audit-tls"), AllowPrivateHosts: cfg.V1Verify.AllowPrivateDownloadHosts,
+		DiskDir: diskDir, DiskSecret: diskSecret, MinFreeDisk: a.MinFreeDiskBytes,
 		Limits: auditmat.Limits{MaxBytes: a.MaxKeyDirBytes, MaxTasks: a.MaxKeyDirTasks, BrakeBPS: a.AdmissionBrakeBPS},
 		Keeper: keeper, Store: rt.Store, Evidence: ev, Endpoints: rt.BuilderEndpoints,
 		Transport: builderclient.TaskDataTransport{
@@ -61,10 +111,11 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 	return plane, nil
 }
 
-// auditMaterialRunners are the task pass and the AuditKeyService listener.
+// auditMaterialRunners are the task pass, the TLS listener of the AuditKeyService
+// and WorkerMaterialService, and the check of the published endpoint.
 func auditMaterialRunners(p *daemon.AuditMaterialPlane) []runtimeRunner {
 	if p == nil {
 		return nil
 	}
-	return []runtimeRunner{p.Run, p.ServeKeys}
+	return []runtimeRunner{p.Run, p.ServeKeys, p.CheckMaterialEndpoint, p.SweepParked}
 }

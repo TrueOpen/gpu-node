@@ -80,7 +80,7 @@ dispatch:
     # missed probes: one Handler may hold the stream for handler_timeout_ms.
     keepalive_ms: 15000
     max_missed: 3
-  receipt_rescue_margin_blocks: 5
+  receipt_rescue_margin_blocks: 20
   omission:
     roster_grace_blocks: 20
     challenge_margin_blocks: 5

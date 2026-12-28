@@ -28,6 +28,9 @@ import (
 
 const frameName = "nexus.v1.DispatchStreamFrameV1"
 
+// movedTimeout bounds Config.Moved, which runs in the stream's main loop.
+const movedTimeout = 2 * time.Second
+
 // Config configures one Builder's DispatchStream session.
 type Config struct {
 	ChainID         string
@@ -50,8 +53,13 @@ type Config struct {
 	// generation). It is called for every Builder-signed frame; caching with
 	// rotation awareness is the caller's job (daemon's builderKeyCache).
 	BuilderKeys func(context.Context) (dispatchwire.BuilderKeys, error)
-	Store       *store.Store
-	Handler     Handler
+	// Moved, when set, reports why the current connection no longer leads to
+	// the Builder's published endpoint, and nil while it does or while that is
+	// not known. It is asked at every keepalive tick; an answer closes the
+	// stream, and the reconnect dials the published endpoint.
+	Moved   func(context.Context) error
+	Store   *store.Store
+	Handler Handler
 
 	KeepaliveEvery time.Duration // default 15s
 	PruneEvery     time.Duration // outbox + dedup prune while bound; default 10m
@@ -125,6 +133,9 @@ type Session struct {
 	// written holds the sequences whose frame a stream Send took without an
 	// error in this process (Flush); it is forgotten with sent.
 	written map[uint64]time.Time
+
+	// attests: the Builder declared input attestation on the current binding.
+	attests atomic.Bool
 
 	// curMu guards cur, the binding being served (nil between bindings), so
 	// Flush can send on it from a Handler or another goroutine.
@@ -368,6 +379,8 @@ func (s *Session) serve(ctx context.Context) (progressed bool, err error) {
 		// every Builder release.
 		c.stream.RequestHeader().Set(dispatch.InlineInputCapabilityHeader, declared)
 	}
+	s.attests.Store(false)
+	c.stream.RequestHeader().Set(dispatch.InputAttestationCapabilityHeader, dispatch.InputAttestationCapabilityValue)
 	// Buffered so the reader keeps receiving while the loop runs a Handler: a
 	// keepalive is answered by the reader (answerKeepalive) only once it has
 	// read it, and an unbuffered hand-off held the reader -- and every probe
@@ -398,6 +411,8 @@ func (s *Session) serve(ctx context.Context) (progressed bool, err error) {
 				r.err = err
 			} else {
 				r.raw = msg.b
+				// The response headers are in once a message is.
+				s.attests.Store(c.stream.ResponseHeader().Get(dispatch.InputAttestationCapabilityHeader) == dispatch.InputAttestationCapabilityValue)
 				// Answered here, not in the loop: see answerKeepalive.
 				handled, kaErr := s.answerKeepalive(c, msg.b)
 				if handled && kaErr == nil {
@@ -447,6 +462,16 @@ func (s *Session) serve(ctx context.Context) (progressed bool, err error) {
 			// failed read is not such an observation.
 			if keys, err := s.cfg.BuilderKeys(ctx); err == nil && !keys.CurrentActive {
 				return progressed, fmt.Errorf("Builder %s current service key is no longer ACTIVE", s.cfg.BuilderOperator)
+			}
+			// The peer of a stream that is never cut can answer keepalives for
+			// ever from a machine the Builder has left.
+			if s.cfg.Moved != nil {
+				mctx, cancel := context.WithTimeout(ctx, movedTimeout)
+				err := s.cfg.Moved(mctx)
+				cancel()
+				if err != nil {
+					return progressed, err
+				}
 			}
 			c.kaMu.Lock()
 			v, ok := c.ka.probe(uint64(max(s.cfg.Now().UnixMilli(), 0)))
@@ -644,6 +669,51 @@ func (s *Session) sendPending(ctx context.Context, c *conn) error {
 	return nil
 }
 
+// AttestsInput reports whether the Builder declared input attestation on the
+// binding being served (wire dispatch.InputAttestationCapabilityHeader).
+func (s *Session) AttestsInput() bool { return s.attests.Load() }
+
+// SendInputPending sends m on the binding being served. The message is not an
+// answer and is not signed, so it is neither retained nor sent again on another
+// binding. It is refused when the Builder did not declare input attestation.
+func (s *Session) SendInputPending(m *nexusv1.DispatchInputPendingV1) error {
+	s.curMu.Lock()
+	c := s.cur
+	s.curMu.Unlock()
+	if c == nil || !s.AttestsInput() {
+		return errors.New("dispatchstream: no binding that takes an input pending message")
+	}
+	v, err := variantOf(m)
+	if err != nil {
+		return err
+	}
+	raw, err := dispatchwire.Raw(m)
+	if err != nil {
+		return err
+	}
+	if err := dispatch.ValidateMessage(dispatchwire.Name(m), raw); err != nil {
+		return fmt.Errorf("dispatchstream: input pending: %w", err)
+	}
+	// Cursors go out in order: outMu covers the assignment and the send, as in
+	// sendPending.
+	c.outMu.Lock()
+	defer c.outMu.Unlock()
+	cursor, err := c.out.assign()
+	if err != nil {
+		return err
+	}
+	send := s.sendFrame
+	if send == nil {
+		send = func(c *conn, f *rawFrame) error { return c.stream.Send(f) }
+	}
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if err := send(c, &rawFrame{b: wrapEnvelope(encodeFrame(c.nonce, cursor, v, raw))}); err != nil {
+		return fmt.Errorf("send cursor %d: %w", cursor, err)
+	}
+	return nil
+}
+
 // supersededHandraises returns the sequences of the standing handraises in ps
 // (in sequence order) that a later one in ps replaces: the later one lasts at
 // least as long (expiry_height), and a Builder keeps only the newest
@@ -768,7 +838,11 @@ func (s *Session) handleFrame(ctx context.Context, c *conn, envelope []byte) (bu
 			return false, err
 		}
 		for cur := prev + 1; cur <= c.out.acked; cur++ {
-			if err := s.outbox.done(ctx, c.seqOf[cur]); err != nil {
+			seq, retained := c.seqOf[cur]
+			if !retained {
+				continue // SendInputPending
+			}
+			if err := s.outbox.done(ctx, seq); err != nil {
 				return true, err
 			}
 			delete(c.seqOf, cur)

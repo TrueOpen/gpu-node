@@ -30,6 +30,8 @@ import (
 //     same hash, so it cannot be included twice; a node that dropped it takes it back) and the
 //     Submit waits for that hash for another poll window.
 //
+// Within one wait the same bytes are sent again every few blocks (rebroadcast.go).
+//
 // The memory is per process: after a restart the message is signed again, as it always was.
 
 // maxPendingTxs bounds the remembered transactions of one Broadcaster; past it the oldest goes.
@@ -87,7 +89,23 @@ func outcomeUnknown(err error) bool {
 // awaitPending waits for the remembered transaction of digest and forgets it once its end is
 // known.
 func (b *Broadcaster) awaitPending(ctx context.Context, req Request, digest codec.Hash, obs Observation) (Observation, error) {
-	out, err := b.waitForInclusionAndConfirmation(ctx, req, obs)
+	var again *rebroadcaster
+	if p, ok := b.pendingFor(digest); ok {
+		again = &rebroadcaster{b: b, req: req, p: p}
+	}
+	out, err := b.waitForInclusionAndConfirmation(ctx, req, obs, again)
+	if again != nil {
+		account := b.cfg.Sequences.of(again.p.address)
+		var passed *DeadlinePassedError
+		switch {
+		case errors.Is(err, errTxRefused):
+			// Another node may still hold it.
+		case errors.Is(err, errTxDead), errors.As(err, &passed):
+			account.settle(out.AccountSequence, 0)
+		case out.IncludedHeight != 0:
+			account.settle(out.AccountSequence, out.IncludedHeight)
+		}
+	}
 	if err == nil || !outcomeUnknown(err) {
 		b.forgetPending(digest)
 	}
@@ -102,6 +120,16 @@ func (b *Broadcaster) resumePending(ctx context.Context, req Request, digest cod
 		// The caller names another sequence: its transaction is not this one.
 		b.forgetPending(digest)
 		return Observation{}, false, nil
+	}
+	account := b.cfg.Sequences.of(p.address)
+	defer account.hold(p.obs.AccountSequence, p.obs.DeadlineHeight)()
+	// await is awaitPending, with done false when the message is to be signed again.
+	await := func() (Observation, bool, error) {
+		out, err := b.awaitPending(ctx, req, digest, p.obs)
+		if errors.Is(err, errTxDead) {
+			return Observation{}, false, nil
+		}
+		return out, true, err
 	}
 	hash := p.obs.TxHash
 	visible := func() (bool, error) {
@@ -121,12 +149,12 @@ func (b *Broadcaster) resumePending(ctx context.Context, req Request, digest cod
 		if found, err := visible(); err != nil {
 			return p.obs, true, err
 		} else if found {
-			out, err := b.awaitPending(ctx, req, digest, p.obs)
-			return out, true, err
+			return await()
 		}
 		slog.Warn("earlier transaction of this message can no longer be included; signing the message again",
 			"kind", string(req.Kind), "task_id", req.TaskID, "tx_hash", hash, "sequence", p.obs.AccountSequence, "why", why)
 		b.forgetPending(digest)
+		account.settle(p.obs.AccountSequence, 0)
 		return Observation{}, false, nil
 	}
 
@@ -135,30 +163,28 @@ func (b *Broadcaster) resumePending(ctx context.Context, req Request, digest cod
 		return p.obs, true, err
 	}
 	if found {
-		out, err := b.awaitPending(ctx, req, digest, p.obs)
-		return out, true, err
+		return await()
 	}
 	if p.obs.DeadlineHeight != 0 && b.cfg.Heights != nil {
 		if h, err := b.cfg.Heights.CommittedHeight(ctx); err == nil && h >= p.obs.DeadlineHeight {
 			return drop("the chain is at or past its timeout height")
 		}
 	}
-	if account, err := b.cfg.RPC.Account(ctx, p.address); err == nil && account.Sequence > p.obs.AccountSequence {
+	if state, err := b.cfg.RPC.Account(ctx, p.address); err == nil && state.Sequence > p.obs.AccountSequence {
 		return drop("its account sequence was used by another transaction")
 	}
 	slog.Info("earlier transaction of this message is not visible on the node yet; broadcasting the same bytes again and waiting for it instead of signing a new one",
 		"kind", string(req.Kind), "task_id", req.TaskID, "tx_hash", hash, "sequence", p.obs.AccountSequence)
 	if result, err := b.cfg.RPC.BroadcastTx(ctx, p.signed); err == nil {
 		switch result.Code {
-		case CodeOK, CodeTxInMempoolCache, CodeWrongSequence:
-			// Taken (again), still held, or refused for a sequence the node's mempool already
-			// counts: in each case the first transaction may still land. A sequence truly used
+		case CodeOK, CodeTxInMempoolCache, CodeWrongSequence, CodeMempoolFull:
+			// Taken (again), still held, refused for a sequence the node's mempool already
+			// counts, or not taken right now: in each case the first transaction may still land. A sequence truly used
 			// up shows in the account read of the next Submit.
 		default:
 			// The node refuses these bytes for good (fee, timeout height, size).
 			return drop("the node refuses it now: " + strings.TrimSpace(result.Log))
 		}
 	}
-	out, err := b.awaitPending(ctx, req, digest, p.obs)
-	return out, true, err
+	return await()
 }

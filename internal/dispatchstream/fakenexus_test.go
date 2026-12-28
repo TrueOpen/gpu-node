@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/TrueOpen/wire/dispatch"
 
 	nexusv1 "github.com/TrueOpen/cortex/proto/nexus/v1"
 	"github.com/TrueOpen/cortex/proto/nexus/v1/nexusv1connect"
@@ -22,6 +24,8 @@ const waitFor = 5 * time.Second
 type fakeNexus struct {
 	nexusv1connect.UnimplementedIngressAPIHandler
 	conns chan *fakeConn
+	// attests makes the next streams' response declare input attestation.
+	attests atomic.Bool
 }
 
 type fakeConn struct {
@@ -43,6 +47,9 @@ type sendReq struct {
 func (f *fakeNexus) DispatchStream(ctx context.Context, s *connect.BidiStream[nexusv1.DispatchStreamRequest, nexusv1.DispatchStreamResponse]) error {
 	c := &fakeConn{stream: s, sends: make(chan sendReq), end: make(chan struct{}), gone: make(chan struct{})}
 	defer close(c.gone)
+	if f.attests.Load() {
+		s.ResponseHeader().Set(dispatch.InputAttestationCapabilityHeader, dispatch.InputAttestationCapabilityValue)
+	}
 	select {
 	case f.conns <- c:
 	case <-ctx.Done():

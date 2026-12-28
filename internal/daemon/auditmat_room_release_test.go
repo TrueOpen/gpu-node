@@ -139,7 +139,7 @@ func TestAbandonedOrdersInARowDoNotStopTheNode(t *testing.T) {
 		rec, tk := x.takenOrder(t, n, auditMaterialEnvelopeCap)
 		wantRoom(t, keys, 1, "taken")
 		x.now = x.now.Add(3 * time.Second)
-		if err := x.d.accept(ctx, x.a, rec, tk, 3); !errors.Is(err, ErrOfferDropped) {
+		if err := x.d.accept(ctx, x.a, rec, tk, 3, false); !errors.Is(err, ErrOfferDropped) {
 			t.Fatalf("order %d: err = %v, want dropped", n, err)
 		}
 		wantRoom(t, keys, 0, "abandoned")
@@ -408,7 +408,7 @@ func TestRoomLeftBeforeARestartGoesBackOnTheFirstSweep(t *testing.T) {
 	for n := byte(1); n <= 3; n++ { // three orders dropped, their room never returned
 		rec, tk := x.takenOrder(t, n, 0)
 		x.now = x.now.Add(3 * time.Second)
-		if err := x.d.accept(ctx, x.a, rec, tk, 3); !errors.Is(err, ErrOfferDropped) {
+		if err := x.d.accept(ctx, x.a, rec, tk, 3, false); !errors.Is(err, ErrOfferDropped) {
 			t.Fatal(err)
 		}
 		left = append(left, rec.TaskID)

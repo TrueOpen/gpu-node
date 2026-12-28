@@ -91,10 +91,11 @@ func NewDispatchStreams(cfg DispatchStreamsConfig) (*DispatchStreams, error) {
 	for _, b := range s.order {
 		keys := &builderKeyCache{builder: b, chain: cfg.Keys, height: cfg.Height}
 		s.router.keys[b] = keys
+		dial := &descriptorClient{builder: b, endpoints: cfg.Endpoints, members: cfg.Members, http: cfg.HTTP, downgrade: cfg.Downgrade}
 		sess, err := dispatchstream.New(dispatchstream.Config{
 			ChainID: cfg.ChainID, BuilderOperator: b, CortexOperator: cfg.Operator,
-			HTTPClient: &descriptorClient{builder: b, endpoints: cfg.Endpoints, members: cfg.Members, http: cfg.HTTP, downgrade: cfg.Downgrade},
-			BaseURL:    dispatchStreamBase, Sign: cfg.Sign, AuthNonce: authNonce, BuilderKeys: keys.Keys,
+			HTTPClient: dial, Moved: dial.Moved,
+			BaseURL: dispatchStreamBase, Sign: cfg.Sign, AuthNonce: authNonce, BuilderKeys: keys.Keys,
 			Store: cfg.Store, Handler: s.router, KeepaliveEvery: cfg.Stream.Keepalive(), MaxMissed: cfg.Stream.MaxMissed,
 			HandlerTimeout: cfg.Stream.HandlerTimeout(), Backoff: streamBackoff(cfg.Stream.ReconnectMin(), cfg.Stream.ReconnectMax()),
 			Now: cfg.Now, Height: cfg.Height, OnBound: s.router.onBound, Logger: cfg.Logger,

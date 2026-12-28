@@ -34,6 +34,8 @@ type DispatchPlaneConfig struct {
 	Runner   *TaskRunner
 	Evidence *evidence.Store
 	Store    *store.Store
+	// TrashGrace is artifacts.sweep_grace_period.
+	TrashGrace time.Duration
 
 	ChainID, Operator, FeeDenom string
 	Profiles                    []config.ModelProfileRef
@@ -43,11 +45,14 @@ type DispatchPlaneConfig struct {
 	Local                       HandraiseLocal
 	Sign                        dispatchwire.DigestSigner
 	Submitter                   func() (txclient.Client, string)
+	// ConcurrentRescue: see DispatcherConfig.ConcurrentRescue.
+	ConcurrentRescue bool
 
 	HandraiseChain HandraiseChainView
 	DispatchChain  DispatchChainView
 	VerifierChain  VerifierStreamChain
 	OmissionChain  OmissionChainView    // nil: no omission challenges
+	DrawChain      DrawChainView        // nil: no draw challenges
 	Rosters        DispatchRosterSource // nil: no omission challenges
 
 	Now    func() time.Time
@@ -91,6 +96,7 @@ type DispatchPlane struct {
 	dispatcher *Dispatcher
 	verifier   *VerifierStream
 	omission   *OmissionWatcher
+	draw       *DrawWatcher
 	records    DispatchRecordObservers
 	events     DispatchEventObservers
 }
@@ -131,12 +137,18 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 	disp, err := NewDispatcher(ctx, DispatcherConfig{
 		ChainID: cfg.ChainID, Operator: cfg.Operator, FeeDenom: cfg.FeeDenom, Profiles: cfg.Profiles, MinPriceBid: d.MinPriceBid, MaxOutputTokens: d.MaxOutputTokens, MaxInputBytes: d.MaxInputBytes,
 		OfferInputCheckOff:      d.OfferInputCheckOff,
+
+		UnrecordedDeliveryLimitOff: d.UnrecordedDeliveryLimitOff,
+
+		IssueHeightTolerance:    d.IssueHeightToleranceBlocks,
+		StoreInputBeforeAccept:  d.InputStoreBeforeAccept,
+		AttestationAnswerMargin: ms(d.AttestationAnswerMarginMS),
 		InlineInputMaxBytes:     d.InlineInputMaxBytes,
 		AsyncInlineInputCommit:  d.AsyncInlineInputCommit,
 		AnchorMaxSequenceTokens: d.AnchorMaxSequenceTokens, AnchorInputBytesPerToken: d.AnchorInputBytesPerToken, AnchorRequireSequenceLimit: true,
 		SweepEvery: cfg.SweepEvery, Chain: cfg.DispatchChain, Local: cfg.Local, Anchor: cfg.Anchor, AnchorAdmission: cfg.AnchorAdmission, ChainPause: cfg.ChainPause, AuditOnly: cfg.AuditOnly, Diffusion: cfg.Diffusion, AuditMaterial: cfg.AuditMaterial, MaterialRoom: cfg.MaterialRoom, MaterialReservationGraceBlocks: cfg.MaterialReservationGraceBlocks, Handraise: hr, Leases: leases,
-		Infer: cfg.Runner, Inputs: cfg.Evidence, Evidence: cfg.Evidence, Sign: cfg.Sign, Store: cfg.Store, Builders: dEnq,
-		Submitter: cfg.Submitter, ReceiptRescueMarginBlocks: d.ReceiptRescueMarginBlocks, Retiring: s.retiring,
+		Infer: cfg.Runner, Inputs: cfg.Evidence, Evidence: cfg.Evidence, OutputConfirmation: storedOutputConfirmation(cfg.Evidence), TrashGrace: cfg.TrashGrace, Sign: cfg.Sign, Store: cfg.Store, Builders: dEnq,
+		Submitter: cfg.Submitter, ReceiptRescueMarginBlocks: d.ReceiptRescueMarginBlocks, ConcurrentRescue: cfg.ConcurrentRescue, Retiring: s.retiring,
 		Now: cfg.Now, Logger: cfg.Logger,
 	})
 	if err != nil {
@@ -163,11 +175,29 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 	} else {
 		cfg.Logger.Warn("omission challenges are off: no submitter (tx.enabled), roster source, chain view or omission pacing")
 	}
+	if d.DrawChallenge.Enabled && cfg.Submitter != nil && cfg.DrawChain != nil && cfg.Rosters != nil {
+		dw, err := NewDrawWatcher(DrawConfig{ChainID: cfg.ChainID, Operator: cfg.Operator, Builders: s.order, Chain: cfg.DrawChain, Rosters: cfg.Rosters,
+			Sign: cfg.Sign, Store: cfg.Store, Submitter: cfg.Submitter, RosterGraceBlocks: d.Omission.RosterGraceBlocks, ChallengeMarginBlocks: d.Omission.ChallengeMarginBlocks,
+			MaxPerDay: d.DrawChallenge.PerDay(), SweepEvery: cfg.SweepEvery, Now: cfg.Now, Logger: cfg.Logger})
+		if err != nil {
+			return nil, err
+		}
+		p.draw = dw
+		p.records = append(p.records, dw)
+		p.events = append(p.events, dw)
+	} else if d.DrawChallenge.Enabled {
+		cfg.Logger.Warn("dispatch.draw_challenge is enabled but off: no submitter (tx.enabled), roster source or chain view")
+	}
 	s.router.handraise.Store(hr)
 	s.router.dispatch.Store(disp)
 	s.router.verifier.Store(vs)
 	s.plane.Store(p)
 	return p, nil
+}
+
+// ObserveSettled hands EventTaskSettled to the Dispatcher (Runtime.SetTaskSettledObserver).
+func (p *DispatchPlane) ObserveSettled(ctx context.Context, event chainclient.KeeperEvent) error {
+	return p.dispatcher.ObserveSettled(ctx, event)
 }
 
 // ServesPanelRounds reports whether the plane answers OPEN_VERIFY for the
@@ -180,6 +210,9 @@ func (p *DispatchPlane) Runners() []func(context.Context) error {
 	out := []func(context.Context) error{p.runStreams, p.handraiser.Run, p.dispatcher.Run, p.dispatcher.RunWarm}
 	if p.omission != nil {
 		out = append(out, p.omission.Run)
+	}
+	if p.draw != nil {
+		out = append(out, p.draw.Run)
 	}
 	if p.cfg.Panel != nil {
 		out = append(out, p.cfg.Panel.Run)

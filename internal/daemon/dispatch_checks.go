@@ -23,6 +23,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/modelservice"
 	"github.com/TrueOpen/cortex/internal/nodewire"
 	"github.com/TrueOpen/cortex/internal/store/layout"
+	"github.com/TrueOpen/cortex/internal/v1verify"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
 
@@ -76,6 +77,10 @@ const (
 	// classInlineInputMismatch: DispatchOfferV1 carries non-empty inline_input
 	// whose size or SHA-256 digest does not match the ticket and signed order.
 	classInlineInputMismatch = "inline_input_hash_mismatch"
+
+	// classMediaInput: a text order whose messages carry an image, audio or a
+	// file. No verifier can recompute it (v1verify.ErrMediaInputUnsupported).
+	classMediaInput = "media_input_unsupported"
 )
 
 // AuditOnlyReason is why an audit-only node offers nothing and takes no order.
@@ -91,6 +96,17 @@ type verdict struct {
 
 func refuse(reason taskv1.DispatchRejectReasonV1, class, format string, args ...any) *verdict {
 	return &verdict{reason: reason, class: class, detail: fmt.Sprintf(format, args...)}
+}
+
+// mediaInputRefusal refuses a text order whose input is not text only, before a
+// slot or the engine is used; nil when it is.
+func mediaInputRefusal(input []byte) *verdict {
+	if !v1verify.HasMediaInput(input) {
+		return nil
+	}
+	v := refuse(reasonInvalid, classMediaInput, "the order input has content that is not text; this node serves text orders with text input only")
+	v.builderSide = true
+	return v
 }
 
 // prechecks runs CD §5.1 checks 2, 2a, 3, 4, 6 and 7 in that order, every

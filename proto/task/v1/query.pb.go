@@ -25,9 +25,10 @@ var File_task_v1_query_proto protoreflect.FileDescriptor
 
 const file_task_v1_query_proto_rawDesc = "" +
 	"\n" +
-	"\x13task/v1/query.proto\x12\atask.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x14task/v1/anchor.proto\x1a\x1atask/v1/anchor_panel.proto\x1a\x1ctask/v1/query_dispatch.proto\x1a\x1btask/v1/query_session.proto\x1a$task/v1/query_settlement_build.proto\x1a\x18task/v1/query_task.proto\x1a\x1ftask/v1/query_v1_material.proto\x1a\x16task/v1/v1_audit.proto2\xa0I\n" +
+	"\x13task/v1/query.proto\x12\atask.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x14task/v1/anchor.proto\x1a\x1atask/v1/anchor_panel.proto\x1a\x18task/v1/fee_rule_5.proto\x1a\x1ctask/v1/query_dispatch.proto\x1a\x1btask/v1/query_session.proto\x1a$task/v1/query_settlement_build.proto\x1a\x18task/v1/query_task.proto\x1a\x1ftask/v1/query_v1_material.proto\x1a\x16task/v1/v1_audit.proto\x1a\x18task/v1/v1_recheck.proto2\xa7O\n" +
 	"\x05Query\x12m\n" +
-	"\x06Params\x12\x1f.task.v1.QueryTaskParamsRequest\x1a .task.v1.QueryTaskParamsResponse\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/TrueOpen/task/v1/params\x12g\n" +
+	"\x06Params\x12\x1f.task.v1.QueryTaskParamsRequest\x1a .task.v1.QueryTaskParamsResponse\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/TrueOpen/task/v1/params\x12\x99\x01\n" +
+	"\x10TaskFeeBreakdown\x12%.task.v1.QueryTaskFeeBreakdownRequest\x1a&.task.v1.QueryTaskFeeBreakdownResponse\"6\x82\xd3\xe4\x93\x020\x12./TrueOpen/task/v1/task_fee_breakdown/{task_id}\x12g\n" +
 	"\x04Task\x12\x19.task.v1.QueryTaskRequest\x1a\x1a.task.v1.QueryTaskResponse\"(\x82\xd3\xe4\x93\x02\"\x12 /TrueOpen/task/v1/task/{task_id}\x12\x92\x01\n" +
 	"\x10TaskFrozenParams\x12%.task.v1.QueryTaskFrozenParamsRequest\x1a&.task.v1.QueryTaskFrozenParamsResponse\"/\x82\xd3\xe4\x93\x02)\x12'/TrueOpen/task/v1/task/{task_id}/params\x12|\n" +
 	"\tTaskStage\x12\x1e.task.v1.QueryTaskStageRequest\x1a\x1f.task.v1.QueryTaskStageResponse\".\x82\xd3\xe4\x93\x02(\x12&/TrueOpen/task/v1/task/{task_id}/stage\x12\x90\x01\n" +
@@ -85,241 +86,265 @@ const file_task_v1_query_proto_rawDesc = "" +
 	"\x10V1DispatchPauses\x12%.task.v1.QueryV1DispatchPausesRequest\x1a&.task.v1.QueryV1DispatchPausesResponse\",\x82\xd3\xe4\x93\x02&\x12$/TrueOpen/task/v1/v1_dispatch_pauses\x12\x96\x01\n" +
 	"\x0fV1VerifierTasks\x12$.task.v1.QueryV1VerifierTasksRequest\x1a%.task.v1.QueryV1VerifierTasksResponse\"6\x82\xd3\xe4\x93\x020\x12./TrueOpen/task/v1/v1_verifier_tasks/{verifier}\x12\x95\x01\n" +
 	"\vV1PanelVote\x12 .task.v1.QueryV1PanelVoteRequest\x1a!.task.v1.QueryV1PanelVoteResponse\"A\x82\xd3\xe4\x93\x02;\x129/TrueOpen/task/v1/task/{task_id}/v1_panel_vote/{verifier}\x12\xa6\x01\n" +
-	"\x13V1TaskBillingInputs\x12(.task.v1.QueryV1TaskBillingInputsRequest\x1a).task.v1.QueryV1TaskBillingInputsResponse\":\x82\xd3\xe4\x93\x024\x122/TrueOpen/task/v1/task/{task_id}/v1_billing_inputsB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"\x13V1TaskBillingInputs\x12(.task.v1.QueryV1TaskBillingInputsRequest\x1a).task.v1.QueryV1TaskBillingInputsResponse\":\x82\xd3\xe4\x93\x024\x122/TrueOpen/task/v1/task/{task_id}/v1_billing_inputs\x12\x9c\x01\n" +
+	"\x0fGatewayStanding\x12$.task.v1.QueryGatewayStandingRequest\x1a%.task.v1.QueryGatewayStandingResponse\"<\x82\xd3\xe4\x93\x026\x124/TrueOpen/task/v1/gateway_standing/{builder_address}\x12\xb1\x01\n" +
+	"\x14GatewayReceiptCounts\x12).task.v1.QueryGatewayReceiptCountsRequest\x1a*.task.v1.QueryGatewayReceiptCountsResponse\"B\x82\xd3\xe4\x93\x02<\x12:/TrueOpen/task/v1/gateway_receipt_counts/{builder_address}\x12\x87\x01\n" +
+	"\fRecheckOrder\x12!.task.v1.QueryRecheckOrderRequest\x1a\".task.v1.QueryRecheckOrderResponse\"0\x82\xd3\xe4\x93\x02*\x12(/TrueOpen/task/v1/task/{task_id}/recheck\x12\x8b\x01\n" +
+	"\rWorkerRecheck\x12\".task.v1.QueryWorkerRecheckRequest\x1a#.task.v1.QueryWorkerRecheckResponse\"1\x82\xd3\xe4\x93\x02+\x12)/TrueOpen/task/v1/worker_recheck/{worker}B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var file_task_v1_query_proto_goTypes = []any{
 	(*QueryTaskParamsRequest)(nil),                           // 0: task.v1.QueryTaskParamsRequest
-	(*QueryTaskRequest)(nil),                                 // 1: task.v1.QueryTaskRequest
-	(*QueryTaskFrozenParamsRequest)(nil),                     // 2: task.v1.QueryTaskFrozenParamsRequest
-	(*QueryTaskStageRequest)(nil),                            // 3: task.v1.QueryTaskStageRequest
-	(*QueryTaskAssignmentRequest)(nil),                       // 4: task.v1.QueryTaskAssignmentRequest
-	(*QueryTaskBudgetRequest)(nil),                           // 5: task.v1.QueryTaskBudgetRequest
-	(*QueryTaskBuildersRequest)(nil),                         // 6: task.v1.QueryTaskBuildersRequest
-	(*QueryInferReceiptRequest)(nil),                         // 7: task.v1.QueryInferReceiptRequest
-	(*QueryTaskBillingAttestationRequest)(nil),               // 8: task.v1.QueryTaskBillingAttestationRequest
-	(*QueryAnchorAuditRequest)(nil),                          // 9: task.v1.QueryAnchorAuditRequest
-	(*QueryAnchorVotesRequest)(nil),                          // 10: task.v1.QueryAnchorVotesRequest
-	(*QueryAnchorAuditsPendingRequest)(nil),                  // 11: task.v1.QueryAnchorAuditsPendingRequest
-	(*QueryAnchorVoteKeyRequest)(nil),                        // 12: task.v1.QueryAnchorVoteKeyRequest
-	(*QueryAnchorPanelAssignmentsRequest)(nil),               // 13: task.v1.QueryAnchorPanelAssignmentsRequest
-	(*QueryAnchorAuditsUnderReviewRequest)(nil),              // 14: task.v1.QueryAnchorAuditsUnderReviewRequest
-	(*QueryWorkerLateSubmissionsRequest)(nil),                // 15: task.v1.QueryWorkerLateSubmissionsRequest
-	(*QueryWorkerBatchRequest)(nil),                          // 16: task.v1.QueryWorkerBatchRequest
-	(*QueryWorkerBatchesRequest)(nil),                        // 17: task.v1.QueryWorkerBatchesRequest
-	(*QueryWorkerBatchTasksRequest)(nil),                     // 18: task.v1.QueryWorkerBatchTasksRequest
-	(*QueryVerifierAuditStandingRequest)(nil),                // 19: task.v1.QueryVerifierAuditStandingRequest
-	(*QueryAnchorBrakeRequest)(nil),                          // 20: task.v1.QueryAnchorBrakeRequest
-	(*QueryWorkerEvidenceRequest)(nil),                       // 21: task.v1.QueryWorkerEvidenceRequest
-	(*QueryVerifierValueEvidenceRequest)(nil),                // 22: task.v1.QueryVerifierValueEvidenceRequest
-	(*QueryVerifierCandidateWindowRequest)(nil),              // 23: task.v1.QueryVerifierCandidateWindowRequest
-	(*QueryVerifierAssignmentRequest)(nil),                   // 24: task.v1.QueryVerifierAssignmentRequest
-	(*QueryVerifyCommitRequest)(nil),                         // 25: task.v1.QueryVerifyCommitRequest
-	(*QueryResultReceiptRequest)(nil),                        // 26: task.v1.QueryResultReceiptRequest
-	(*QueryDataUnavailableReportsRequest)(nil),               // 27: task.v1.QueryDataUnavailableReportsRequest
-	(*QueryBuilderDataUnavailableRequest)(nil),               // 28: task.v1.QueryBuilderDataUnavailableRequest
-	(*QuerySettlementFactsRequest)(nil),                      // 29: task.v1.QuerySettlementFactsRequest
-	(*QuerySettlementRequest)(nil),                           // 30: task.v1.QuerySettlementRequest
-	(*QueryVerificationRoundRequest)(nil),                    // 31: task.v1.QueryVerificationRoundRequest
-	(*QueryTaskGasReimbursementsRequest)(nil),                // 32: task.v1.QueryTaskGasReimbursementsRequest
-	(*QueryTaskFailureClassRequest)(nil),                     // 33: task.v1.QueryTaskFailureClassRequest
-	(*QueryEvidenceCleanupRequest)(nil),                      // 34: task.v1.QueryEvidenceCleanupRequest
-	(*QueryEpochTaskSummaryRequest)(nil),                     // 35: task.v1.QueryEpochTaskSummaryRequest
-	(*QuerySessionRequest)(nil),                              // 36: task.v1.QuerySessionRequest
-	(*QuerySessionNonceRequest)(nil),                         // 37: task.v1.QuerySessionNonceRequest
-	(*QuerySessionsByOwnerRequest)(nil),                      // 38: task.v1.QuerySessionsByOwnerRequest
-	(*QuerySessionTerminalSummaryRequest)(nil),               // 39: task.v1.QuerySessionTerminalSummaryRequest
-	(*QueryOrderSequenceRequest)(nil),                        // 40: task.v1.QueryOrderSequenceRequest
-	(*QueryRoleActiveTasksRequest)(nil),                      // 41: task.v1.QueryRoleActiveTasksRequest
-	(*QueryDispatchRecordRequest)(nil),                       // 42: task.v1.QueryDispatchRecordRequest
-	(*QueryDispatchCompensationClaimRequest)(nil),            // 43: task.v1.QueryDispatchCompensationClaimRequest
-	(*QueryDispatchWinnerIneligibleRequest)(nil),             // 44: task.v1.QueryDispatchWinnerIneligibleRequest
-	(*QueryDispatchChallengeRequest)(nil),                    // 45: task.v1.QueryDispatchChallengeRequest
-	(*QueryDispatchChallengesByBuilderRequest)(nil),          // 46: task.v1.QueryDispatchChallengesByBuilderRequest
-	(*QueryDispatchCompensationClaimsByBuilderRequest)(nil),  // 47: task.v1.QueryDispatchCompensationClaimsByBuilderRequest
-	(*QueryV1AuditMaterialRequest)(nil),                      // 48: task.v1.QueryV1AuditMaterialRequest
-	(*QueryV1DrawHeightSeedRequest)(nil),                     // 49: task.v1.QueryV1DrawHeightSeedRequest
-	(*QueryV1OutageClockRequest)(nil),                        // 50: task.v1.QueryV1OutageClockRequest
-	(*QueryV1MaterialHolderStatsRequest)(nil),                // 51: task.v1.QueryV1MaterialHolderStatsRequest
-	(*QueryOperatorEnvClassRequest)(nil),                     // 52: task.v1.QueryOperatorEnvClassRequest
-	(*QueryV1DispatchPausesRequest)(nil),                     // 53: task.v1.QueryV1DispatchPausesRequest
-	(*QueryV1VerifierTasksRequest)(nil),                      // 54: task.v1.QueryV1VerifierTasksRequest
-	(*QueryV1PanelVoteRequest)(nil),                          // 55: task.v1.QueryV1PanelVoteRequest
-	(*QueryV1TaskBillingInputsRequest)(nil),                  // 56: task.v1.QueryV1TaskBillingInputsRequest
-	(*QueryTaskParamsResponse)(nil),                          // 57: task.v1.QueryTaskParamsResponse
-	(*QueryTaskResponse)(nil),                                // 58: task.v1.QueryTaskResponse
-	(*QueryTaskFrozenParamsResponse)(nil),                    // 59: task.v1.QueryTaskFrozenParamsResponse
-	(*QueryTaskStageResponse)(nil),                           // 60: task.v1.QueryTaskStageResponse
-	(*QueryTaskAssignmentResponse)(nil),                      // 61: task.v1.QueryTaskAssignmentResponse
-	(*QueryTaskBudgetResponse)(nil),                          // 62: task.v1.QueryTaskBudgetResponse
-	(*QueryTaskBuildersResponse)(nil),                        // 63: task.v1.QueryTaskBuildersResponse
-	(*QueryInferReceiptResponse)(nil),                        // 64: task.v1.QueryInferReceiptResponse
-	(*QueryTaskBillingAttestationResponse)(nil),              // 65: task.v1.QueryTaskBillingAttestationResponse
-	(*QueryAnchorAuditResponse)(nil),                         // 66: task.v1.QueryAnchorAuditResponse
-	(*QueryAnchorVotesResponse)(nil),                         // 67: task.v1.QueryAnchorVotesResponse
-	(*QueryAnchorAuditsPendingResponse)(nil),                 // 68: task.v1.QueryAnchorAuditsPendingResponse
-	(*QueryAnchorVoteKeyResponse)(nil),                       // 69: task.v1.QueryAnchorVoteKeyResponse
-	(*QueryAnchorPanelAssignmentsResponse)(nil),              // 70: task.v1.QueryAnchorPanelAssignmentsResponse
-	(*QueryAnchorAuditsUnderReviewResponse)(nil),             // 71: task.v1.QueryAnchorAuditsUnderReviewResponse
-	(*QueryWorkerLateSubmissionsResponse)(nil),               // 72: task.v1.QueryWorkerLateSubmissionsResponse
-	(*QueryWorkerBatchResponse)(nil),                         // 73: task.v1.QueryWorkerBatchResponse
-	(*QueryWorkerBatchesResponse)(nil),                       // 74: task.v1.QueryWorkerBatchesResponse
-	(*QueryWorkerBatchTasksResponse)(nil),                    // 75: task.v1.QueryWorkerBatchTasksResponse
-	(*QueryVerifierAuditStandingResponse)(nil),               // 76: task.v1.QueryVerifierAuditStandingResponse
-	(*QueryAnchorBrakeResponse)(nil),                         // 77: task.v1.QueryAnchorBrakeResponse
-	(*QueryWorkerEvidenceResponse)(nil),                      // 78: task.v1.QueryWorkerEvidenceResponse
-	(*QueryVerifierValueEvidenceResponse)(nil),               // 79: task.v1.QueryVerifierValueEvidenceResponse
-	(*QueryVerifierCandidateWindowResponse)(nil),             // 80: task.v1.QueryVerifierCandidateWindowResponse
-	(*QueryVerifierAssignmentResponse)(nil),                  // 81: task.v1.QueryVerifierAssignmentResponse
-	(*QueryVerifyCommitResponse)(nil),                        // 82: task.v1.QueryVerifyCommitResponse
-	(*QueryResultReceiptResponse)(nil),                       // 83: task.v1.QueryResultReceiptResponse
-	(*QueryDataUnavailableReportsResponse)(nil),              // 84: task.v1.QueryDataUnavailableReportsResponse
-	(*QueryBuilderDataUnavailableResponse)(nil),              // 85: task.v1.QueryBuilderDataUnavailableResponse
-	(*QuerySettlementFactsResponse)(nil),                     // 86: task.v1.QuerySettlementFactsResponse
-	(*QuerySettlementResponse)(nil),                          // 87: task.v1.QuerySettlementResponse
-	(*QueryVerificationRoundResponse)(nil),                   // 88: task.v1.QueryVerificationRoundResponse
-	(*QueryTaskGasReimbursementsResponse)(nil),               // 89: task.v1.QueryTaskGasReimbursementsResponse
-	(*QueryTaskFailureClassResponse)(nil),                    // 90: task.v1.QueryTaskFailureClassResponse
-	(*QueryEvidenceCleanupResponse)(nil),                     // 91: task.v1.QueryEvidenceCleanupResponse
-	(*QueryEpochTaskSummaryResponse)(nil),                    // 92: task.v1.QueryEpochTaskSummaryResponse
-	(*QuerySessionResponse)(nil),                             // 93: task.v1.QuerySessionResponse
-	(*QuerySessionNonceResponse)(nil),                        // 94: task.v1.QuerySessionNonceResponse
-	(*QuerySessionsByOwnerResponse)(nil),                     // 95: task.v1.QuerySessionsByOwnerResponse
-	(*QuerySessionTerminalSummaryResponse)(nil),              // 96: task.v1.QuerySessionTerminalSummaryResponse
-	(*QueryOrderSequenceResponse)(nil),                       // 97: task.v1.QueryOrderSequenceResponse
-	(*QueryRoleActiveTasksResponse)(nil),                     // 98: task.v1.QueryRoleActiveTasksResponse
-	(*QueryDispatchRecordResponse)(nil),                      // 99: task.v1.QueryDispatchRecordResponse
-	(*QueryDispatchCompensationClaimResponse)(nil),           // 100: task.v1.QueryDispatchCompensationClaimResponse
-	(*QueryDispatchWinnerIneligibleResponse)(nil),            // 101: task.v1.QueryDispatchWinnerIneligibleResponse
-	(*QueryDispatchChallengeResponse)(nil),                   // 102: task.v1.QueryDispatchChallengeResponse
-	(*QueryDispatchChallengesByBuilderResponse)(nil),         // 103: task.v1.QueryDispatchChallengesByBuilderResponse
-	(*QueryDispatchCompensationClaimsByBuilderResponse)(nil), // 104: task.v1.QueryDispatchCompensationClaimsByBuilderResponse
-	(*QueryV1AuditMaterialResponse)(nil),                     // 105: task.v1.QueryV1AuditMaterialResponse
-	(*QueryV1DrawHeightSeedResponse)(nil),                    // 106: task.v1.QueryV1DrawHeightSeedResponse
-	(*QueryV1OutageClockResponse)(nil),                       // 107: task.v1.QueryV1OutageClockResponse
-	(*QueryV1MaterialHolderStatsResponse)(nil),               // 108: task.v1.QueryV1MaterialHolderStatsResponse
-	(*QueryOperatorEnvClassResponse)(nil),                    // 109: task.v1.QueryOperatorEnvClassResponse
-	(*QueryV1DispatchPausesResponse)(nil),                    // 110: task.v1.QueryV1DispatchPausesResponse
-	(*QueryV1VerifierTasksResponse)(nil),                     // 111: task.v1.QueryV1VerifierTasksResponse
-	(*QueryV1PanelVoteResponse)(nil),                         // 112: task.v1.QueryV1PanelVoteResponse
-	(*QueryV1TaskBillingInputsResponse)(nil),                 // 113: task.v1.QueryV1TaskBillingInputsResponse
+	(*QueryTaskFeeBreakdownRequest)(nil),                     // 1: task.v1.QueryTaskFeeBreakdownRequest
+	(*QueryTaskRequest)(nil),                                 // 2: task.v1.QueryTaskRequest
+	(*QueryTaskFrozenParamsRequest)(nil),                     // 3: task.v1.QueryTaskFrozenParamsRequest
+	(*QueryTaskStageRequest)(nil),                            // 4: task.v1.QueryTaskStageRequest
+	(*QueryTaskAssignmentRequest)(nil),                       // 5: task.v1.QueryTaskAssignmentRequest
+	(*QueryTaskBudgetRequest)(nil),                           // 6: task.v1.QueryTaskBudgetRequest
+	(*QueryTaskBuildersRequest)(nil),                         // 7: task.v1.QueryTaskBuildersRequest
+	(*QueryInferReceiptRequest)(nil),                         // 8: task.v1.QueryInferReceiptRequest
+	(*QueryTaskBillingAttestationRequest)(nil),               // 9: task.v1.QueryTaskBillingAttestationRequest
+	(*QueryAnchorAuditRequest)(nil),                          // 10: task.v1.QueryAnchorAuditRequest
+	(*QueryAnchorVotesRequest)(nil),                          // 11: task.v1.QueryAnchorVotesRequest
+	(*QueryAnchorAuditsPendingRequest)(nil),                  // 12: task.v1.QueryAnchorAuditsPendingRequest
+	(*QueryAnchorVoteKeyRequest)(nil),                        // 13: task.v1.QueryAnchorVoteKeyRequest
+	(*QueryAnchorPanelAssignmentsRequest)(nil),               // 14: task.v1.QueryAnchorPanelAssignmentsRequest
+	(*QueryAnchorAuditsUnderReviewRequest)(nil),              // 15: task.v1.QueryAnchorAuditsUnderReviewRequest
+	(*QueryWorkerLateSubmissionsRequest)(nil),                // 16: task.v1.QueryWorkerLateSubmissionsRequest
+	(*QueryWorkerBatchRequest)(nil),                          // 17: task.v1.QueryWorkerBatchRequest
+	(*QueryWorkerBatchesRequest)(nil),                        // 18: task.v1.QueryWorkerBatchesRequest
+	(*QueryWorkerBatchTasksRequest)(nil),                     // 19: task.v1.QueryWorkerBatchTasksRequest
+	(*QueryVerifierAuditStandingRequest)(nil),                // 20: task.v1.QueryVerifierAuditStandingRequest
+	(*QueryAnchorBrakeRequest)(nil),                          // 21: task.v1.QueryAnchorBrakeRequest
+	(*QueryWorkerEvidenceRequest)(nil),                       // 22: task.v1.QueryWorkerEvidenceRequest
+	(*QueryVerifierValueEvidenceRequest)(nil),                // 23: task.v1.QueryVerifierValueEvidenceRequest
+	(*QueryVerifierCandidateWindowRequest)(nil),              // 24: task.v1.QueryVerifierCandidateWindowRequest
+	(*QueryVerifierAssignmentRequest)(nil),                   // 25: task.v1.QueryVerifierAssignmentRequest
+	(*QueryVerifyCommitRequest)(nil),                         // 26: task.v1.QueryVerifyCommitRequest
+	(*QueryResultReceiptRequest)(nil),                        // 27: task.v1.QueryResultReceiptRequest
+	(*QueryDataUnavailableReportsRequest)(nil),               // 28: task.v1.QueryDataUnavailableReportsRequest
+	(*QueryBuilderDataUnavailableRequest)(nil),               // 29: task.v1.QueryBuilderDataUnavailableRequest
+	(*QuerySettlementFactsRequest)(nil),                      // 30: task.v1.QuerySettlementFactsRequest
+	(*QuerySettlementRequest)(nil),                           // 31: task.v1.QuerySettlementRequest
+	(*QueryVerificationRoundRequest)(nil),                    // 32: task.v1.QueryVerificationRoundRequest
+	(*QueryTaskGasReimbursementsRequest)(nil),                // 33: task.v1.QueryTaskGasReimbursementsRequest
+	(*QueryTaskFailureClassRequest)(nil),                     // 34: task.v1.QueryTaskFailureClassRequest
+	(*QueryEvidenceCleanupRequest)(nil),                      // 35: task.v1.QueryEvidenceCleanupRequest
+	(*QueryEpochTaskSummaryRequest)(nil),                     // 36: task.v1.QueryEpochTaskSummaryRequest
+	(*QuerySessionRequest)(nil),                              // 37: task.v1.QuerySessionRequest
+	(*QuerySessionNonceRequest)(nil),                         // 38: task.v1.QuerySessionNonceRequest
+	(*QuerySessionsByOwnerRequest)(nil),                      // 39: task.v1.QuerySessionsByOwnerRequest
+	(*QuerySessionTerminalSummaryRequest)(nil),               // 40: task.v1.QuerySessionTerminalSummaryRequest
+	(*QueryOrderSequenceRequest)(nil),                        // 41: task.v1.QueryOrderSequenceRequest
+	(*QueryRoleActiveTasksRequest)(nil),                      // 42: task.v1.QueryRoleActiveTasksRequest
+	(*QueryDispatchRecordRequest)(nil),                       // 43: task.v1.QueryDispatchRecordRequest
+	(*QueryDispatchCompensationClaimRequest)(nil),            // 44: task.v1.QueryDispatchCompensationClaimRequest
+	(*QueryDispatchWinnerIneligibleRequest)(nil),             // 45: task.v1.QueryDispatchWinnerIneligibleRequest
+	(*QueryDispatchChallengeRequest)(nil),                    // 46: task.v1.QueryDispatchChallengeRequest
+	(*QueryDispatchChallengesByBuilderRequest)(nil),          // 47: task.v1.QueryDispatchChallengesByBuilderRequest
+	(*QueryDispatchCompensationClaimsByBuilderRequest)(nil),  // 48: task.v1.QueryDispatchCompensationClaimsByBuilderRequest
+	(*QueryV1AuditMaterialRequest)(nil),                      // 49: task.v1.QueryV1AuditMaterialRequest
+	(*QueryV1DrawHeightSeedRequest)(nil),                     // 50: task.v1.QueryV1DrawHeightSeedRequest
+	(*QueryV1OutageClockRequest)(nil),                        // 51: task.v1.QueryV1OutageClockRequest
+	(*QueryV1MaterialHolderStatsRequest)(nil),                // 52: task.v1.QueryV1MaterialHolderStatsRequest
+	(*QueryOperatorEnvClassRequest)(nil),                     // 53: task.v1.QueryOperatorEnvClassRequest
+	(*QueryV1DispatchPausesRequest)(nil),                     // 54: task.v1.QueryV1DispatchPausesRequest
+	(*QueryV1VerifierTasksRequest)(nil),                      // 55: task.v1.QueryV1VerifierTasksRequest
+	(*QueryV1PanelVoteRequest)(nil),                          // 56: task.v1.QueryV1PanelVoteRequest
+	(*QueryV1TaskBillingInputsRequest)(nil),                  // 57: task.v1.QueryV1TaskBillingInputsRequest
+	(*QueryGatewayStandingRequest)(nil),                      // 58: task.v1.QueryGatewayStandingRequest
+	(*QueryGatewayReceiptCountsRequest)(nil),                 // 59: task.v1.QueryGatewayReceiptCountsRequest
+	(*QueryRecheckOrderRequest)(nil),                         // 60: task.v1.QueryRecheckOrderRequest
+	(*QueryWorkerRecheckRequest)(nil),                        // 61: task.v1.QueryWorkerRecheckRequest
+	(*QueryTaskParamsResponse)(nil),                          // 62: task.v1.QueryTaskParamsResponse
+	(*QueryTaskFeeBreakdownResponse)(nil),                    // 63: task.v1.QueryTaskFeeBreakdownResponse
+	(*QueryTaskResponse)(nil),                                // 64: task.v1.QueryTaskResponse
+	(*QueryTaskFrozenParamsResponse)(nil),                    // 65: task.v1.QueryTaskFrozenParamsResponse
+	(*QueryTaskStageResponse)(nil),                           // 66: task.v1.QueryTaskStageResponse
+	(*QueryTaskAssignmentResponse)(nil),                      // 67: task.v1.QueryTaskAssignmentResponse
+	(*QueryTaskBudgetResponse)(nil),                          // 68: task.v1.QueryTaskBudgetResponse
+	(*QueryTaskBuildersResponse)(nil),                        // 69: task.v1.QueryTaskBuildersResponse
+	(*QueryInferReceiptResponse)(nil),                        // 70: task.v1.QueryInferReceiptResponse
+	(*QueryTaskBillingAttestationResponse)(nil),              // 71: task.v1.QueryTaskBillingAttestationResponse
+	(*QueryAnchorAuditResponse)(nil),                         // 72: task.v1.QueryAnchorAuditResponse
+	(*QueryAnchorVotesResponse)(nil),                         // 73: task.v1.QueryAnchorVotesResponse
+	(*QueryAnchorAuditsPendingResponse)(nil),                 // 74: task.v1.QueryAnchorAuditsPendingResponse
+	(*QueryAnchorVoteKeyResponse)(nil),                       // 75: task.v1.QueryAnchorVoteKeyResponse
+	(*QueryAnchorPanelAssignmentsResponse)(nil),              // 76: task.v1.QueryAnchorPanelAssignmentsResponse
+	(*QueryAnchorAuditsUnderReviewResponse)(nil),             // 77: task.v1.QueryAnchorAuditsUnderReviewResponse
+	(*QueryWorkerLateSubmissionsResponse)(nil),               // 78: task.v1.QueryWorkerLateSubmissionsResponse
+	(*QueryWorkerBatchResponse)(nil),                         // 79: task.v1.QueryWorkerBatchResponse
+	(*QueryWorkerBatchesResponse)(nil),                       // 80: task.v1.QueryWorkerBatchesResponse
+	(*QueryWorkerBatchTasksResponse)(nil),                    // 81: task.v1.QueryWorkerBatchTasksResponse
+	(*QueryVerifierAuditStandingResponse)(nil),               // 82: task.v1.QueryVerifierAuditStandingResponse
+	(*QueryAnchorBrakeResponse)(nil),                         // 83: task.v1.QueryAnchorBrakeResponse
+	(*QueryWorkerEvidenceResponse)(nil),                      // 84: task.v1.QueryWorkerEvidenceResponse
+	(*QueryVerifierValueEvidenceResponse)(nil),               // 85: task.v1.QueryVerifierValueEvidenceResponse
+	(*QueryVerifierCandidateWindowResponse)(nil),             // 86: task.v1.QueryVerifierCandidateWindowResponse
+	(*QueryVerifierAssignmentResponse)(nil),                  // 87: task.v1.QueryVerifierAssignmentResponse
+	(*QueryVerifyCommitResponse)(nil),                        // 88: task.v1.QueryVerifyCommitResponse
+	(*QueryResultReceiptResponse)(nil),                       // 89: task.v1.QueryResultReceiptResponse
+	(*QueryDataUnavailableReportsResponse)(nil),              // 90: task.v1.QueryDataUnavailableReportsResponse
+	(*QueryBuilderDataUnavailableResponse)(nil),              // 91: task.v1.QueryBuilderDataUnavailableResponse
+	(*QuerySettlementFactsResponse)(nil),                     // 92: task.v1.QuerySettlementFactsResponse
+	(*QuerySettlementResponse)(nil),                          // 93: task.v1.QuerySettlementResponse
+	(*QueryVerificationRoundResponse)(nil),                   // 94: task.v1.QueryVerificationRoundResponse
+	(*QueryTaskGasReimbursementsResponse)(nil),               // 95: task.v1.QueryTaskGasReimbursementsResponse
+	(*QueryTaskFailureClassResponse)(nil),                    // 96: task.v1.QueryTaskFailureClassResponse
+	(*QueryEvidenceCleanupResponse)(nil),                     // 97: task.v1.QueryEvidenceCleanupResponse
+	(*QueryEpochTaskSummaryResponse)(nil),                    // 98: task.v1.QueryEpochTaskSummaryResponse
+	(*QuerySessionResponse)(nil),                             // 99: task.v1.QuerySessionResponse
+	(*QuerySessionNonceResponse)(nil),                        // 100: task.v1.QuerySessionNonceResponse
+	(*QuerySessionsByOwnerResponse)(nil),                     // 101: task.v1.QuerySessionsByOwnerResponse
+	(*QuerySessionTerminalSummaryResponse)(nil),              // 102: task.v1.QuerySessionTerminalSummaryResponse
+	(*QueryOrderSequenceResponse)(nil),                       // 103: task.v1.QueryOrderSequenceResponse
+	(*QueryRoleActiveTasksResponse)(nil),                     // 104: task.v1.QueryRoleActiveTasksResponse
+	(*QueryDispatchRecordResponse)(nil),                      // 105: task.v1.QueryDispatchRecordResponse
+	(*QueryDispatchCompensationClaimResponse)(nil),           // 106: task.v1.QueryDispatchCompensationClaimResponse
+	(*QueryDispatchWinnerIneligibleResponse)(nil),            // 107: task.v1.QueryDispatchWinnerIneligibleResponse
+	(*QueryDispatchChallengeResponse)(nil),                   // 108: task.v1.QueryDispatchChallengeResponse
+	(*QueryDispatchChallengesByBuilderResponse)(nil),         // 109: task.v1.QueryDispatchChallengesByBuilderResponse
+	(*QueryDispatchCompensationClaimsByBuilderResponse)(nil), // 110: task.v1.QueryDispatchCompensationClaimsByBuilderResponse
+	(*QueryV1AuditMaterialResponse)(nil),                     // 111: task.v1.QueryV1AuditMaterialResponse
+	(*QueryV1DrawHeightSeedResponse)(nil),                    // 112: task.v1.QueryV1DrawHeightSeedResponse
+	(*QueryV1OutageClockResponse)(nil),                       // 113: task.v1.QueryV1OutageClockResponse
+	(*QueryV1MaterialHolderStatsResponse)(nil),               // 114: task.v1.QueryV1MaterialHolderStatsResponse
+	(*QueryOperatorEnvClassResponse)(nil),                    // 115: task.v1.QueryOperatorEnvClassResponse
+	(*QueryV1DispatchPausesResponse)(nil),                    // 116: task.v1.QueryV1DispatchPausesResponse
+	(*QueryV1VerifierTasksResponse)(nil),                     // 117: task.v1.QueryV1VerifierTasksResponse
+	(*QueryV1PanelVoteResponse)(nil),                         // 118: task.v1.QueryV1PanelVoteResponse
+	(*QueryV1TaskBillingInputsResponse)(nil),                 // 119: task.v1.QueryV1TaskBillingInputsResponse
+	(*QueryGatewayStandingResponse)(nil),                     // 120: task.v1.QueryGatewayStandingResponse
+	(*QueryGatewayReceiptCountsResponse)(nil),                // 121: task.v1.QueryGatewayReceiptCountsResponse
+	(*QueryRecheckOrderResponse)(nil),                        // 122: task.v1.QueryRecheckOrderResponse
+	(*QueryWorkerRecheckResponse)(nil),                       // 123: task.v1.QueryWorkerRecheckResponse
 }
 var file_task_v1_query_proto_depIdxs = []int32{
 	0,   // 0: task.v1.Query.Params:input_type -> task.v1.QueryTaskParamsRequest
-	1,   // 1: task.v1.Query.Task:input_type -> task.v1.QueryTaskRequest
-	2,   // 2: task.v1.Query.TaskFrozenParams:input_type -> task.v1.QueryTaskFrozenParamsRequest
-	3,   // 3: task.v1.Query.TaskStage:input_type -> task.v1.QueryTaskStageRequest
-	4,   // 4: task.v1.Query.TaskAssignment:input_type -> task.v1.QueryTaskAssignmentRequest
-	5,   // 5: task.v1.Query.TaskBudget:input_type -> task.v1.QueryTaskBudgetRequest
-	6,   // 6: task.v1.Query.TaskBuilders:input_type -> task.v1.QueryTaskBuildersRequest
-	7,   // 7: task.v1.Query.InferReceipt:input_type -> task.v1.QueryInferReceiptRequest
-	8,   // 8: task.v1.Query.TaskBillingAttestation:input_type -> task.v1.QueryTaskBillingAttestationRequest
-	9,   // 9: task.v1.Query.AnchorAudit:input_type -> task.v1.QueryAnchorAuditRequest
-	10,  // 10: task.v1.Query.AnchorVotes:input_type -> task.v1.QueryAnchorVotesRequest
-	11,  // 11: task.v1.Query.AnchorAuditsPending:input_type -> task.v1.QueryAnchorAuditsPendingRequest
-	12,  // 12: task.v1.Query.AnchorVoteKey:input_type -> task.v1.QueryAnchorVoteKeyRequest
-	13,  // 13: task.v1.Query.AnchorPanelAssignments:input_type -> task.v1.QueryAnchorPanelAssignmentsRequest
-	14,  // 14: task.v1.Query.AnchorAuditsUnderReview:input_type -> task.v1.QueryAnchorAuditsUnderReviewRequest
-	15,  // 15: task.v1.Query.WorkerLateSubmissions:input_type -> task.v1.QueryWorkerLateSubmissionsRequest
-	16,  // 16: task.v1.Query.WorkerBatch:input_type -> task.v1.QueryWorkerBatchRequest
-	17,  // 17: task.v1.Query.WorkerBatches:input_type -> task.v1.QueryWorkerBatchesRequest
-	18,  // 18: task.v1.Query.WorkerBatchTasks:input_type -> task.v1.QueryWorkerBatchTasksRequest
-	19,  // 19: task.v1.Query.VerifierAuditStanding:input_type -> task.v1.QueryVerifierAuditStandingRequest
-	20,  // 20: task.v1.Query.AnchorBrake:input_type -> task.v1.QueryAnchorBrakeRequest
-	21,  // 21: task.v1.Query.WorkerEvidence:input_type -> task.v1.QueryWorkerEvidenceRequest
-	22,  // 22: task.v1.Query.VerifierValueEvidence:input_type -> task.v1.QueryVerifierValueEvidenceRequest
-	23,  // 23: task.v1.Query.VerifierCandidateWindow:input_type -> task.v1.QueryVerifierCandidateWindowRequest
-	24,  // 24: task.v1.Query.VerifierAssignment:input_type -> task.v1.QueryVerifierAssignmentRequest
-	25,  // 25: task.v1.Query.VerifyCommit:input_type -> task.v1.QueryVerifyCommitRequest
-	26,  // 26: task.v1.Query.ResultReceipt:input_type -> task.v1.QueryResultReceiptRequest
-	27,  // 27: task.v1.Query.DataUnavailableReports:input_type -> task.v1.QueryDataUnavailableReportsRequest
-	28,  // 28: task.v1.Query.BuilderDataUnavailable:input_type -> task.v1.QueryBuilderDataUnavailableRequest
-	29,  // 29: task.v1.Query.SettlementFacts:input_type -> task.v1.QuerySettlementFactsRequest
-	30,  // 30: task.v1.Query.Settlement:input_type -> task.v1.QuerySettlementRequest
-	31,  // 31: task.v1.Query.VerificationRound:input_type -> task.v1.QueryVerificationRoundRequest
-	32,  // 32: task.v1.Query.TaskGasReimbursements:input_type -> task.v1.QueryTaskGasReimbursementsRequest
-	33,  // 33: task.v1.Query.TaskFailureClass:input_type -> task.v1.QueryTaskFailureClassRequest
-	34,  // 34: task.v1.Query.EvidenceCleanup:input_type -> task.v1.QueryEvidenceCleanupRequest
-	35,  // 35: task.v1.Query.EpochTaskSummary:input_type -> task.v1.QueryEpochTaskSummaryRequest
-	36,  // 36: task.v1.Query.Session:input_type -> task.v1.QuerySessionRequest
-	37,  // 37: task.v1.Query.SessionNonce:input_type -> task.v1.QuerySessionNonceRequest
-	38,  // 38: task.v1.Query.SessionsByOwner:input_type -> task.v1.QuerySessionsByOwnerRequest
-	39,  // 39: task.v1.Query.SessionTerminalSummary:input_type -> task.v1.QuerySessionTerminalSummaryRequest
-	40,  // 40: task.v1.Query.OrderSequence:input_type -> task.v1.QueryOrderSequenceRequest
-	41,  // 41: task.v1.Query.RoleActiveTasks:input_type -> task.v1.QueryRoleActiveTasksRequest
-	42,  // 42: task.v1.Query.DispatchRecord:input_type -> task.v1.QueryDispatchRecordRequest
-	43,  // 43: task.v1.Query.DispatchCompensationClaim:input_type -> task.v1.QueryDispatchCompensationClaimRequest
-	44,  // 44: task.v1.Query.DispatchWinnerIneligible:input_type -> task.v1.QueryDispatchWinnerIneligibleRequest
-	45,  // 45: task.v1.Query.DispatchChallenge:input_type -> task.v1.QueryDispatchChallengeRequest
-	46,  // 46: task.v1.Query.DispatchChallengesByBuilder:input_type -> task.v1.QueryDispatchChallengesByBuilderRequest
-	47,  // 47: task.v1.Query.DispatchCompensationClaimsByBuilder:input_type -> task.v1.QueryDispatchCompensationClaimsByBuilderRequest
-	48,  // 48: task.v1.Query.V1AuditMaterial:input_type -> task.v1.QueryV1AuditMaterialRequest
-	49,  // 49: task.v1.Query.V1DrawHeightSeed:input_type -> task.v1.QueryV1DrawHeightSeedRequest
-	50,  // 50: task.v1.Query.V1OutageClock:input_type -> task.v1.QueryV1OutageClockRequest
-	51,  // 51: task.v1.Query.V1MaterialHolderStats:input_type -> task.v1.QueryV1MaterialHolderStatsRequest
-	52,  // 52: task.v1.Query.OperatorEnvClass:input_type -> task.v1.QueryOperatorEnvClassRequest
-	53,  // 53: task.v1.Query.V1DispatchPauses:input_type -> task.v1.QueryV1DispatchPausesRequest
-	54,  // 54: task.v1.Query.V1VerifierTasks:input_type -> task.v1.QueryV1VerifierTasksRequest
-	55,  // 55: task.v1.Query.V1PanelVote:input_type -> task.v1.QueryV1PanelVoteRequest
-	56,  // 56: task.v1.Query.V1TaskBillingInputs:input_type -> task.v1.QueryV1TaskBillingInputsRequest
-	57,  // 57: task.v1.Query.Params:output_type -> task.v1.QueryTaskParamsResponse
-	58,  // 58: task.v1.Query.Task:output_type -> task.v1.QueryTaskResponse
-	59,  // 59: task.v1.Query.TaskFrozenParams:output_type -> task.v1.QueryTaskFrozenParamsResponse
-	60,  // 60: task.v1.Query.TaskStage:output_type -> task.v1.QueryTaskStageResponse
-	61,  // 61: task.v1.Query.TaskAssignment:output_type -> task.v1.QueryTaskAssignmentResponse
-	62,  // 62: task.v1.Query.TaskBudget:output_type -> task.v1.QueryTaskBudgetResponse
-	63,  // 63: task.v1.Query.TaskBuilders:output_type -> task.v1.QueryTaskBuildersResponse
-	64,  // 64: task.v1.Query.InferReceipt:output_type -> task.v1.QueryInferReceiptResponse
-	65,  // 65: task.v1.Query.TaskBillingAttestation:output_type -> task.v1.QueryTaskBillingAttestationResponse
-	66,  // 66: task.v1.Query.AnchorAudit:output_type -> task.v1.QueryAnchorAuditResponse
-	67,  // 67: task.v1.Query.AnchorVotes:output_type -> task.v1.QueryAnchorVotesResponse
-	68,  // 68: task.v1.Query.AnchorAuditsPending:output_type -> task.v1.QueryAnchorAuditsPendingResponse
-	69,  // 69: task.v1.Query.AnchorVoteKey:output_type -> task.v1.QueryAnchorVoteKeyResponse
-	70,  // 70: task.v1.Query.AnchorPanelAssignments:output_type -> task.v1.QueryAnchorPanelAssignmentsResponse
-	71,  // 71: task.v1.Query.AnchorAuditsUnderReview:output_type -> task.v1.QueryAnchorAuditsUnderReviewResponse
-	72,  // 72: task.v1.Query.WorkerLateSubmissions:output_type -> task.v1.QueryWorkerLateSubmissionsResponse
-	73,  // 73: task.v1.Query.WorkerBatch:output_type -> task.v1.QueryWorkerBatchResponse
-	74,  // 74: task.v1.Query.WorkerBatches:output_type -> task.v1.QueryWorkerBatchesResponse
-	75,  // 75: task.v1.Query.WorkerBatchTasks:output_type -> task.v1.QueryWorkerBatchTasksResponse
-	76,  // 76: task.v1.Query.VerifierAuditStanding:output_type -> task.v1.QueryVerifierAuditStandingResponse
-	77,  // 77: task.v1.Query.AnchorBrake:output_type -> task.v1.QueryAnchorBrakeResponse
-	78,  // 78: task.v1.Query.WorkerEvidence:output_type -> task.v1.QueryWorkerEvidenceResponse
-	79,  // 79: task.v1.Query.VerifierValueEvidence:output_type -> task.v1.QueryVerifierValueEvidenceResponse
-	80,  // 80: task.v1.Query.VerifierCandidateWindow:output_type -> task.v1.QueryVerifierCandidateWindowResponse
-	81,  // 81: task.v1.Query.VerifierAssignment:output_type -> task.v1.QueryVerifierAssignmentResponse
-	82,  // 82: task.v1.Query.VerifyCommit:output_type -> task.v1.QueryVerifyCommitResponse
-	83,  // 83: task.v1.Query.ResultReceipt:output_type -> task.v1.QueryResultReceiptResponse
-	84,  // 84: task.v1.Query.DataUnavailableReports:output_type -> task.v1.QueryDataUnavailableReportsResponse
-	85,  // 85: task.v1.Query.BuilderDataUnavailable:output_type -> task.v1.QueryBuilderDataUnavailableResponse
-	86,  // 86: task.v1.Query.SettlementFacts:output_type -> task.v1.QuerySettlementFactsResponse
-	87,  // 87: task.v1.Query.Settlement:output_type -> task.v1.QuerySettlementResponse
-	88,  // 88: task.v1.Query.VerificationRound:output_type -> task.v1.QueryVerificationRoundResponse
-	89,  // 89: task.v1.Query.TaskGasReimbursements:output_type -> task.v1.QueryTaskGasReimbursementsResponse
-	90,  // 90: task.v1.Query.TaskFailureClass:output_type -> task.v1.QueryTaskFailureClassResponse
-	91,  // 91: task.v1.Query.EvidenceCleanup:output_type -> task.v1.QueryEvidenceCleanupResponse
-	92,  // 92: task.v1.Query.EpochTaskSummary:output_type -> task.v1.QueryEpochTaskSummaryResponse
-	93,  // 93: task.v1.Query.Session:output_type -> task.v1.QuerySessionResponse
-	94,  // 94: task.v1.Query.SessionNonce:output_type -> task.v1.QuerySessionNonceResponse
-	95,  // 95: task.v1.Query.SessionsByOwner:output_type -> task.v1.QuerySessionsByOwnerResponse
-	96,  // 96: task.v1.Query.SessionTerminalSummary:output_type -> task.v1.QuerySessionTerminalSummaryResponse
-	97,  // 97: task.v1.Query.OrderSequence:output_type -> task.v1.QueryOrderSequenceResponse
-	98,  // 98: task.v1.Query.RoleActiveTasks:output_type -> task.v1.QueryRoleActiveTasksResponse
-	99,  // 99: task.v1.Query.DispatchRecord:output_type -> task.v1.QueryDispatchRecordResponse
-	100, // 100: task.v1.Query.DispatchCompensationClaim:output_type -> task.v1.QueryDispatchCompensationClaimResponse
-	101, // 101: task.v1.Query.DispatchWinnerIneligible:output_type -> task.v1.QueryDispatchWinnerIneligibleResponse
-	102, // 102: task.v1.Query.DispatchChallenge:output_type -> task.v1.QueryDispatchChallengeResponse
-	103, // 103: task.v1.Query.DispatchChallengesByBuilder:output_type -> task.v1.QueryDispatchChallengesByBuilderResponse
-	104, // 104: task.v1.Query.DispatchCompensationClaimsByBuilder:output_type -> task.v1.QueryDispatchCompensationClaimsByBuilderResponse
-	105, // 105: task.v1.Query.V1AuditMaterial:output_type -> task.v1.QueryV1AuditMaterialResponse
-	106, // 106: task.v1.Query.V1DrawHeightSeed:output_type -> task.v1.QueryV1DrawHeightSeedResponse
-	107, // 107: task.v1.Query.V1OutageClock:output_type -> task.v1.QueryV1OutageClockResponse
-	108, // 108: task.v1.Query.V1MaterialHolderStats:output_type -> task.v1.QueryV1MaterialHolderStatsResponse
-	109, // 109: task.v1.Query.OperatorEnvClass:output_type -> task.v1.QueryOperatorEnvClassResponse
-	110, // 110: task.v1.Query.V1DispatchPauses:output_type -> task.v1.QueryV1DispatchPausesResponse
-	111, // 111: task.v1.Query.V1VerifierTasks:output_type -> task.v1.QueryV1VerifierTasksResponse
-	112, // 112: task.v1.Query.V1PanelVote:output_type -> task.v1.QueryV1PanelVoteResponse
-	113, // 113: task.v1.Query.V1TaskBillingInputs:output_type -> task.v1.QueryV1TaskBillingInputsResponse
-	57,  // [57:114] is the sub-list for method output_type
-	0,   // [0:57] is the sub-list for method input_type
+	1,   // 1: task.v1.Query.TaskFeeBreakdown:input_type -> task.v1.QueryTaskFeeBreakdownRequest
+	2,   // 2: task.v1.Query.Task:input_type -> task.v1.QueryTaskRequest
+	3,   // 3: task.v1.Query.TaskFrozenParams:input_type -> task.v1.QueryTaskFrozenParamsRequest
+	4,   // 4: task.v1.Query.TaskStage:input_type -> task.v1.QueryTaskStageRequest
+	5,   // 5: task.v1.Query.TaskAssignment:input_type -> task.v1.QueryTaskAssignmentRequest
+	6,   // 6: task.v1.Query.TaskBudget:input_type -> task.v1.QueryTaskBudgetRequest
+	7,   // 7: task.v1.Query.TaskBuilders:input_type -> task.v1.QueryTaskBuildersRequest
+	8,   // 8: task.v1.Query.InferReceipt:input_type -> task.v1.QueryInferReceiptRequest
+	9,   // 9: task.v1.Query.TaskBillingAttestation:input_type -> task.v1.QueryTaskBillingAttestationRequest
+	10,  // 10: task.v1.Query.AnchorAudit:input_type -> task.v1.QueryAnchorAuditRequest
+	11,  // 11: task.v1.Query.AnchorVotes:input_type -> task.v1.QueryAnchorVotesRequest
+	12,  // 12: task.v1.Query.AnchorAuditsPending:input_type -> task.v1.QueryAnchorAuditsPendingRequest
+	13,  // 13: task.v1.Query.AnchorVoteKey:input_type -> task.v1.QueryAnchorVoteKeyRequest
+	14,  // 14: task.v1.Query.AnchorPanelAssignments:input_type -> task.v1.QueryAnchorPanelAssignmentsRequest
+	15,  // 15: task.v1.Query.AnchorAuditsUnderReview:input_type -> task.v1.QueryAnchorAuditsUnderReviewRequest
+	16,  // 16: task.v1.Query.WorkerLateSubmissions:input_type -> task.v1.QueryWorkerLateSubmissionsRequest
+	17,  // 17: task.v1.Query.WorkerBatch:input_type -> task.v1.QueryWorkerBatchRequest
+	18,  // 18: task.v1.Query.WorkerBatches:input_type -> task.v1.QueryWorkerBatchesRequest
+	19,  // 19: task.v1.Query.WorkerBatchTasks:input_type -> task.v1.QueryWorkerBatchTasksRequest
+	20,  // 20: task.v1.Query.VerifierAuditStanding:input_type -> task.v1.QueryVerifierAuditStandingRequest
+	21,  // 21: task.v1.Query.AnchorBrake:input_type -> task.v1.QueryAnchorBrakeRequest
+	22,  // 22: task.v1.Query.WorkerEvidence:input_type -> task.v1.QueryWorkerEvidenceRequest
+	23,  // 23: task.v1.Query.VerifierValueEvidence:input_type -> task.v1.QueryVerifierValueEvidenceRequest
+	24,  // 24: task.v1.Query.VerifierCandidateWindow:input_type -> task.v1.QueryVerifierCandidateWindowRequest
+	25,  // 25: task.v1.Query.VerifierAssignment:input_type -> task.v1.QueryVerifierAssignmentRequest
+	26,  // 26: task.v1.Query.VerifyCommit:input_type -> task.v1.QueryVerifyCommitRequest
+	27,  // 27: task.v1.Query.ResultReceipt:input_type -> task.v1.QueryResultReceiptRequest
+	28,  // 28: task.v1.Query.DataUnavailableReports:input_type -> task.v1.QueryDataUnavailableReportsRequest
+	29,  // 29: task.v1.Query.BuilderDataUnavailable:input_type -> task.v1.QueryBuilderDataUnavailableRequest
+	30,  // 30: task.v1.Query.SettlementFacts:input_type -> task.v1.QuerySettlementFactsRequest
+	31,  // 31: task.v1.Query.Settlement:input_type -> task.v1.QuerySettlementRequest
+	32,  // 32: task.v1.Query.VerificationRound:input_type -> task.v1.QueryVerificationRoundRequest
+	33,  // 33: task.v1.Query.TaskGasReimbursements:input_type -> task.v1.QueryTaskGasReimbursementsRequest
+	34,  // 34: task.v1.Query.TaskFailureClass:input_type -> task.v1.QueryTaskFailureClassRequest
+	35,  // 35: task.v1.Query.EvidenceCleanup:input_type -> task.v1.QueryEvidenceCleanupRequest
+	36,  // 36: task.v1.Query.EpochTaskSummary:input_type -> task.v1.QueryEpochTaskSummaryRequest
+	37,  // 37: task.v1.Query.Session:input_type -> task.v1.QuerySessionRequest
+	38,  // 38: task.v1.Query.SessionNonce:input_type -> task.v1.QuerySessionNonceRequest
+	39,  // 39: task.v1.Query.SessionsByOwner:input_type -> task.v1.QuerySessionsByOwnerRequest
+	40,  // 40: task.v1.Query.SessionTerminalSummary:input_type -> task.v1.QuerySessionTerminalSummaryRequest
+	41,  // 41: task.v1.Query.OrderSequence:input_type -> task.v1.QueryOrderSequenceRequest
+	42,  // 42: task.v1.Query.RoleActiveTasks:input_type -> task.v1.QueryRoleActiveTasksRequest
+	43,  // 43: task.v1.Query.DispatchRecord:input_type -> task.v1.QueryDispatchRecordRequest
+	44,  // 44: task.v1.Query.DispatchCompensationClaim:input_type -> task.v1.QueryDispatchCompensationClaimRequest
+	45,  // 45: task.v1.Query.DispatchWinnerIneligible:input_type -> task.v1.QueryDispatchWinnerIneligibleRequest
+	46,  // 46: task.v1.Query.DispatchChallenge:input_type -> task.v1.QueryDispatchChallengeRequest
+	47,  // 47: task.v1.Query.DispatchChallengesByBuilder:input_type -> task.v1.QueryDispatchChallengesByBuilderRequest
+	48,  // 48: task.v1.Query.DispatchCompensationClaimsByBuilder:input_type -> task.v1.QueryDispatchCompensationClaimsByBuilderRequest
+	49,  // 49: task.v1.Query.V1AuditMaterial:input_type -> task.v1.QueryV1AuditMaterialRequest
+	50,  // 50: task.v1.Query.V1DrawHeightSeed:input_type -> task.v1.QueryV1DrawHeightSeedRequest
+	51,  // 51: task.v1.Query.V1OutageClock:input_type -> task.v1.QueryV1OutageClockRequest
+	52,  // 52: task.v1.Query.V1MaterialHolderStats:input_type -> task.v1.QueryV1MaterialHolderStatsRequest
+	53,  // 53: task.v1.Query.OperatorEnvClass:input_type -> task.v1.QueryOperatorEnvClassRequest
+	54,  // 54: task.v1.Query.V1DispatchPauses:input_type -> task.v1.QueryV1DispatchPausesRequest
+	55,  // 55: task.v1.Query.V1VerifierTasks:input_type -> task.v1.QueryV1VerifierTasksRequest
+	56,  // 56: task.v1.Query.V1PanelVote:input_type -> task.v1.QueryV1PanelVoteRequest
+	57,  // 57: task.v1.Query.V1TaskBillingInputs:input_type -> task.v1.QueryV1TaskBillingInputsRequest
+	58,  // 58: task.v1.Query.GatewayStanding:input_type -> task.v1.QueryGatewayStandingRequest
+	59,  // 59: task.v1.Query.GatewayReceiptCounts:input_type -> task.v1.QueryGatewayReceiptCountsRequest
+	60,  // 60: task.v1.Query.RecheckOrder:input_type -> task.v1.QueryRecheckOrderRequest
+	61,  // 61: task.v1.Query.WorkerRecheck:input_type -> task.v1.QueryWorkerRecheckRequest
+	62,  // 62: task.v1.Query.Params:output_type -> task.v1.QueryTaskParamsResponse
+	63,  // 63: task.v1.Query.TaskFeeBreakdown:output_type -> task.v1.QueryTaskFeeBreakdownResponse
+	64,  // 64: task.v1.Query.Task:output_type -> task.v1.QueryTaskResponse
+	65,  // 65: task.v1.Query.TaskFrozenParams:output_type -> task.v1.QueryTaskFrozenParamsResponse
+	66,  // 66: task.v1.Query.TaskStage:output_type -> task.v1.QueryTaskStageResponse
+	67,  // 67: task.v1.Query.TaskAssignment:output_type -> task.v1.QueryTaskAssignmentResponse
+	68,  // 68: task.v1.Query.TaskBudget:output_type -> task.v1.QueryTaskBudgetResponse
+	69,  // 69: task.v1.Query.TaskBuilders:output_type -> task.v1.QueryTaskBuildersResponse
+	70,  // 70: task.v1.Query.InferReceipt:output_type -> task.v1.QueryInferReceiptResponse
+	71,  // 71: task.v1.Query.TaskBillingAttestation:output_type -> task.v1.QueryTaskBillingAttestationResponse
+	72,  // 72: task.v1.Query.AnchorAudit:output_type -> task.v1.QueryAnchorAuditResponse
+	73,  // 73: task.v1.Query.AnchorVotes:output_type -> task.v1.QueryAnchorVotesResponse
+	74,  // 74: task.v1.Query.AnchorAuditsPending:output_type -> task.v1.QueryAnchorAuditsPendingResponse
+	75,  // 75: task.v1.Query.AnchorVoteKey:output_type -> task.v1.QueryAnchorVoteKeyResponse
+	76,  // 76: task.v1.Query.AnchorPanelAssignments:output_type -> task.v1.QueryAnchorPanelAssignmentsResponse
+	77,  // 77: task.v1.Query.AnchorAuditsUnderReview:output_type -> task.v1.QueryAnchorAuditsUnderReviewResponse
+	78,  // 78: task.v1.Query.WorkerLateSubmissions:output_type -> task.v1.QueryWorkerLateSubmissionsResponse
+	79,  // 79: task.v1.Query.WorkerBatch:output_type -> task.v1.QueryWorkerBatchResponse
+	80,  // 80: task.v1.Query.WorkerBatches:output_type -> task.v1.QueryWorkerBatchesResponse
+	81,  // 81: task.v1.Query.WorkerBatchTasks:output_type -> task.v1.QueryWorkerBatchTasksResponse
+	82,  // 82: task.v1.Query.VerifierAuditStanding:output_type -> task.v1.QueryVerifierAuditStandingResponse
+	83,  // 83: task.v1.Query.AnchorBrake:output_type -> task.v1.QueryAnchorBrakeResponse
+	84,  // 84: task.v1.Query.WorkerEvidence:output_type -> task.v1.QueryWorkerEvidenceResponse
+	85,  // 85: task.v1.Query.VerifierValueEvidence:output_type -> task.v1.QueryVerifierValueEvidenceResponse
+	86,  // 86: task.v1.Query.VerifierCandidateWindow:output_type -> task.v1.QueryVerifierCandidateWindowResponse
+	87,  // 87: task.v1.Query.VerifierAssignment:output_type -> task.v1.QueryVerifierAssignmentResponse
+	88,  // 88: task.v1.Query.VerifyCommit:output_type -> task.v1.QueryVerifyCommitResponse
+	89,  // 89: task.v1.Query.ResultReceipt:output_type -> task.v1.QueryResultReceiptResponse
+	90,  // 90: task.v1.Query.DataUnavailableReports:output_type -> task.v1.QueryDataUnavailableReportsResponse
+	91,  // 91: task.v1.Query.BuilderDataUnavailable:output_type -> task.v1.QueryBuilderDataUnavailableResponse
+	92,  // 92: task.v1.Query.SettlementFacts:output_type -> task.v1.QuerySettlementFactsResponse
+	93,  // 93: task.v1.Query.Settlement:output_type -> task.v1.QuerySettlementResponse
+	94,  // 94: task.v1.Query.VerificationRound:output_type -> task.v1.QueryVerificationRoundResponse
+	95,  // 95: task.v1.Query.TaskGasReimbursements:output_type -> task.v1.QueryTaskGasReimbursementsResponse
+	96,  // 96: task.v1.Query.TaskFailureClass:output_type -> task.v1.QueryTaskFailureClassResponse
+	97,  // 97: task.v1.Query.EvidenceCleanup:output_type -> task.v1.QueryEvidenceCleanupResponse
+	98,  // 98: task.v1.Query.EpochTaskSummary:output_type -> task.v1.QueryEpochTaskSummaryResponse
+	99,  // 99: task.v1.Query.Session:output_type -> task.v1.QuerySessionResponse
+	100, // 100: task.v1.Query.SessionNonce:output_type -> task.v1.QuerySessionNonceResponse
+	101, // 101: task.v1.Query.SessionsByOwner:output_type -> task.v1.QuerySessionsByOwnerResponse
+	102, // 102: task.v1.Query.SessionTerminalSummary:output_type -> task.v1.QuerySessionTerminalSummaryResponse
+	103, // 103: task.v1.Query.OrderSequence:output_type -> task.v1.QueryOrderSequenceResponse
+	104, // 104: task.v1.Query.RoleActiveTasks:output_type -> task.v1.QueryRoleActiveTasksResponse
+	105, // 105: task.v1.Query.DispatchRecord:output_type -> task.v1.QueryDispatchRecordResponse
+	106, // 106: task.v1.Query.DispatchCompensationClaim:output_type -> task.v1.QueryDispatchCompensationClaimResponse
+	107, // 107: task.v1.Query.DispatchWinnerIneligible:output_type -> task.v1.QueryDispatchWinnerIneligibleResponse
+	108, // 108: task.v1.Query.DispatchChallenge:output_type -> task.v1.QueryDispatchChallengeResponse
+	109, // 109: task.v1.Query.DispatchChallengesByBuilder:output_type -> task.v1.QueryDispatchChallengesByBuilderResponse
+	110, // 110: task.v1.Query.DispatchCompensationClaimsByBuilder:output_type -> task.v1.QueryDispatchCompensationClaimsByBuilderResponse
+	111, // 111: task.v1.Query.V1AuditMaterial:output_type -> task.v1.QueryV1AuditMaterialResponse
+	112, // 112: task.v1.Query.V1DrawHeightSeed:output_type -> task.v1.QueryV1DrawHeightSeedResponse
+	113, // 113: task.v1.Query.V1OutageClock:output_type -> task.v1.QueryV1OutageClockResponse
+	114, // 114: task.v1.Query.V1MaterialHolderStats:output_type -> task.v1.QueryV1MaterialHolderStatsResponse
+	115, // 115: task.v1.Query.OperatorEnvClass:output_type -> task.v1.QueryOperatorEnvClassResponse
+	116, // 116: task.v1.Query.V1DispatchPauses:output_type -> task.v1.QueryV1DispatchPausesResponse
+	117, // 117: task.v1.Query.V1VerifierTasks:output_type -> task.v1.QueryV1VerifierTasksResponse
+	118, // 118: task.v1.Query.V1PanelVote:output_type -> task.v1.QueryV1PanelVoteResponse
+	119, // 119: task.v1.Query.V1TaskBillingInputs:output_type -> task.v1.QueryV1TaskBillingInputsResponse
+	120, // 120: task.v1.Query.GatewayStanding:output_type -> task.v1.QueryGatewayStandingResponse
+	121, // 121: task.v1.Query.GatewayReceiptCounts:output_type -> task.v1.QueryGatewayReceiptCountsResponse
+	122, // 122: task.v1.Query.RecheckOrder:output_type -> task.v1.QueryRecheckOrderResponse
+	123, // 123: task.v1.Query.WorkerRecheck:output_type -> task.v1.QueryWorkerRecheckResponse
+	62,  // [62:124] is the sub-list for method output_type
+	0,   // [0:62] is the sub-list for method input_type
 	0,   // [0:0] is the sub-list for extension type_name
 	0,   // [0:0] is the sub-list for extension extendee
 	0,   // [0:0] is the sub-list for field type_name
@@ -332,12 +357,14 @@ func file_task_v1_query_proto_init() {
 	}
 	file_task_v1_anchor_proto_init()
 	file_task_v1_anchor_panel_proto_init()
+	file_task_v1_fee_rule_5_proto_init()
 	file_task_v1_query_dispatch_proto_init()
 	file_task_v1_query_session_proto_init()
 	file_task_v1_query_settlement_build_proto_init()
 	file_task_v1_query_task_proto_init()
 	file_task_v1_query_v1_material_proto_init()
 	file_task_v1_v1_audit_proto_init()
+	file_task_v1_v1_recheck_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
