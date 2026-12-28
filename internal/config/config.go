@@ -2438,7 +2438,7 @@ func (c *Config) Validate() error {
 	if err := c.Diffusion.Validate(); err != nil {
 		problems = append(problems, err.Error())
 	}
-	if err := c.AuditMaterial.Validate(c.Tx.Enabled); err != nil {
+	if err := c.AuditMaterial.ValidateWithIdentity(c.Tx.Enabled, c.ChainID, c.LocalIdentity.OperatorAddress); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if err := c.V1Verify.ValidateWithGas(c.Tx.Enabled, c.Tx.GasLimit); err != nil {

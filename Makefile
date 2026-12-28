@@ -13,17 +13,20 @@ BINDIR ?= $(PREFIX)/bin
 # Bindings from the pinned wire release descriptor; see proto/CHAIN_BINDINGS.md.
 CHAIN_GEN_OUT ?= $(BIN_DIR)/.chain-bindings
 
-.PHONY: all build cortexd cortexctl release install uninstall test test-fast test-integration-readiness proto-gen-chain proto-drift-chain replay-order clean help
+.PHONY: all build cortexd cortexctl cortex-relay release install uninstall test test-fast test-integration-readiness proto-gen-chain proto-drift-chain replay-order clean help
 
 all: build
 
-build: cortexd cortexctl ## Build all command binaries.
+build: cortexd cortexctl cortex-relay ## Build all command binaries.
 
 cortexd: $(BIN_DIR) ## Build the cortexd daemon.
 	$(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/cortexd ./cmd/cortexd
 
 cortexctl: $(BIN_DIR) ## Build the cortexctl CLI.
 	$(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/cortexctl ./cmd/cortexctl
+
+cortex-relay: $(BIN_DIR) ## Build the cortex-relay outbound SNI passthrough relay.
+	$(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/cortex-relay ./cmd/cortex-relay
 
 release: ## Build the linux/amd64 release archive and SHA256SUMS: make release VERSION=v0.1.0
 	@case "$(VERSION)" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "VERSION must be a release tag like v0.1.0, got $(VERSION)"; exit 1;; esac

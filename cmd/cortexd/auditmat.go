@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/daemon"
 	"github.com/TrueOpen/cortex/internal/evidence"
+	"github.com/TrueOpen/cortex/internal/outboundrelay"
 )
 
 // auditDiskCredential is the systemd credential that opens the disk copy of the
@@ -80,6 +82,29 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 	if err != nil {
 		return nil, fmt.Errorf("audit_material evidence store: %w", err)
 	}
+	var relayCfg *outboundrelay.ClientConfig
+	if a.OutboundRelay.Enabled {
+		eps := make([]outboundrelay.ControlEndpoint, 0, len(a.OutboundRelay.ControlEndpoints))
+		for _, ep := range a.OutboundRelay.ControlEndpoints {
+			raw, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ep.TLSPubkeyHash)), "0x"))
+			if err != nil || len(raw) != 32 {
+				return nil, fmt.Errorf("outbound_relay endpoint %q has invalid tls_pubkey_hash", ep.Address)
+			}
+			var pin [32]byte
+			copy(pin[:], raw)
+			eps = append(eps, outboundrelay.ControlEndpoint{Address: strings.TrimSpace(ep.Address), TLSPubkeyHash: pin})
+		}
+		relayCfg = &outboundrelay.ClientConfig{
+			ChainID:              cfg.ChainID,
+			Operator:             cfg.LocalIdentity.OperatorAddress,
+			SNIHost:              a.OutboundRelay.SNIHost,
+			Endpoints:            eps,
+			AuthMode:             strings.TrimSpace(a.OutboundRelay.AuthMode),
+			TokenFile:            strings.TrimSpace(a.OutboundRelay.TokenFile),
+			DisconnectBrakeGrace: time.Duration(a.OutboundRelay.DisconnectBrakeGraceMS) * time.Millisecond,
+			Logger:               slog.Default(),
+		}
+	}
 	diskDir, diskSecret := auditDiskCopy(cfg)
 	plane, err := daemon.NewAuditMaterialPlane(daemon.AuditMaterialPlaneConfig{
 		ChainID: cfg.ChainID, Operator: cfg.LocalIdentity.OperatorAddress,
@@ -88,8 +113,9 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 		ReconcileEvery: time.Duration(a.ReconcileIntervalMS) * time.Millisecond, WatchLimit: a.WatchLimit,
 		LifecycleCap: a.LifecycleCapBlocks, KeyListen: a.KeyServiceListen,
 		KeyEndpoint: a.KeyServiceEndpoint, TLSCertFile: a.KeyServiceTLSCertFile, TLSKeyFile: a.KeyServiceTLSKeyFile,
-		TLSDir: filepath.Join(cfg.Artifacts.Root, "audit-tls"), AllowPrivateHosts: cfg.V1Verify.AllowPrivateDownloadHosts,
-		DiskDir: diskDir, DiskSecret: diskSecret, MinFreeDisk: a.MinFreeDiskBytes,
+		TLSDir: filepath.Join(cfg.Artifacts.Root, "audit-tls"), OutboundRelay: relayCfg,
+		AllowPrivateHosts: cfg.V1Verify.AllowPrivateDownloadHosts,
+		DiskDir:           diskDir, DiskSecret: diskSecret, MinFreeDisk: a.MinFreeDiskBytes,
 		Limits: auditmat.Limits{MaxBytes: a.MaxKeyDirBytes, MaxTasks: a.MaxKeyDirTasks, BrakeBPS: a.AdmissionBrakeBPS},
 		Keeper: keeper, Store: rt.Store, Evidence: ev, Endpoints: rt.BuilderEndpoints,
 		Transport: builderclient.TaskDataTransport{
