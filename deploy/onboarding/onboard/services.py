@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -28,6 +29,29 @@ def load(root: str) -> Dict[str, Any]:
     return json.loads(path.read_text())
 
 
+def instance_of(root: str) -> str:
+    """The name of a node in its unit files. The last part of --root is for people; the rest keeps two nodes apart."""
+    root = os.path.realpath(root)
+    return os.path.basename(root) + "-" + hashlib.sha256(root.encode()).hexdigest()[:8]
+
+
+def require_free(cfg: Dict[str, Any]) -> None:
+    """Refuses unit files or ports that belong to another node on this machine. That node may have a bond at stake."""
+    mark, listen = root_mark(cfg["root"]), f"TRUEOPEN_ENGINE_LISTEN=127.0.0.1:{cfg['ports']['engine']}\""
+    for path in sorted(pathlib.Path(UNIT_DIR).glob("trueopen-*.service")):
+        body = path.read_text(errors="replace")
+        if mark in body:
+            continue
+        if path.name.startswith(f"trueopen-{cfg['instance']}-"):
+            raise Refused(f"{path} belongs to another node and is not overwritten. Nothing was changed. Use another --root.", f"{path} belongs to another node and is not overwritten. Nothing was changed. Use another --root.")
+        if listen in body:
+            raise Refused(f"Another node ({path.name}) uses these ports. Choose others with --port-base.", f"Another node ({path.name}) uses these ports. Choose others with --port-base.")
+
+
+def root_mark(root: str) -> str:
+    return f"# root: {os.path.realpath(root)}\n"
+
+
 def prepare_ram(cfg: Dict[str, Any]) -> None:
     """Mounts the RAM disk (gone after every reboot) and makes the key directory on it."""
     ram = os.path.join(cfg["root"], "ram")
@@ -36,6 +60,8 @@ def prepare_ram(cfg: Dict[str, Any]) -> None:
         rc, out = hostinfo.run(["mount", "-t", "ramfs", "-o", "mode=0711", "ramfs", ram])
         if rc != 0 or hostinfo.mount_type(ram) != "ramfs":
             raise Refused(f"挂 ramfs 失败：{out}", f"Mounting ramfs failed: {out}")
+    for argv in (["nvidia-modprobe", "-u", "-c", "0"], ["nvidia-smi", "-L"]):
+        hostinfo.run(argv)  # after a reboot these make the card's device files, which the services may not make themselves
     user = pwd.getpwnam(cfg["user"])
     audit = os.path.join(ram, "audit-keys")
     os.makedirs(audit, mode=0o700, exist_ok=True)
@@ -54,7 +80,7 @@ def unit_text(cfg: Dict[str, Any], svc: Dict[str, Any]) -> str:
     codes = " ".join(str(c) for c in svc.get("final_exits", []))
     final = f"RestartPreventExitStatus={codes}\n" if codes else ""
     writable = " ".join(_systemd_quote(p) for p in svc["writable"])
-    return f"""[Unit]
+    return root_mark(cfg["root"]) + f"""[Unit]
 Description=TrueOpen GPU node ({cfg['instance']}): {svc['name']}
 After=network-online.target {after}
 Wants=network-online.target {after}
@@ -83,7 +109,7 @@ WantedBy=multi-user.target
 
 def ram_unit_text(cfg: Dict[str, Any]) -> str:
     argv = " ".join(_systemd_quote(a) for a in [sys.executable, "-m", "onboard", "prepare-ram", "--root", cfg["root"]])
-    return f"""[Unit]
+    return root_mark(cfg["root"]) + f"""[Unit]
 Description=TrueOpen GPU node ({cfg['instance']}): RAM disk for audit keys
 
 [Service]
@@ -137,9 +163,17 @@ class Systemd:
             path.unlink()
         hostinfo.run(["systemctl", "daemon-reload"])
 
+    def owns(self, name: str) -> bool:
+        path = pathlib.Path(UNIT_DIR, name)
+        return not path.exists() or root_mark(self.cfg["root"]) in path.read_text(errors="replace")
+
     def unmount(self, path: str) -> None:
         if hostinfo.mount_type(path) == "ramfs":
             hostinfo.run(["umount", path])
+        try:
+            os.rmdir(path)
+        except OSError:
+            pass
 
 
 class Supervisor(Systemd):

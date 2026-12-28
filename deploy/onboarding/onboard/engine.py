@@ -12,7 +12,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
-from . import fetch
+from . import fetch, hostinfo, packages
 from .journal import Journal
 from .services import BASE_ENV
 from .ui import Refused, say
@@ -21,10 +21,9 @@ from .ui import Refused, say
 # 2 this machine or a file is not the registered one, 3 wrong settings or not installed.
 FINAL_EXITS = [2, 3]
 NOT_COMPARED = 4
-# Self-test inputs are named relative to it and pinned by hash.
-REGISTRY = "https://raw.githubusercontent.com/TrueOpen/public-model-registry/main"
+PASSED = ("http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+          "PIP_INDEX_URL", "HF_ENDPOINT")
 PARTS = ("bin/install", "bin/start", "bin/selftest")
-OPS = {"eq": lambda a, b: a == b, "le": lambda a, b: a <= b, "ge": lambda a, b: a >= b}
 
 
 class Archive(NamedTuple):
@@ -54,51 +53,54 @@ def _folders(cfg: Dict[str, Any]) -> Tuple[str, str, str]:
     return os.path.join(root, "engine"), os.path.join(root, "engine.previous"), os.path.join(root, "engine.unpacking")
 
 
-def fetch_package(cfg: Dict[str, Any]) -> Archive:
-    """The package on disk, checked, and what it asks of the machine. Nothing is fetched if it is already unpacked."""
+def fetch_package(cfg: Dict[str, Any], repair: bool = False) -> Archive:
+    """The package on disk, checked, and what it asks of the machine. Nothing is fetched if it is already unpacked, unless repairing."""
     package, (here, before, _) = cfg["engine_package"], _folders(cfg)
-    for folder in (here, before):
-        there = fetch.unpacked(folder, package["sha256"])
-        if there is not None:
-            return Archive("", there)
+    if not repair:
+        for folder in (here, before):
+            there = fetch.unpacked(folder, package["sha256"])
+            if there is not None:
+                return Archive("", there)
     archive = os.path.join(cfg["root"], "cache", "engine.tar.gz")
     fetch.fetch_or_copy(package, archive, f"engine {cfg['engine']} {package['version']}")
     return Archive(archive, fetch.declaration_of(archive))
 
 
-def install(cfg: Dict[str, Any], archive: Archive, journal: Journal) -> None:
+def install(cfg: Dict[str, Any], archive: Archive, journal: Journal, repair: bool = False) -> None:
     """Always the same directory: an engine may keep the material of open orders under a name made from it.
     An interrupted bin/install continues there. Another version is set aside until the new one has been tried."""
     (here, before, aside), want = _folders(cfg), cfg["engine_package"]["sha256"]
-    for folder in (here, before, aside):
-        journal.add("tree", path=folder)
     journal.add("shm", id=engine_id(cfg["root"]), user=cfg["user"])
-    if fetch.mark(here, ".installed") == want:
+    if not repair and fetch.mark(here, ".installed") == want:
         say("The engine is installed.", "The engine is installed.", "✓")
         return
-    if fetch.mark(here, ".package") != want:
-        back = fetch.mark(before, ".installed") == want
+    if repair or fetch.mark(here, ".package") != want:
+        back = not repair and fetch.mark(before, ".installed") == want
         shutil.rmtree(aside, ignore_errors=True)
         if back:
             os.rename(before, aside)
-        if fetch.mark(here, ".installed"):
-            shutil.rmtree(before, ignore_errors=True)
+        if not repair and fetch.mark(here, ".installed") and (back or not fetch.mark(before, ".installed")):
             os.rename(here, before)
         shutil.rmtree(here, ignore_errors=True)
         if back:
             os.rename(aside, here)
             say("Back to the engine version that was installed before.", "Back to the engine version that was installed before.", "✓")
             return
+        if repair:
+            clear_tested(cfg["root"])
         fetch.unpack(archive.path, aside)
+        pathlib.Path(aside, ".package").write_text(want)
+        if fetch.unpacked(aside, want) != archive.needs:
+            raise Refused("engine.json in the engine package is not the same after unpacking.", "engine.json in the engine package is not the same after unpacking.")
         for part in PARTS:
             if not os.access(os.path.join(aside, part), os.X_OK):
                 raise Refused(f"The engine package has no executable {part}.", f"The engine package has no executable {part}.")
-        pathlib.Path(aside, ".package").write_text(want)
         os.rename(aside, here)
     cache = os.path.join(cfg["root"], "cache", "engine")
     os.makedirs(cache, mode=0o755, exist_ok=True)
     say("Installing the engine; its own progress follows. If it is interrupted, run this again and it continues.", "Installing the engine; its own progress follows. If it is interrupted, run this again and it continues.")
-    env = {**os.environ, **variables(cfg), "HOME": cache, "TRUEOPEN_ENGINE_CACHE": cache}
+    # As root, so it sees nothing of the owner's shell but how to reach the network.
+    env = {**BASE_ENV, **{k: os.environ[k] for k in PASSED if k in os.environ}, **variables(cfg), "HOME": cache, "TRUEOPEN_ENGINE_CACHE": cache}
     code = subprocess.run([os.path.join(here, "bin", "install"), here], env=env, stdin=subprocess.DEVNULL).returncode
     if code != 0:
         again_zh, again_en = ("Running it again does not help; settle what it says above first", "Running it again does not help; settle what it says above first") if code in FINAL_EXITS else ("It can simply be run again", "It can simply be run again")
@@ -109,16 +111,30 @@ def install(cfg: Dict[str, Any], archive: Archive, journal: Journal) -> None:
     say("Engine installed.", "Engine installed.", "✓")
 
 
-def drop_previous(cfg: Dict[str, Any]) -> None:
-    if tested(cfg):
-        shutil.rmtree(_folders(cfg)[1], ignore_errors=True)
+def go_back(old: Dict[str, Any]) -> bool:
+    """Puts the engine of an earlier configuration in its place again. False if it is no longer there."""
+    (here, before, _), want = _folders(old), old["engine_package"]["sha256"]
+    if fetch.mark(here, ".installed") == want:
+        return True
+    if fetch.mark(before, ".installed") != want:
+        return False
+    shutil.rmtree(here, ignore_errors=True)
+    os.rename(before, here)
+    return True
 
 
 # ---------------------------------------------------------------- the self-test
 def _state(cfg: Dict[str, Any]) -> Tuple[str, str]:
     """(file that keeps the result, what the result is valid for)."""
-    what = [cfg["engine_package"]["sha256"], cfg["gpu"], [[r["registry_sha256"], r["registry_entry"], r["chain_model_id"]] for r in cfg["rows"]], cfg.get("card", "")]
+    # The driver belongs to it: another one can compute something else.
+    card = [[g["name"], g["driver"]] for g in hostinfo.gpus() if g["index"] == cfg["gpu"]]
+    what = [cfg["engine_package"]["sha256"], cfg["gpu"], [[r["registry_sha256"], r["registry_entry"], r["chain_model_id"]] for r in cfg["rows"]], card]
     return os.path.join(cfg["root"], "state", "selftest"), hashlib.sha256(json.dumps(what).encode()).hexdigest()
+
+
+def clear_tested(root: str) -> None:
+    """Removes the recorded self-test result so the next install or start requires a fresh pass."""
+    pathlib.Path(root, "state", "selftest").unlink(missing_ok=True)
 
 
 def tested(cfg: Dict[str, Any]) -> bool:
@@ -136,7 +152,7 @@ def _cases(cfg: Dict[str, Any], maker: Dict[str, Any], user: pwd.struct_passwd) 
     cases = [c for c in (test or {}).get("cases", []) if c["variant"] in names]
     if not cases:
         return []
-    base = maker["base"] or REGISTRY
+    base = maker["base"] or packages.REGISTRY  # the inputs are pinned by hash
     folder = os.path.join(cfg["root"], "data", "selftest")
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
@@ -162,7 +178,7 @@ def judge(cases: List[Dict[str, Any]], report: Any) -> List[str]:
     for case in cases:
         for mark in case["pass_if"]:
             value = measured.get(case["id"], {}).get(mark["measure"])
-            if type(value) not in (int, float) or not OPS[mark["op"]](value, mark["value"]):
+            if type(value) not in (int, float) or not packages.OPS[mark["op"]](value, mark["value"]):
                 wrong.append(f"{case['id']}: {mark['measure']} = {value}, wanted {mark['op']} {mark['value']}")
     return wrong
 
@@ -170,8 +186,14 @@ def judge(cases: List[Dict[str, Any]], report: Any) -> List[str]:
 def selftest(cfg: Dict[str, Any], maker: Dict[str, Any]) -> bool:
     """bin/selftest as the service user, with the variables of bin/start. Only exit code 0 counts as passed."""
     if tested(cfg):
-        say("The self-test passed before with this engine, model and card.", "The self-test passed before with this engine, model and card.", "✓")
+        say("The self-test passed before with this engine, model, card and driver.", "The self-test passed before with this engine, model, card and driver.", "✓")
         return True
+    alone = sorted({r["model"] for r in cfg["rows"]} - {c["variant"] for c in (maker["data"]["self_test"] or {}).get("cases", [])})
+    if alone and maker["data"]["lifecycle"]["state"] == "open":
+        say(f"No self-test: the model package has no reference for {', '.join(alone)}, so nothing could pass.", f"No self-test: the model package has no reference for {', '.join(alone)}, so nothing could pass.", "✗")
+        return False
+    if alone:
+        say(f"Note: there is no reference to compare {', '.join(alone)} with; only the engine's own verdict counts.", f"Note: there is no reference to compare {', '.join(alone)} with; only the engine's own verdict counts.", "!")
     user = pwd.getpwnam(cfg["user"])
     cases = _cases(cfg, maker, user)
     env = {**BASE_ENV, **variables(cfg)}
@@ -202,6 +224,9 @@ def selftest(cfg: Dict[str, Any], maker: Dict[str, Any]) -> bool:
         pathlib.Path(path).write_text(what + "\n")
         say("The self-test passed.", "The self-test passed.", "✓")
         return True
+    if code in FINAL_EXITS:
+        # A damaged engine installation must not stay marked installed, so the next install.sh runs bin/install again.
+        pathlib.Path(cfg["root"], "engine", ".installed").unlink(missing_ok=True)
     why: Dict[int, Tuple[str, str]] = {
         0: ("The results miss the marks of the package: " + "; ".join(wrong), "The results miss the marks of the package: " + "; ".join(wrong)),
         2: ("this machine, the engine or a model file is not the registered one", "this machine, the engine or a model file is not the registered one"),

@@ -49,12 +49,22 @@ sets what it was calibrated with.
 | 4 | `bin/selftest`: agrees with itself, but the package has no reference to compare with | not a pass |
 
 Only code 0 of `bin/selftest` is a pass, and without one the node does not start.
-The result is kept until the engine package, the registration or the card changes.
+The result is kept until the engine package, the registration, the card or its
+driver changes. If `bin/selftest` exits with code 2 or 3, the installer removes
+`.installed` so the next `install.sh` calls `bin/install` again to repair any
+damaged environment. Pass `--repair-engine` to `install.sh` to re-unpack the
+verified archive from scratch and re-run `bin/install` and `bin/selftest`. An
+engine package may also ship an optional `bin/check` (exit 0 intact, 2 mismatch,
+3 bad settings) for standalone integrity checks.
 
 If the model package has `self_test.cases`, `TRUEOPEN_ENGINE_SELFTEST` is a
 directory with `cases.json` (`format` 1; `cases` with `id`, `entry`, `request` and
-`inputs`, which are file names in the same directory). The last line of the output
-must then be JSON with the measured numbers, which the installer compares with
+`inputs`, which are file names in the same directory). Each `request` file holds
+the order input JSON in the model protocol's format; where an input media field
+(such as `reference_images`) is left empty, the engine reads it from `inputs`.
+The engine runs each case against every registered size and step specification of
+its `entry` in `registry.json` and reports the worst-case numeric measures per
+case `id`. The last line of stdout must be JSON, which the installer compares with
 `pass_if`:
 
     {"cases": [{"id": "<case>", "measures": {"<measure>": 12}}]}

@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any, BinaryIO, Dict, List, NamedTuple, Optional
+from urllib.parse import urlsplit
 
 from .ui import Refused, say
 
@@ -61,8 +62,8 @@ def copy_shown(source: Any, to: BinaryIO, have: int, label: str) -> None:
         raise OSError(f"the connection ended after {done} of {total} bytes")  # what is here is kept and continued
 
 
-def download(url: str, dest: str, sha256: str, label: str = "") -> bool:
-    """Fetches url to dest unless dest already has that hash. True when it downloaded."""
+def download(url: str, dest: str, sha256: str, label: str = "", aside: str = "") -> bool:
+    """Fetches url to dest unless dest already has that hash. True when it downloaded. Another file at dest is moved to `aside`, if given."""
     label = label or os.path.basename(dest)
     path = pathlib.Path(dest)
     if path.exists():
@@ -70,7 +71,11 @@ def download(url: str, dest: str, sha256: str, label: str = "") -> bool:
             say(f"已有且哈希一致：{label}", f"Present, hash matches: {label}", "✓")
             return False
         say(f"已有文件哈希不一致，重新下载：{label}", f"Present but the hash differs, downloading again: {label}", "!")
-        path.unlink()
+        if aside:
+            os.makedirs(os.path.dirname(aside), exist_ok=True)
+            os.replace(path, aside)
+        else:
+            path.unlink()
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     last = ""
@@ -111,7 +116,8 @@ def download(url: str, dest: str, sha256: str, label: str = "") -> bool:
 def is_remote(url: str, label: str) -> bool:
     if "://" not in url:
         return False
-    if not url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+    parts = urlsplit(url)
+    if not parts.hostname or parts.scheme != "https" and not (parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost")):
         raise Refused(f"The address of {label} must be https.", f"The address of {label} must be https.")
     return True
 
@@ -129,8 +135,10 @@ def small(source: Dict[str, str], label: str, limit: int) -> bytes:
                 with open(url, "rb") as fh:
                     raw = fh.read(limit + 1)
             break
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, http.client.HTTPException) as err:
             last = str(err)
+            if getattr(err, "code", None) == 404:
+                raise Refused(f"There is no {label} at its address (404): {url}", f"There is no {label} at its address (404): {url}") from None
             if attempt + 1 < ATTEMPTS - 3 and "://" in url:
                 time.sleep(2 ** attempt)
     else:
@@ -146,7 +154,10 @@ def fetch_or_copy(source: Dict[str, str], dest: str, label: str) -> None:
     """source is {"url", "sha256"}; a url may also be a local path."""
     url = source["url"]
     if is_remote(url, label):
-        download(url, dest, source["sha256"], label)
+        try:
+            download(url, dest, source["sha256"], label)
+        except FileNotFoundError:
+            raise Refused(f"There is no {label} at its address (404): {url}. Update the model package or the network file.", f"There is no {label} at its address (404): {url}. Update the model package or the network file.") from None
         return
     if not os.path.isfile(url):
         raise Refused(f"找不到 {label}：{url}", f"{label} not found: {url}")
@@ -174,13 +185,15 @@ def find_moved(item: Item) -> str:
     return hits[0]
 
 
-def fetch_weights(items: List[Item], folder: str) -> None:
+def fetch_weights(items: List[Item], folder: str, aside: str = "") -> None:
     for i, item in enumerate(items, 1):
         dest, label = os.path.join(folder, item.dest), f"[{i}/{len(items)}] {item.dest}"
+        # Only the first one replaced is the one that worked before.
+        old = os.path.join(aside, item.dest) if aside and not os.path.exists(os.path.join(aside, item.dest)) else ""
         try:
-            download(hf_url(item), dest, item.sha256, label)
+            download(hf_url(item), dest, item.sha256, label, old)
         except FileNotFoundError:
-            download(hf_url(item, find_moved(item)), dest, item.sha256, label)
+            download(hf_url(item, find_moved(item)), dest, item.sha256, label, old)
 
 
 # What an engine may ask of the machine, in engine.json at the top of its package. All are optional.
@@ -222,7 +235,9 @@ def unpacked(folder: str, sha256: str) -> Optional[Dict[str, Any]]:
 
 def _declared(tar: tarfile.TarFile) -> Dict[str, Any]:
     for member in tar:
-        if member.isfile() and member.name in ("engine.json", "./engine.json") and member.size < CHUNK:
+        if member.name in ("engine.json", "./engine.json"):
+            if not member.isfile() or member.size > CHUNK:
+                raise Refused("engine.json in the engine package is too large, or not a plain file.", "engine.json in the engine package is too large, or not a plain file.")
             return read_declaration(tar.extractfile(member).read())  # type: ignore[union-attr]
     return {}
 
@@ -245,23 +260,30 @@ def declaration_of(path: str) -> Dict[str, Any]:
 
 
 def unpack(archive: str, folder: str) -> None:
-    """Extracts a tar.gz, refusing entries that would leave the folder."""
+    """Extracts a tar.gz, refusing entries that would leave the folder.
+
+    Each entry is checked against what is on the disk by then, right before it is written: two links that are
+    harmless one by one can lead outside together.
+    """
     os.makedirs(folder, exist_ok=True)
     base = os.path.realpath(folder)
+
+    def inside(path: str) -> bool:
+        real = os.path.realpath(path)
+        return real == base or real.startswith(base + os.sep)
+
     with tarfile.open(archive, "r:gz") as tar:
-        for member in tar.getmembers():
-            target = os.path.realpath(os.path.join(base, member.name))
-            link = os.path.realpath(os.path.join(os.path.dirname(target), member.linkname)) if member.issym() else \
-                os.path.realpath(os.path.join(base, member.linkname)) if member.islnk() else target
-            inside = all(p == base or p.startswith(base + os.sep) for p in (target, link))
-            if not inside or not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+        # The checks are ours; the default of newer Python versions refuses some harmless links.
+        trusted = getattr(tarfile, "fully_trusted_filter", None)
+        if trusted is not None:
+            tar.extraction_filter = trusted
+        for member in tar:
+            target = os.path.join(base, member.name)
+            link = os.path.join(os.path.dirname(target), member.linkname) if member.issym() else os.path.join(base, member.linkname) if member.islnk() else target
+            if not (inside(target) and inside(os.path.dirname(target)) and inside(link)) or not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
                 raise Refused(f"安装包里有越界的文件：{member.name}", f"The package holds an unsafe entry: {member.name}")
             # Whoever built the archive, on this machine its files are root's and nobody else can change them.
             member.uid = member.gid = 0
             member.uname = member.gname = ""
             member.mode = (member.mode or 0o644) & 0o755
-        # The checks above are ours; the default of newer Python versions refuses some harmless links.
-        trusted = getattr(tarfile, "fully_trusted_filter", None)
-        if trusted is not None:
-            tar.extraction_filter = trusted
-        tar.extractall(base)
+            tar.extract(member, base)

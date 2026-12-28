@@ -7,10 +7,14 @@ is a new file, not a change here.
 """
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
 import os
 import pathlib
 import re
+import struct
+import urllib.request
 from fnmatch import fnmatchcase
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -18,12 +22,14 @@ from . import fetch
 from .ui import Refused
 
 FORMAT = 1
+REGISTRY = "https://raw.githubusercontent.com/TrueOpen/public-model-registry/main"
 MAX_BYTES = 4 << 20
 _SLUG = re.compile(r"[a-z0-9]+([._-][a-z0-9]+)*")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 # What the checker of the registry asks for in every state; without them nothing can be decided.
 _NEEDED = ("id", "label", "lifecycle", "components", "engine", "needs", "variants", "cards", "support", "privacy")
 STATES = ("draft", "testnet", "open", "retired")
+OPS = {"eq": lambda a, b: a == b, "le": lambda a, b: a <= b, "ge": lambda a, b: a >= b}
 
 
 def safe_path(name: str) -> str:
@@ -65,6 +71,9 @@ def parse(name: str, raw: bytes) -> Dict[str, Any]:
             for key in ("chain_model_id", "manifest_sha256", "registry_sha256", "env_class_id"):
                 if row[key] is not None and not _HEX64.fullmatch(row[key]):
                     raise ValueError(key)
+            for key in ("registry_url", "manifest_url"):
+                if row[key] is not None and not fetch.is_remote(row[key], key):
+                    raise ValueError(f"{key} is not an https address")
             for key in ("network", "onboarding", "registered", "calibrated", "profile_version", "registry_entry", "registry_url", "min_price_bid",
                         "cpu_model", "ask_first_reason", "free_vram_mib"):
                 row[key]
@@ -75,10 +84,45 @@ def parse(name: str, raw: bytes) -> Dict[str, Any]:
                 engine[key]
         for key in ("driver_min", "ram_gb", "disk_gb", "arch"):
             data["needs"][key]
-        data["engine"]["name"], data["engine"]["connection"], data["privacy"]["telemetry_env"], data["self_test"]
+        data["engine"]["name"], data["engine"]["connection"], data["privacy"]["telemetry_env"], data["engine"]["on_withdrawal"]
+        for case in (data["self_test"] or {}).get("cases", []):
+            safe_path(case["request"]["path"])
+            for pin in case["inputs"]:
+                safe_path(pin["path"])
+            if case["variant"] not in variants or not case["pass_if"]:
+                raise ValueError(f"self-test case {case['id']!r}")
+            for mark in case["pass_if"]:
+                if mark["op"] not in OPS or type(mark["value"]) not in (int, float):
+                    raise ValueError(f"pass mark {mark['measure']!r} {mark['op']!r} {mark['value']!r}")
+        for item in licences(data):
+            item["status"], item["terms"], item["sources"]
     except (KeyError, TypeError, ValueError, AttributeError) as err:
         raise Refused(f"{name} is incomplete or malformed: {err}", f"{name} is incomplete or malformed: {err}") from None
     return data
+
+
+def licences(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Every licence of a package with what it covers, equal ones once."""
+    out: List[Dict[str, Any]] = []
+    for covers, licence in [(c["id"], c["licence"]) for c in data["components"]] + [(e["covers"], e["licence"]) for e in data["engine"]["licences"]]:
+        for known in out:
+            if all(known[k] == licence[k] for k in ("name", "text_url", "status", "terms")):
+                known["covers"].append(covers)
+                break
+        else:
+            out.append({**{k: licence[k] for k in ("name", "text_url", "status", "terms", "sources")}, "covers": [covers]})
+    return out
+
+
+def licence_mark(data: Dict[str, Any]) -> str:
+    """Changes when any licence of the package does, so that an owner is asked again."""
+    return hashlib.sha256(json.dumps(licences(data), sort_keys=True).encode()).hexdigest()
+
+
+def manifest_hash(raw: bytes) -> str:
+    """The hash of a manifest as the chain keeps it."""
+    domain = b"TRUEOPEN_MODEL_MANIFEST_V4"
+    return hashlib.sha256(b"TRUEOPEN_FRAME_V1" + struct.pack(">I", len(domain)) + domain + struct.pack(">Q", len(raw)) + raw).hexdigest()
 
 
 class Catalog:
@@ -137,6 +181,16 @@ def load(folder: str = "", sources: Optional[List[Dict[str, str]]] = None) -> Di
         raise Refused("No model package given. Name them in the network file (packages, with url and sha256), or give a folder of them with --packages.",
                       "No model package given. Name them in the network file (packages, with url and sha256), or give a folder of them with --packages.")
     return catalog.table
+
+
+def current(package: str) -> Optional[Dict[str, Any]]:
+    """The package as the public registry has it now, or None. It is not pinned by a hash, so nothing is installed from it."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{REGISTRY}/packages/{package}.json", headers=fetch.AGENT), timeout=5) as resp:
+            data = parse(package, resp.read(MAX_BYTES))
+        return data if data["id"] == package else None
+    except (OSError, ValueError, Refused, http.client.HTTPException):
+        return None
 
 
 def engine_package(table: Dict[str, Any], row: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str, str]:

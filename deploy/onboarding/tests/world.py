@@ -13,6 +13,7 @@ import io
 import json
 import os
 import pathlib
+import struct
 import sys
 import tarfile
 import time
@@ -28,7 +29,7 @@ set -eu
 [ "$1" = "$(cd "$(dirname "$0")/.." && pwd)" ] || exit 3
 env | grep ^TRUEOPEN_ENGINE_ | sort > "$TRUEOPEN_ENGINE_CACHE/install-variables"
 echo "stub: step 1"; echo x >> "$TRUEOPEN_ENGINE_CACHE/step-1"; touch "$1/step-1"
-[ ! -e "$TRUEOPEN_ENGINE_CACHE/interrupt" ] || exit 1
+[ ! -e "$TRUEOPEN_ENGINE_CACHE/interrupt" ] && [ ! -e /var/tmp/trueopen-stub-interrupt ] || exit 1
 echo "stub: step 2"; touch "$1/ready"
 """
 START = """#!/usr/bin/env python3
@@ -85,8 +86,9 @@ def build(folder, base):
     extra = {"guard.bin": b"g" * 100}
     registry = json.dumps({"format": "ivc-registry-1", "env_class_id": ENV_CLASS, "env_class": {"gpu": {"name": CARD, "memory_total_mib": 97887}},
                            "models": {"ember": {"files": {name: [len(raw), sha(raw)] for name, raw in weights.items()}}}, "model_ids": {"ember": "ef" * 32}}).encode()
+    manifest = json.dumps({"ivc_registry": {"registry_sha256": "0x" + sha(registry), "env_class_id": ENV_CLASS, "entry": "ember"}}).encode()
     package, request = engine({"format": 1, "one_card_visible": True, "shm_min_gb": 0}), b"a red ball"
-    files = {"registry.json": registry, "engine.tar.gz": package, "tests/ball.txt": request}
+    files = {"registry.json": registry, "manifest.json": manifest, "engine.tar.gz": package, "tests/ball.txt": request}
     files.update({"weights/acme/ember/resolve/" + "1" * 40 + "/files/" + name: raw for name, raw in weights.items()})
     files.update({"weights/acme/guard/resolve/" + "2" * 40 + "/" + name: raw for name, raw in extra.items()})
     for name, raw in files.items():
@@ -95,7 +97,7 @@ def build(folder, base):
         path.write_bytes(raw)
     data = {
         "format": 1, "id": "ember-hologram", "label": "Hologram, Ember", "lifecycle": {"state": "open"},
-        "components": [
+        "components": [  # licences are set below
             {"id": "net", "role": "model", "repo": "acme/ember", "revision": "1" * 40, "path_prefix": "files/", "registered_files": ["parts/*"], "extra_files": []},
             {"id": "guard", "role": "safety", "repo": "acme/guard", "revision": "2" * 40, "path_prefix": "", "registered_files": [], "extra_files": [{"path": "guard.bin", "sha256": sha(extra["guard.bin"])}]}],
         "engine": {
@@ -106,13 +108,23 @@ def build(folder, base):
         "variants": [{"id": "ember-small", "label": "Hologram, Ember small", "profile_kind": "llm_text_v1", "task_type": "HOLOGRAM_GENERATION", "input_media_types": ["text/plain"],
                       "output_media_type": "model/gltf-binary", "max_opening_bytes": 100663296, "limits": {}}],
         "cards": [{"id": "pro", "gpu_name": CARD, "vram_mib": [96000, 99500]}],
-        "support": [{"card": "pro", "variant": "ember-small", "network": "trueopen-testnet-1", "profile_version": 1, "chain_model_id": CHAIN_MODEL, "manifest_url": base + "/m", "manifest_sha256": "0" * 64,
+        "support": [{"card": "pro", "variant": "ember-small", "network": "trueopen-testnet-1", "profile_version": 1, "chain_model_id": CHAIN_MODEL, "manifest_url": base + "/manifest.json", "manifest_sha256": sha(manifest),
                      "registry_url": base + "/registry.json", "registry_sha256": sha(registry), "registry_entry": "ember", "env_class_id": ENV_CLASS, "min_price_bid": 77, "cpu_model": None,
                      "registered": True, "calibrated": True, "cross_host_checked": True, "onboarding": "open", "ask_first_reason": None, "free_vram_mib": 50000}],
         "safety": {}, "privacy": {"telemetry_env": {"DO_NOT_TRACK": "1"}},
         "self_test": {"cases": [{"id": "ball", "variant": "ember-small", "request": {"path": "tests/ball.txt", "sha256": sha(request)}, "inputs": [], "pass_if": [{"measure": "error-ppm", "op": "le", "value": 50}]}]}}
+    licence = {"name": "Acme-1.0", "text_url": "https://acme.example/licence", "status": "verified", "sources": [{"url": "https://acme.example/page", "says": "Acme-1.0", "read_on": "2026-12-01"}],
+               "terms": {"commercial_use": True, "revenue_limit_usd": 1000000, "forbidden_regions": ["XX"], "redistribution": True, "attribution": True, "use_restrictions": None, "pass_on_restrictions": False}}
+    for component in data["components"]:
+        component["licence"] = licence
+    data["engine"]["licences"] = [{"covers": "the engine", "licence": licence}]
     write(folder, data)
     return data
+
+
+def manifest_hash(raw):
+    domain = b"TRUEOPEN_MODEL_MANIFEST_V4"
+    return sha(b"TRUEOPEN_FRAME_V1" + struct.pack(">I", len(domain)) + domain + struct.pack(">Q", len(raw)) + raw)
 
 
 def write(folder, data):
@@ -126,8 +138,13 @@ class Chain(http.server.BaseHTTPRequestHandler):
     height, age, clock, bond, support, env = 1000, 1.0, 0.0, None, None, {}
     account, service, price = 404, "", "0uusdc"
     stakeless, support_min, material_rule, min_bond = False, "1000000", 0, "100000000"
+    block_time, manifest, rules = 0.5, None, {"v1_protocol_enabled": True, "upload_window_blocks": "225", "anchor_late_window_blocks": "172800", "anchor_timeout_free_count": 2,
+                                              "anchor_timeout_rolling_window_blocks": "1209600", "anchor_timeout_slash_bps": 500, "late_unsubmitted_slash_tier1_bps": 5000,
+                                              "late_unsubmitted_window_blocks": "5184000", "transition_cheat_jail_tier1_blocks": "172800", "transition_cheat_slash_tier1_bps": 500,
+                                              "transition_cheat_slash_tier2_bps": 2000, "transition_cheat_slash_tier3_bps": 10000, "cheat_rolling_window_blocks": "5184000"}
+    down = False
     files = {}
-    folder = ""
+    folder = served = ""
 
     def log_message(self, *_):
         pass
@@ -144,7 +161,7 @@ class Chain(http.server.BaseHTTPRequestHandler):
             return {"params": {"service": {"service_bond_min_initial": {"atomic_units": self.min_bond}, "worker_bond_order_value_multiple": 400, "worker_bond_floor_by_tier": []},
                                "epoch": {"epoch_length_blocks": "300"}, "dispatch_weight": {"stakeless_admission": self.stakeless}}}
         if path.endswith("/task/v1/params"):
-            return {"params": {"verification": {"material_lock_rule": self.material_rule}}}
+            return {"params": {"verification": {**self.rules, "material_lock_rule": self.material_rule}}}
         if path.endswith("/builders"):
             return {"builders": [{"builder_address": OPERATOR}]}
         if "/service_descriptor/PARTICIPANT_TYPE_BUILDER/" in path:
@@ -152,7 +169,11 @@ class Chain(http.server.BaseHTTPRequestHandler):
         if "/hub/v1/model/" in path:
             return {"model": {"support_min_stake": self.support_min}}
         if "/hub/v1/profile/" in path:
-            return {"profile": {"min_stake": "0", "resource_tier": 0}}
+            return {"profile": {"min_stake": "0", "resource_tier": 0, "manifest_hash": "0x" + (self.manifest or manifest_hash(pathlib.Path(self.served, "manifest.json").read_bytes()))}}
+        if path.startswith("/block?height="):
+            height = int(path.split("=")[1])
+            then = datetime.datetime.fromtimestamp(time.time() + self.clock - self.age - (self.height - height) * self.block_time, datetime.timezone.utc)
+            return {"result": {"block": {"header": {"height": str(height), "time": then.strftime("%Y-%m-%dT%H:%M:%S.0Z")}}}}
         if "/node/v1beta1/config" in path:
             return {"minimum_gas_price": self.price}
         if "/cortex_node/" in path:
@@ -182,6 +203,11 @@ class Chain(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body[start:])
             return
+        if self.down:
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         found = self.answer(path)
         body = json.dumps(found or {}).encode()
         self.send_response(self.account if "/accounts/" in path else 404 if found is None or found == "" else 200)
@@ -191,7 +217,7 @@ class Chain(http.server.BaseHTTPRequestHandler):
 
 
 def main(folder):
-    Chain.folder = folder
+    Chain.folder = Chain.served = folder
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Chain)
     base = f"http://127.0.0.1:{server.server_port}"
     build(folder, base)

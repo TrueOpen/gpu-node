@@ -3,7 +3,7 @@
 # registered on chain and runs it in the foreground.
 #   TRUEOPEN_OPERATOR, TRUEOPEN_PUBLIC_HOST   required
 #   TRUEOPEN_NETWORK_FILE (default /data/network.json) or TRUEOPEN_NETWORK_JSON
-#   TRUEOPEN_BOND (USDC, for the transaction you sign), TRUEOPEN_PUBLIC_PORT, TRUEOPEN_MODELS, TRUEOPEN_PORT_BASE, TRUEOPEN_ACCEPT_ASK_FIRST=1   optional
+#   TRUEOPEN_BOND (USDC, for the transaction you sign), TRUEOPEN_PUBLIC_PORT, TRUEOPEN_MODELS, TRUEOPEN_PORT_BASE, TRUEOPEN_ACCEPT_ASK_FIRST=1, TRUEOPEN_ACCEPT_LICENCES=1   optional
 set -euo pipefail
 here=/opt/onboarding
 root=/data/node
@@ -18,15 +18,21 @@ args=(--root "$root" --network "$network" --operator "$TRUEOPEN_OPERATOR" --publ
 [ -z "${TRUEOPEN_MODELS:-}" ] || args+=(--models "$TRUEOPEN_MODELS")
 [ -z "${TRUEOPEN_PORT_BASE:-}" ] || args+=(--port-base "$TRUEOPEN_PORT_BASE")
 [ "${TRUEOPEN_ACCEPT_ASK_FIRST:-}" != 1 ] || args+=(--accept-ask-first)
-# A new container has no service user yet; the numeric owner of the files in
-# /data must stay the same, so the installer runs again and sets it.
-rc=0
-"$here/install.sh" "${args[@]}" || rc=$?
-if [ "$rc" != 0 ]; then
-	# A restart policy would otherwise repeat the self-test without a pause.
-	echo "The install did not finish ($rc); leaving in 10 minutes."
-	sleep 600
-	exit "$rc"
+[ "${TRUEOPEN_ACCEPT_LICENCES:-}" != 1 ] || args+=(--accept-licences)
+# After a restart with the same settings and programs there is nothing to install. Going straight to the start matters:
+# audit material that is due must not wait for an install, or for a chain node that does not answer for a moment.
+settings=$({ printf '%s\n' "${args[@]}"; cat "$network" "$here"/bin/*; } | sha256sum)
+if [ "$(cat "$root/state/container-settings" 2>/dev/null)" != "$settings" ] || ! "$here/node.sh" container-ready --root "$root"; then
+	rc=0
+	"$here/install.sh" "${args[@]}" || rc=$?
+	if [ "$rc" = 0 ]; then
+		printf '%s\n' "$settings" > "$root/state/container-settings"
+	elif [ ! -e "$root/state/registered" ]; then
+		# A restart policy would otherwise repeat the self-test without a pause.
+		echo "The install did not finish ($rc); leaving in 10 minutes."
+		sleep 600
+		exit "$rc"
+	fi
 fi
 stop=0
 trap 'stop=1' TERM INT
@@ -38,6 +44,6 @@ while [ "$stop" = 0 ]; do
 	wait "$child" || rc=$?
 	while kill -0 "$child" 2>/dev/null; do wait "$child" || rc=$?; done
 	[ "$stop" = 0 ] || break
-	echo "未启动或已退出（$rc），60 秒后重试。/ Not started, or ended ($rc); trying again in 60 s."
-	sleep 60 & wait $! || true
+	echo "Not started, or ended ($rc); trying again in 10 s."
+	sleep 10 & wait $! || true
 done

@@ -12,11 +12,11 @@ import shutil
 import subprocess
 from typing import Any, Dict, List
 
-from . import connection, doctor, engine, fetch, hostinfo, packages, plan, services, table as tables
+from . import connection, doctor, engine, fetch, hostinfo, packages, plan, services, table as tables, upgrade
 from .chain import Chain, ChainError
 from .connection import CLIENT_NAME, SERVER_NAME
 from .doctor import Target
-from .journal import Journal
+from .journal import LAYOUT, Journal, require_own
 from .ui import Refused, say, step
 
 SERVICE_USER = "trueopen"
@@ -97,7 +97,6 @@ def make_keys(cfg: Dict[str, Any], user: pwd.struct_passwd, journal: Journal) ->
         return reg
     if os.path.exists(keystore):
         raise Refused(f"{keystore} 存在但没有登记资料，不会覆盖它。请先备份并移走。", f"{keystore} exists without its registration record and will not be overwritten. Back it up and move it away first.")
-    journal.add("keys", path=keys)
     write_secret(os.path.join(keys, "password"), secrets.token_urlsafe(32), user)
     out = sh([os.path.join(cfg["root"], "bin", "cortexctl"), "onboard", "--chain-id", cfg["net"]["chain_id"], "--operator", cfg["operator"],
               "--keystore", keystore, "--password-file", os.path.join(keys, "password"), "--format", "json"])
@@ -205,13 +204,30 @@ def service_specs(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+FOLDERS = (("state", 0o755, False), ("bin", 0o755, False), ("etc", 0o755, False), ("lib", 0o755, False), ("registry", 0o755, False), ("cache", 0o755, False), ("transactions", 0o755, False),
+           ("weights", 0o755, False), ("data", 0o750, True), ("data/engine", 0o750, True), ("log", 0o755, True), ("run", 0o755, True), ("keys", 0o700, True), ("secrets", 0o700, True), ("secrets/tls", 0o700, True))
+
+
+def make_folders(root: str, user: pwd.struct_passwd) -> None:
+    """The node's folders with their owners. Only after require_own: everything under them is the installer's."""
+    for name, mode, owned in FOLDERS:
+        path = os.path.join(root, name)
+        os.makedirs(path, exist_ok=True)
+        os.chmod(path, mode)
+        if owned:
+            # All of it: a new container may give the user another number.
+            for base, folders, names in os.walk(path):
+                for item in [base] + [os.path.join(base, n) for n in folders + names]:
+                    os.lchown(item, user.pw_uid, user.pw_gid)
+
+
 def reachable_by_service_user(root: str) -> bool:
     """The services do not run as root, so every directory above must be open to them."""
     parents = [p for p in pathlib.Path(root).parents if p.exists()]
     return all(p.stat().st_mode & 0o001 for p in parents)
 
 
-def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bond: int = 0) -> int:
+def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bond: int = 0, repair_engine: bool = False) -> int:
     if target.net is None:
         raise Refused("请用 --network 给出网络文件。", "Give the network file with --network.")
     prefix = target.net.get("address_prefix", "trueopen")
@@ -222,6 +238,7 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
     if not re.fullmatch(r"[A-Za-z0-9.-]+", target.public_host):
         raise Refused("--public-host 只能是 IPv4 或域名。", "--public-host must be an IPv4 address or a host name.")
     root = target.root
+    require_own(root)
     if not re.fullmatch(r"/[A-Za-z0-9._/-]+", root):
         raise Refused("--root 要是不含空格的绝对路径。", "--root must be an absolute path without spaces.")
     if not reachable_by_service_user(root) or (hostinfo.has_systemd() and root.startswith(("/home/", "/root/", "/run/user/"))):
@@ -230,11 +247,14 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
         raise Refused("节点正在运行。先 ./node.sh pause，等订单做完，再 stop，然后重新安装。", "The node is running. ./node.sh pause, let its orders finish, stop, then install again.")
 
     step("1/8 检查这台机器（还没有做任何改动）", "1/8 Checking this machine (nothing is changed yet)")
+    target.installing = True
     if not doctor.report(target):
         raise Refused("体检没有通过，没有安装任何东西。按上面的提示修好后重新运行。", "The check failed and nothing was installed. Fix the points above and run this again.")
     rows = pick_rows(target)
     specs = [tables.model(target.table, r["model"]) for r in rows]
     maker = target.table["packages"][rows[0]["package"]]
+    if maker["data"]["lifecycle"]["state"] not in ("testnet", "open"):
+        raise Refused("This model is a draft or retired and cannot be installed.", "This model is a draft or retired and cannot be installed.")
     link = connection.check(maker["data"]["engine"]["connection"])
     package = packages.engine_package(target.table, rows[0])[0]
     assert package is not None  # the check would have failed
@@ -253,33 +273,41 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
     except ChainError as err:
         raise Refused(f"读网关名单失败：{err}", f"Could not read the gateway list: {err}") from None
     cfg: Dict[str, Any] = {
-        "format": 1, "root": root, "instance": pathlib.Path(root).name, "engine": maker["data"]["engine"]["name"], "engine_package": package, "connection": link, "telemetry_env": maker["data"]["privacy"]["telemetry_env"], "package": rows[0]["package"], "operator": operator, "net": target.net, "rows": rows, "gpu": target.gpu_index,
+        "format": 1, "root": root, "instance": services.instance_of(root), "engine": maker["data"]["engine"]["name"], "engine_package": package, "connection": link, "telemetry_env": maker["data"]["privacy"]["telemetry_env"], "package": rows[0]["package"], "operator": operator, "net": target.net, "rows": rows, "gpu": target.gpu_index,
         "builders": builders, "ports": {k: port_base + v for k, v in PORTS.items()}, "public_host": target.public_host, "public_port": target.public_port, "card": next(g["name"] for g in hostinfo.gpus() if g["index"] == target.gpu_index),
         "max_opening_bytes": max(s["max_opening_bytes"] for s in specs), "user": SERVICE_USER, "systemd": hostinfo.has_systemd()}
+
+    services.require_free(cfg)
 
     step("2/8 系统软件、用户和目录", "2/8 System packages, user and directories")
     os_packages(connection.tunnelled(link))
     user = ensure_user()
     os.makedirs(root, exist_ok=True)
     journal = Journal(root)
-    for name, mode, owned in (("bin", 0o755, False), ("etc", 0o755, False), ("lib", 0o755, False), ("registry", 0o755, False), ("cache", 0o755, False), ("state", 0o755, False), ("transactions", 0o755, False),
-                              ("weights", 0o755, False), ("data", 0o750, True), ("data/engine", 0o750, True), ("log", 0o755, True), ("run", 0o755, True), ("keys", 0o700, True), ("secrets", 0o700, True), ("secrets/tls", 0o700, True)):
-        path = os.path.join(root, name)
-        os.makedirs(path, exist_ok=True)
-        os.chmod(path, mode)
-        if owned:
-            # All of it: a new container may give the user another number.
-            for base, folders, names in os.walk(path):
-                for item in [base] + [os.path.join(base, n) for n in folders + names]:
-                    os.lchown(item, user.pw_uid, user.pw_gid)
-        if name == "data":
-            journal.add("data", path=path)
-        elif "/" not in name and name not in ("keys", "weights", "state"):
-            journal.add("tree", path=path)
+    # Noted before they are made: an interruption in between leaves a note without a folder, never a folder without a note.
+    for name, kind in LAYOUT.items():
+        journal.add(kind, path=os.path.join(root, name))
+    make_folders(root, user)
+    if repair_engine:
+        engine.clear_tested(root)
+    else:
+        upgrade.begin(root)
+    try:
+        return replace(target, cfg, maker, programs, user, journal, bond, repair_engine)
+    except Refused:
+        # Whatever went wrong: a node that worked, and may have open orders, must be able to start again.
+        upgrade.undo_and_say(root, journal)
+        raise
+
+
+def replace(target: Target, cfg: Dict[str, Any], maker: Dict[str, Any], programs: Dict[str, Dict[str, str]], user: pwd.struct_passwd, journal: Journal, bond: int, repair_engine: bool = False) -> int:
+    """Steps 2 to 8, which change what is installed."""
+    root, rows, link = cfg["root"], cfg["rows"], cfg["connection"]
+    pathlib.Path(doctor.accepted_file(root)).write_text(packages.licence_mark(maker["data"]) + "\n")
     shutil.copytree(pathlib.Path(__file__).parent, os.path.join(root, "lib", "onboard"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     packages.save(target.table, cfg["package"], os.path.join(root, "lib", "packages"))
     # Before anything large is downloaded: the engine package, and what it asks of the machine.
-    archive = engine.fetch_package(cfg)
+    archive = engine.fetch_package(cfg, repair=repair_engine)
     target.engine_needs = archive.needs
     late = [r for r in doctor.check_gpu(target) + doctor.check_memory_disk(target) if r.level == doctor.FAIL]
     if late:
@@ -294,14 +322,13 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
 
     step("4/8 登记文件和模型文件（可能要很久，断了可以重跑）", "4/8 Registration file and model files (may take long; run again if interrupted)")
     registry = os.path.join(root, "registry", "registry.json")
-    fetch.download(rows[0]["registry_url"], registry, rows[0]["registry_sha256"], "registry.json")
+    fetch.fetch_or_copy({"url": rows[0]["registry_url"], "sha256": rows[0]["registry_sha256"]}, registry, "registry.json")
     entries = json.loads(pathlib.Path(registry).read_text())["models"]
-    journal.add("weights", path=os.path.join(root, "weights"))
     items = list(dict.fromkeys(i for r in rows for i in packages.weight_items(target.table, r, entries[r["registry_entry"]])))
-    fetch.fetch_weights(items, os.path.join(root, "weights"))
+    fetch.fetch_weights(items, os.path.join(root, "weights"), os.path.join(root, "weights.previous") if upgrade.pending(root) else "")
 
     step("5/8 推理引擎", "5/8 Inference engine")
-    engine.install(cfg, archive, journal)
+    engine.install(cfg, archive, journal, repair=repair_engine)
 
     step("6/8 密钥和证书（只写在本机，不会显示）", "6/8 Keys and certificates (written on this machine only, never shown)")
     make_keys(cfg, user, journal)
@@ -315,15 +342,17 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
     if connection.tunnelled(link):
         journal.write(f"{root}/etc/stunnel.conf", stunnel_config(cfg))
     journal.write(f"{root}/state/install.json", json.dumps(cfg, indent=1) + "\n")
-    journal.add("mount", path=os.path.join(root, "ram"))
     services.manager(cfg).install(journal)
     say("服务已写好，还没有启动。" if cfg["systemd"] else "这里没有 systemd，将由自带的守护进程管理；还没有启动。",
         "Services are written and not started." if cfg["systemd"] else "There is no systemd here; the built-in supervisor will run the services. Nothing is started yet.", "✓")
 
     step("8/8 Self-test with the real model (may take tens of minutes)", "8/8 Self-test with the real model (may take tens of minutes)")
     passed = engine.selftest(cfg, maker)
-    engine.drop_previous(cfg)
-    if not passed:
+    if passed:
+        upgrade.finish(root)
+    elif upgrade.undo_and_say(root, journal):
+        return 1
+    else:
         say("The self-test did not pass, and the node will not start. Settle this before you pay a bond, then run the install again.",
             "The self-test did not pass, and the node will not start. Settle this before you pay a bond, then run the install again.", "!")
         return 1

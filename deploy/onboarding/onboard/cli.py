@@ -11,12 +11,16 @@ import time
 import urllib.request
 from typing import List, Optional
 
-from . import doctor, engine, gate, hostinfo, install, packages, plan, services, table as tables, ui
-from .journal import Journal
+from . import chain, doctor, engine, gate, hostinfo, install, packages, plan, porttest, services, table as tables, ui, upgrade
+from .journal import Journal, require_own
 from .ui import Refused, fail, say
 
 DEFAULT_ROOT = "/opt/trueopen-gpu"
 WAIT_S = 60
+# Without these a start is pointless or impossible; everything else must not keep a registered node from delivering what it owes.
+# These come and go with the network; the intake gate watches the chain by itself.
+PASSING = ("chain", "chain-rpc", "chain-rest", "chain-fresh", "chain-lag", "gateway", "registration", "registration-file", "service-account")
+VITAL = ("system", "root", "ramfs", "key-files", "chain-id", "service-key")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -34,8 +38,9 @@ def parser() -> argparse.ArgumentParser:
         s.add_argument("--network", help="network file (see networks/testnet.example.json)")
         s.add_argument("--models", default="", help="comma separated model ids; see the models command")
         s.add_argument("--gpu", type=int, default=0, help="GPU index")
-        s.add_argument("--packages", default="", help="folder with model packages, instead of those the network file names")
+        s.add_argument("--packages", default="", help="folder with model packages, only ever from a checkout of the official registry: a folder has no hash that vouches for it")
         s.add_argument("--accept-ask-first", action="store_true", help="TrueOpen has confirmed a model that is not open to everybody yet")
+        s.add_argument("--accept-licences", action="store_true", help="you have read the licences the check lists, and agree")
         s.add_argument("--public-host", default="", help="address of this machine as seen from outside")
         s.add_argument("--public-port", type=int, default=0, help="port outside that reaches the audit key service (default: the same port)")
         s.add_argument("--port-base", type=int, default=18460, help="first of six consecutive local ports")
@@ -43,6 +48,7 @@ def parser() -> argparse.ArgumentParser:
             s.add_argument("--bin-dir", default="", help="directory with cortexd and cortexctl you built, instead of the network file's programs")
             s.add_argument("--operator", required=True, help="your operator address; its private key is not needed here")
             s.add_argument("--bond", default="", help="bond in USDC, for the transaction you will sign; may be given later to next-steps")
+            s.add_argument("--repair-engine", action="store_true", help="re-unpack and reinstall the engine package even if already installed, to repair damaged files")
         else:
             s.add_argument("--json", action="store_true", help="machine readable output")
     s = add("models", "show which cards and models the packages support")
@@ -51,8 +57,12 @@ def parser() -> argparse.ArgumentParser:
     s = add("next-steps", "write the transactions to sign and show what is left")
     s.add_argument("--bond", default="", help="bond in USDC")
     for name, help_text in (("status", "state of the services"), ("pause", "take no new orders"), ("resume", "take orders again"),
-                            ("prepare-ram", argparse.SUPPRESS), ("gate", argparse.SUPPRESS), ("supervise", argparse.SUPPRESS)):
+                            ("container-ready", argparse.SUPPRESS), ("prepare-ram", argparse.SUPPRESS), ("gate", argparse.SUPPRESS), ("supervise", argparse.SUPPRESS)):
         add(name, help_text)
+    s = add("port-test", "prove from another network that the public port can be reached; needed before the bond")
+    s.add_argument("--minutes", type=int, choices=range(1, 11), default=porttest.MINUTES, metavar="1-10")
+    s.add_argument("--bond", default="", help="bond in USDC, to write the file to sign right after")
+    s.add_argument("--through-gateway", action="store_true", help="a device in front of this machine rewrites the caller's address, and you did call from another network")
     s = add("stop", "stop the node; pause it first")
     s.add_argument("--force", action="store_true", help="stop without a pause, even if orders are open")
     s = add("start", "check, then start the node")
@@ -60,6 +70,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--wait", action="store_true", help="wait until the registration is complete, then start")
     s = add("rollback", "undo the install; keys are kept")
     s.add_argument("--purge-weights", action="store_true", help="also delete the model files")
+    s.add_argument("--force", action="store_true", help="although a bond is still on chain")
     return p
 
 
@@ -74,14 +85,14 @@ def make_target(a: argparse.Namespace) -> doctor.Target:
     for m in models:
         tables.model(table, m)
     ports = tuple(a.port_base + i for i in range(len(install.PORTS)))
-    return doctor.Target(table=table, root=a.root, models=models, net=net, gpu_index=a.gpu, accept_ask_first=a.accept_ask_first,
-                         public_host=a.public_host, public_port=a.public_port or ports[install.PORTS["keys"]], ports=ports, installed=installed)
+    return doctor.Target(table=table, root=a.root, models=models, net=net, gpu_index=a.gpu, accept_ask_first=a.accept_ask_first, accept_licences=a.accept_licences,
+                         public_host=a.public_host, public_port=a.public_port or ports[install.PORTS["keys"]], ports=ports, installed=installed, folder=a.packages)
 
 
 def target_of(cfg: dict) -> doctor.Target:
     """The checks for an installed node, with what the install was told. Its ask_first rows were accepted then."""
     return doctor.Target(table=packages.load(os.path.join(cfg["root"], "lib", "packages")), root=cfg["root"], models=[r["model"] for r in cfg["rows"]], net=cfg["net"], gpu_index=cfg["gpu"], accept_ask_first=True,
-                         public_host=cfg["public_host"], public_port=cfg["public_port"], ports=tuple(cfg["ports"].values()), installed=True)
+                         public_host=cfg["public_host"], public_port=cfg["public_port"], ports=tuple(cfg["ports"].values()), installed=True, proven_port=porttest.proven(cfg))
 
 
 def usdc_units(text: str) -> int:
@@ -122,22 +133,81 @@ def start(cfg: dict, foreground: bool, wait: bool = False) -> int:
     if "active" in mgr.status().values():
         say("已经在运行。", "Already running.")
         return 0
-    if not engine.tested(cfg):
+    if upgrade.pending(cfg["root"]):
+        say("An upgrade was interrupted; going back to the version before it first.", "An upgrade was interrupted; going back to the version before it first.", "!")
+        upgrade.undo_and_say(cfg["root"], Journal(cfg["root"]))
+        cfg = services.load(cfg["root"])
+        mgr = services.manager(cfg)
+    tested, owes = engine.tested(cfg), registered(cfg)
+    if not tested and not owes:
         raise Refused("The self-test has not passed, so nothing is started. Run the install again; it goes on with the self-test.", "The self-test has not passed, so nothing is started. Run the install again; it goes on with the self-test.")
     while True:
         chain_rows = doctor.check_registration(cfg["net"], cfg["operator"], doctor.service_address(cfg["root"]), cfg["rows"])
         lacking = [r for r in chain_rows if r.level == doctor.FAIL]
-        if not wait or not lacking or any(r.name == "service-key" for r in lacking):
+        if owes or not wait or not lacking or any(r.name == "service-key" for r in lacking):
             break
         say(f"{time.strftime('%H:%M')} waiting for the registration: {', '.join(r.name for r in lacking)}. Looking every minute, Ctrl-C to leave.", f"{time.strftime('%H:%M')} waiting for the registration: {', '.join(r.name for r in lacking)}. Looking every minute, Ctrl-C to leave.")
         time.sleep(WAIT_S)
-    if not doctor.report(target_of(cfg), chain_rows):
+    failed = doctor.failures(target_of(cfg), chain_rows)
+    if failed and not owes:
         raise Refused("有不合格项，没有启动。", "A check failed; nothing was started.")
+    vital = [name for name in failed if name in VITAL]
+    if vital:
+        raise Refused(f"Failed checks ({', '.join(vital)}) make a start impossible. Settle them soon: late audit material is penalised.", f"Failed checks ({', '.join(vital)}) make a start impossible. Settle them soon: late audit material is penalised.")
+    lasting = [name for name in failed if name not in PASSING]
+    if lasting or not tested:
+        # Its orders may still be audited: late material costs part of the bond, so the node starts, but takes nothing new.
+        open(os.path.join(cfg["root"], "state", "pause"), "w").close()
+        say("This node is registered and may still owe audit material, so it is started anyway, but takes no new orders. " + ("" if tested else "The card, driver or engine is another one: run the install again for its self-test. ") + "When it is settled, run ./node.sh resume.",
+            "This node is registered and may still owe audit material, so it is started anyway, but takes no new orders. " + ("" if tested else "The card, driver or engine is another one: run the install again for its self-test. ") + "When it is settled, run ./node.sh resume.", "!")
+    public_notice(cfg)
     if foreground:
         return services.supervise(cfg)
     mgr.start()
     say("已启动。同步链上记录要几分钟，用 ./node.sh status 看状态。", "Started. Catching up with the chain takes a few minutes; watch ./node.sh status.", "✓")
     return 0
+
+
+def registered(cfg: dict) -> bool:
+    """Does the chain know this very node, with a bond? Then it may have open orders. If the chain does not answer, what it said last."""
+    note = os.path.join(cfg["root"], "state", "registered")
+    try:
+        there = chain.Chain(cfg["net"])
+        known = there.service_key(cfg["operator"]) == doctor.service_address(cfg["root"]) and bool(there.bond(cfg["operator"]))
+    except (chain.ChainError, OSError, ValueError, KeyError):
+        return os.path.exists(note)
+    if known:
+        open(note, "w").close()
+    elif os.path.exists(note):
+        os.unlink(note)
+    return known
+
+
+def public_notice(cfg: dict) -> None:
+    """What the public registry says today about the model and engine in use. Only a notice: that file is not pinned."""
+    known = packages.current(cfg["package"])
+    if known is None:
+        say("The current package in the public registry could not be read, so it is not known whether the model or engine was withdrawn.", "The current package in the public registry could not be read, so it is not known whether the model or engine was withdrawn.", "!")
+        return
+    then = {"finish_then_stop": ("finish the open orders, then stop", "finish the open orders, then stop"), "stop_now": ("stop taking orders now", "stop taking orders now")}.get(known["engine"]["on_withdrawal"], ("not stated", "not stated"))
+    for p in known["engine"]["packages"] or []:
+        if p["sha256"] == cfg["engine_package"]["sha256"] and p["withdrawn"]:
+            say(f"The engine in use, {p['version']}, was withdrawn on {p['withdrawn']['on']}: {p['withdrawn']['reason']}. Asked of you: {then[1]}. Begin with ./node.sh pause.", f"The engine in use, {p['version']}, was withdrawn on {p['withdrawn']['on']}: {p['withdrawn']['reason']}. Asked of you: {then[1]}. Begin with ./node.sh pause.", "✗")
+    if known["lifecycle"]["state"] in ("retired", "draft"):
+        say("This model was retired. Begin with ./node.sh pause and finish the open orders.", "This model was retired. Begin with ./node.sh pause and finish the open orders.", "✗")
+
+
+def refuse_with_bond(cfg: dict) -> None:
+    """A rollback removes the material of orders in memory. With a bond on chain, such an order may still be audited."""
+    try:
+        bond = chain.Chain(cfg["net"]).bond(cfg["operator"]) or {}
+        held = int(bond.get("active_bond") or 0) + int(bond.get("pending_unbonding_total") or 0)
+    except (chain.ChainError, ValueError) as err:
+        raise Refused(f"The chain could not be read, so it is not known whether a bond is left: {err}. Add --force if you are sure no order is open.",
+                      f"The chain could not be read, so it is not known whether a bond is left: {err}. Add --force if you are sure no order is open.") from None
+    if held:
+        raise Refused(f"A bond of {doctor.usdc(held)} is still on chain. A rollback removes the audit material of orders, and an order that is still audited then costs part of it. Withdraw the bond first, or add --force if you are sure no order is open.",
+                      f"A bond of {doctor.usdc(held)} is still on chain. A rollback removes the audit material of orders, and an order that is still audited then costs part of it. Withdraw the bond first, or add --force if you are sure no order is open.")
 
 
 def engine_answers(cfg: dict) -> bool:
@@ -156,6 +226,7 @@ def status(cfg: dict) -> int:
         say("The engine stopped for good: this machine or a file is not the registered one, or a setting is wrong; restarting does not help. Read its log, settle it, then stop and start.", "The engine stopped for good: this machine or a file is not the registered one, or a setting is wrong; restarting does not help. Read its log, settle it, then stop and start.", "✗")
     elif states.get("engine") == "active" and not engine_answers(cfg):
         say("The engine does not answer yet. At the first start it compares all model files, which can take minutes.", "The engine does not answer yet. At the first start it compares all model files, which can take minutes.", "!")
+    public_notice(cfg)
     row = doctor.check_ready(f"http://127.0.0.1:{cfg['ports']['health']}")
     print(f"{doctor.MARK[row.level]}  {ui.text(row.zh, row.en)}")
     try:
@@ -171,14 +242,18 @@ def run(a: argparse.Namespace) -> int:
     if a.command == "models":
         return show_models(a.packages, a.network)
     if a.command == "install":
-        return install.install(make_target(a), a.operator, a.port_base, a.bin_dir, usdc_units(a.bond))
+        # First of all: whatever stops this install, no older file may be left to be signed by mistake.
+        require_own(a.root)
+        if Journal(a.root).entries:
+            plan.clear(a.root)
+        return install.install(make_target(a), a.operator, a.port_base, a.bin_dir, usdc_units(a.bond), a.repair_engine)
     if a.command == "doctor":
         target = make_target(a)
         if target.installed:
             # What was installed decides what is checked, unless told otherwise.
             known = target_of(services.load(a.root))
             target.net, target.models = target.net or known.net, target.models or known.models
-            target.public_host, target.public_port, target.accept_ask_first = known.public_host, known.public_port, True
+            target.public_host, target.public_port, target.accept_ask_first, target.proven_port = known.public_host, known.public_port, True, known.proven_port
         chain_rows = None
         if target.installed:
             cfg = services.load(a.root)
@@ -190,19 +265,35 @@ def run(a: argparse.Namespace) -> int:
         return 0 if doctor.report(target, chain_rows) else 1
     if a.command == "rollback":
         path = os.path.join(a.root, "state", "install.json")
-        cfg = services.load(a.root) if os.path.exists(path) else {"root": a.root, "instance": os.path.basename(a.root), "services": [], "systemd": hostinfo.has_systemd()}
+        cfg = services.load(a.root) if os.path.exists(path) else {"root": a.root, "instance": services.instance_of(a.root), "services": [], "systemd": hostinfo.has_systemd()}
         mgr = services.manager(cfg)
         if "active" in mgr.status().values():
             raise Refused("节点还在运行。先 ./node.sh pause，等订单做完，再 ./node.sh stop。", "The node is running. ./node.sh pause first, let its orders finish, then ./node.sh stop.")
+        if "net" in cfg and not a.force:
+            refuse_with_bond(cfg)
+        plan.clear(a.root)
         Journal(a.root).rollback(mgr, a.purge_weights)
+        upgrade.finish(a.root)
         say("已回退。", "Rolled back.", "✓")
         return 0
     cfg = services.load(a.root)
+    if a.command == "next-steps":
+        plan.clear(a.root)
     pause = os.path.join(a.root, "state", "pause")
     if a.command == "next-steps":
         if not engine.tested(cfg):
             raise Refused("The self-test has not passed; do not pay a bond yet. Run the install again; it goes on with the self-test.", "The self-test has not passed; do not pay a bond yet. Run the install again; it goes on with the self-test.")
         plan.next_steps(cfg, usdc_units(a.bond), Journal(a.root))
+    elif a.command == "port-test":
+        if not porttest.run(cfg, a.minutes, a.through_gateway):
+            return 1
+        if engine.tested(cfg):
+            plan.next_steps(cfg, usdc_units(a.bond), Journal(a.root))
+    elif a.command == "container-ready":
+        # After a restart of the container: nothing to install, only the owner of the files to set.
+        if not upgrade.pending(a.root) and not engine.tested(cfg) and not registered(cfg):
+            return 1
+        install.make_folders(a.root, install.ensure_user())
     elif a.command == "start":
         return start(cfg, a.foreground, a.wait)
     elif a.command == "stop":
@@ -218,6 +309,8 @@ def run(a: argparse.Namespace) -> int:
         open(pause, "w").close()
         say("几秒内停止接新订单；已接的订单会做完。", "New orders stop within seconds; accepted ones are finished.", "✓")
     elif a.command == "resume":
+        if not engine.tested(cfg):
+            raise Refused("The self-test has not passed, so it cannot take orders. Run the install again.", "The self-test has not passed, so it cannot take orders. Run the install again.")
         if os.path.exists(pause):
             os.unlink(pause)
         say("恢复接单。", "Orders are taken again.", "✓")

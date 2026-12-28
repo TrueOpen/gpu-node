@@ -121,6 +121,9 @@ class Chain:
         body = self.json(f"{self.rest}/TrueOpen/hub/v1/cortex_node/{operator}")
         return ((body or {}).get("node") or {}).get("current_service_address", "")
 
+    def profile(self, model_hex: str, version: int) -> Dict[str, Any]:
+        return (self.json(f"{self.rest}/TrueOpen/hub/v1/profile/0x{model_hex}/{version}") or {}).get("profile") or {}
+
     def terms(self, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         """What the chain asks of a new node that serves these rows now. Amounts are in atomic units."""
         params = (self.json(self.rest + "/TrueOpen/hub/v1/params") or {}).get("params")
@@ -130,15 +133,33 @@ class Chain:
         floors = {f.get("resource_tier", 0): units(f.get("min_bond")) for f in service.get("worker_bond_floor_by_tier") or []}
         for r in rows:
             model = (self.json(f"{self.rest}/TrueOpen/hub/v1/model/0x{r['chain_model_id']}") or {}).get("model")
-            profile = (self.json(f"{self.rest}/TrueOpen/hub/v1/profile/0x{r['chain_model_id']}/{r['profile_version']}") or {}).get("profile")
-            if model is None or profile is None:
+            profile = self.profile(r["chain_model_id"], r["profile_version"])
+            if model is None or not profile:
                 raise ChainError(f"the chain does not know the model 0x{r['chain_model_id']}, version {r['profile_version']}")
             support = max(support, int(model.get("support_min_stake") or 0), int(model.get("pending_support_min_stake") or 0))
             least = max(least, int(profile.get("min_stake") or 0), floors.get(profile.get("resource_tier", 0), 0))
         # Without a bond only where the chain has switched that on.
         stakeless = bool((params.get("dispatch_weight") or {}).get("stakeless_admission"))
-        return {"min_bond": least if stakeless else max(least, support, units(service.get("service_bond_min_initial"))), "stakeless": stakeless, "support_min_stake": support,
+        running = least if stakeless else max(least, support)
+        return {"running_bond": running, "min_bond": least if stakeless else max(least, support, units(service.get("service_bond_min_initial"))), "stakeless": stakeless, "support_min_stake": support,
                 "order_multiple": int(service.get("worker_bond_order_value_multiple") or 0), "epoch_blocks": int(params["epoch"]["epoch_length_blocks"])}
+
+    def task_rules(self) -> Dict[str, Any]:
+        """The verification parameters, among them every penalty."""
+        found = ((self.json(self.rest + "/TrueOpen/task/v1/params") or {}).get("params") or {}).get("verification")
+        if not isinstance(found, dict):
+            raise ChainError("no verification parameters")
+        return found
+
+    def block_seconds(self) -> Optional[float]:
+        """The mean time of the last 1,000 blocks; None if the node does not tell."""
+        try:
+            now = self.status()
+            past = self.json(f"{self.rpc}/block?height={max(1, now['height'] - 1000)}")["result"]["block"]["header"]
+            then, blocks = parse_time(past["time"]), now["height"] - int(past["height"])
+            return (time.time() - now["block_age_s"] - then) / blocks if blocks > 0 else None
+        except (ChainError, KeyError, TypeError, ValueError):
+            return None
 
     def material_endpoint_missing(self, operator: str) -> bool:
         """True where the chain pays only nodes that published their material endpoint, and this one has not."""

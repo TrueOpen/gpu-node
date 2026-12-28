@@ -8,7 +8,40 @@ import shutil
 import time
 from typing import Any, Dict, List
 
-from .ui import say
+from .ui import Refused, say
+
+
+# Everything an install puts directly under its root. "tree": removed by a rollback; the others are kept, or handled on their own.
+LAYOUT = {"bin": "tree", "etc": "tree", "lib": "tree", "registry": "tree", "cache": "tree", "transactions": "tree", "log": "tree", "run": "tree", "secrets": "tree",
+          "engine": "tree", "engine.previous": "tree", "engine.unpacking": "tree", "weights.previous": "tree", "weights": "weights", "data": "data", "keys": "keys", "ram": "mount"}
+
+
+def require_own(root: str) -> None:
+    """Refuses a folder that holds anything this installer did not make. Nothing is changed.
+
+    An owner may well point --root at a data disk that is in use. What is not in the journal is not ours:
+    it is neither used, nor given to another user, nor removed later.
+    """
+    base = pathlib.Path(root)
+    if not base.exists() and not base.is_symlink():
+        return
+    if not base.is_dir():
+        raise Refused(f"{root} is not a folder.", f"{root} is not a folder.")
+    entries = Journal(root).entries
+    if not entries:
+        # lost+found is what an empty, freshly formatted disk holds; an empty state is an install that stopped at its first step.
+        first = base / "state"
+        started = first.is_dir() and not first.is_symlink() and {p.name for p in first.iterdir()} <= {"journal.tmp"}
+        found = sorted(p.name for p in base.iterdir() if p.name != "lost+found" and not (started and p.name == "state"))
+        if found:
+            raise Refused(f"{root} already holds other things ({', '.join(found[:5])}) and no record of an install. Nothing was changed. Give --root an empty folder, for example {root.rstrip('/')}/trueopen.",
+                          f"{root} already holds other things ({', '.join(found[:5])}) and no record of an install. Nothing was changed. Give --root an empty folder, for example {root.rstrip('/')}/trueopen.")
+        return
+    known = {e["path"] for e in entries if "path" in e}
+    strange = [name for name in LAYOUT if os.path.lexists(base / name) and str(base / name) not in known]
+    if strange:
+        raise Refused(f"{', '.join(strange)} in {root} was not made by this installer. Nothing was changed. Move it away, or use another --root.",
+                      f"{', '.join(strange)} in {root} was not made by this installer. Nothing was changed. Move it away, or use another --root.")
 
 
 class Journal:
@@ -60,9 +93,12 @@ class Journal:
         for entry in reversed(self.entries):
             kind = entry["kind"]
             if kind == "unit":
-                services.remove(entry["name"])
+                if services.owns(entry["name"]):
+                    services.remove(entry["name"])
             elif kind == "file":
                 p = pathlib.Path(entry["path"])
+                if p.suffix == ".service" and not services.owns(p.name):
+                    continue  # another node's by now
                 if entry["backup"] and os.path.exists(entry["backup"]):
                     shutil.copy2(entry["backup"], p)
                 elif p.exists():
@@ -85,6 +121,8 @@ class Journal:
         self.entries = list(reversed(kept))
         self._save()
         for entry in self.entries:
+            if not os.path.exists(entry["path"]):
+                continue
             if entry["kind"] == "keys":
                 say(f"密钥保留在 {entry['path']}。保证金退出前不要删除。", f"Keys kept in {entry['path']}. Do not delete them before the bond is withdrawn.")
             elif entry["kind"] == "data":

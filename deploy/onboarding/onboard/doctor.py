@@ -8,6 +8,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import pathlib
 import platform
 import secrets
 import socket
@@ -58,8 +59,12 @@ class Target:
     net: Optional[Dict[str, Any]] = None
     gpu_index: int = 0
     accept_ask_first: bool = False
+    accept_licences: bool = False
+    installing: bool = False  # an install decides anew what may be installed; the other checks look at what is there
+    folder: str = ""  # where the packages were read from, if not by address and hash
     public_host: str = ""
     public_port: int = 18463
+    proven_port: bool = False
     ports: tuple = ()
     installed: bool = False
     engine_needs: Dict[str, Any] = field(default_factory=dict)  # engine.json of the package; read by check_engine
@@ -186,10 +191,75 @@ def check_permission(t: Target, r: Dict[str, Any]) -> List[Row]:
     state = tables.model(t.table, r["model"])["state"]
     if state in ("draft", "retired"):
         # No option helps here: the format says that nothing is installed from such a package.
-        return [Row(WARN if t.installed else FAIL if t.models else WARN, "package-state", f"{r['model']} is {'a draft' if state == 'draft' else 'retired'} and cannot be installed.",
+        running = t.installed and not t.installing
+        return [Row(FAIL if t.models and not running else WARN, "package-state", f"{r['model']} is {'a draft' if state == 'draft' else 'retired'} and cannot be installed.",
                     f"{r['model']} is {'a draft' if state == 'draft' else 'retired'} and cannot be installed.", "Choose another model.", "Choose another model.")]
     return [Row(WARN if t.accept_ask_first or not t.models else FAIL, "ask-first", why["zh"], why["en"],
                 "Once TrueOpen has confirmed, add --accept-ask-first.", "Once TrueOpen has confirmed, add --accept-ask-first.") for why in why_not_open(t.table, r)]
+
+
+def accepted_file(root: str) -> str:
+    return os.path.join(root, "state", "licences-accepted")
+
+
+def check_licences(t: Target) -> List[Row]:
+    """What the owner has to know and agree to before the files are fetched. The registry leaves this decision to the operator."""
+    if not t.models or t.installed and not t.installing:
+        return []
+    out = []
+    for package in sorted({r["package"] for r in fitting_rows(t)}):
+        data = t.table["packages"][package]["data"]
+        mark = packages.licence_mark(data)
+        agreed = t.accept_licences
+        try:
+            agreed = agreed or pathlib.Path(accepted_file(t.root)).read_text().strip() == mark
+        except OSError:
+            pass
+        for item in packages.licences(data):
+            terms = item["terms"] or {}
+            said = ", ".join(sorted({s["says"] for s in item["sources"] if s["says"]}))
+            name = item["name"] or said or "?"
+            unknown = ("not stated", "not stated")
+            yes = {True: ("yes", "yes"), False: ("no", "no"), None: unknown}[terms.get("commercial_use")]
+            limit = terms.get("revenue_limit_usd")
+            regions = ", ".join(terms.get("forbidden_regions") or [])
+            uses = terms.get("use_restrictions") or ""
+            covers = ", ".join(item["covers"])
+            en = f"{covers}: licence {name}; commercial use: {yes[1]}" + (f"; revenue limit {limit} USD" if limit else "") + (f"; not allowed in: {regions}" if regions else "") + (f"; restrictions: {uses}" if uses else "") + (
+                "" if item["status"] == "verified" else "; checked by nobody yet") + f". Text: {item['text_url'] or 'not stated'}"
+            zh = en
+            if terms.get("commercial_use") is False:
+                out.append(Row(FAIL, "licence", zh, en, "A node is paid for its orders, so this model cannot be used.", "A node is paid for its orders, so this model cannot be used."))
+            else:
+                out.append(Row(PASS if agreed else FAIL, "licence", zh, en, "After reading the text, add --accept-licences if you agree. The decision is yours; this program gives no legal advice.", "After reading the text, add --accept-licences if you agree. The decision is yours; this program gives no legal advice."))
+    return out
+
+
+def bare(value: str) -> str:
+    return value[2:] if value.startswith("0x") else value
+
+
+def check_on_chain(t: Target) -> List[Row]:
+    """The package against the chain: an outdated or wrong package would install what the chain does not accept."""
+    if t.net is None or not t.models or t.installed and not t.installing:
+        return []
+    out, chain = [], Chain(t.net)
+    for r in fitting_rows(t):
+        if not r["manifest_url"] or not r["registry_url"]:
+            continue
+        try:
+            raw = fetch.small({"url": r["manifest_url"], "sha256": r["manifest_sha256"]}, "manifest", packages.MAX_BYTES)
+            named = json.loads(raw)["ivc_registry"]
+            differs = [key for key, theirs in (("registry_sha256", bare(named["registry_sha256"])), ("env_class_id", named["env_class_id"]), ("registry_entry", named["entry"])) if r[key] != theirs]
+            if bare(chain.profile(r["chain_model_id"], r["profile_version"]).get("manifest_hash") or "") != packages.manifest_hash(raw):
+                differs.append("manifest_hash")
+        except (Refused, ChainError, KeyError, ValueError, TypeError, AttributeError) as err:
+            zh, en = (err.zh, err.en) if isinstance(err, Refused) else (str(err), str(err))
+            out.append(Row(FAIL, "on-chain", f"{r['model']}: could not be compared with its registration on chain: {en}", f"{r['model']}: could not be compared with its registration on chain: {en}"))
+            continue
+        out.append(Row(FAIL if differs else PASS, "on-chain", f"{r['model']}: {'differs from' if differs else 'agrees with'} its registration on chain" + (f" ({', '.join(differs)})" if differs else ""), f"{r['model']}: {'differs from' if differs else 'agrees with'} its registration on chain" + (f" ({', '.join(differs)})" if differs else ""),
+                       "The model package is outdated or wrong; get the current one." if differs else "", "The model package is outdated or wrong; get the current one." if differs else ""))
+    return out
 
 
 def registry_of(t: Target, r: Dict[str, Any]) -> Dict[str, Any]:
@@ -227,6 +297,9 @@ def fitting_rows(t: Target) -> List[Dict[str, Any]]:
 def check_engine(t: Target) -> List[Row]:
     """Is there an engine to install, can the node talk to it, and what does it ask of the machine."""
     out, seen = [], set()
+    if t.folder:
+        out.append(Row(WARN, "package-source", f"The model packages come from the folder {t.folder}, and no hash vouches for them: whoever wrote them decides what this machine installs as root. Use only those of the official registry, github.com/TrueOpen/public-model-registry.",
+                       f"The model packages come from the folder {t.folder}, and no hash vouches for them: whoever wrote them decides what this machine installs as root. Use only those of the official registry, github.com/TrueOpen/public-model-registry."))
     for r in fitting_rows(t):
         package, why_zh, why_en = packages.engine_package(t.table, r)
         try:
@@ -379,8 +452,8 @@ def loop_test(local_port: int, address: str, port: int, wait_s: float = 5.0) -> 
 def check_public_port(t: Target) -> Row:
     """What can be said about the public port without a helper outside. Only a look from outside proves it, and that is said."""
     where, local = f"{t.public_host}:{t.public_port}", t.ports[4] if len(t.ports) > 4 else t.public_port
-    by_hand = (f"From another network, a phone's for example, run: openssl s_client -connect {where}. It answers only once the node runs.",
-               f"From another network, a phone's for example, run: openssl s_client -connect {where}. It answers only once the node runs.")
+    by_hand = (f"From another network, a phone's for example, run: openssl s_client -connect {where}. It answers only once the node runs; before that, ./node.sh port-test proves it.",
+               f"From another network, a phone's for example, run: openssl s_client -connect {where}. It answers only once the node runs; before that, ./node.sh port-test proves it.")
     try:
         address = socket.getaddrinfo(t.public_host, t.public_port, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
     except OSError as err:
@@ -388,6 +461,8 @@ def check_public_port(t: Target) -> Row:
     if not ipaddress.ip_address(address).is_global:
         return Row(FAIL, "public-port", f"{t.public_host} ({address}) is not a public address; nobody outside can reach it.", f"{t.public_host} ({address}) is not a public address; nobody outside can reach it.",
                    "Give the public address of the router or cloud host, and forward one port to this machine.", "Give the public address of the router or cloud host, and forward one port to this machine.")
+    if t.proven_port:
+        return Row(PASS, "public-port", f"{where} was reached from outside in a port test.", f"{where} was reached from outside in a port test.")
     if t.installed:
         return Row(WARN, "public-port", f"{where} was not tested from outside.", f"{where} was not tested from outside.", *by_hand)
     if address in own_addresses():
@@ -495,6 +570,12 @@ def service_address(root: str) -> str:
         return json.load(fh)["service_address"]
 
 
+def declared(support: Optional[Dict[str, Any]], epoch: int) -> bool:
+    """Declared and not lapsed. support_active says something else: it stays false until the first finished order."""
+    support = support or {}
+    return bool(support.get("declared_support")) and epoch < int(support.get("support_fresh_until_epoch") or 0)
+
+
 def check_registration(net: Dict[str, Any], operator: str, service: str, rows: List[Dict[str, Any]]) -> List[Row]:
     """What the chain knows about this node. A failure here means it gets no orders or cannot answer them."""
     out, chain = [], Chain(net)
@@ -512,22 +593,27 @@ def check_registration(net: Dict[str, Any], operator: str, service: str, rows: L
             out.append(Row(FAIL, "service-key", f"The chain has the service address {known} for this operator, not this machine's {service}.", f"The chain has the service address {known} for this operator, not this machine's {service}.",
                            "One operator address is one node: use another operator address, or restore the original key.", "One operator address is one node: use another operator address, or restore the original key."))
         bond = chain.bond(operator)
-        if not bond or int(bond.get("active_bond", 0)) == 0:
+        if not known or not bond:
             return out + [Row(FAIL, "bond", "链上没有这个节点的保证金，还没注册。", "The chain has no bond for this node; it is not registered.",
                         "按 ./node.sh next-steps 操作。", "Follow ./node.sh next-steps.")]
+        terms, height = chain.terms(rows), chain.status()["height"]
+        # From here on the node may have open orders. What only keeps new ones away is a warning: refusing to
+        # start would keep the material of the open ones from being delivered, which costs far more.
+        low = int(bond["active_bond"]) < terms["running_bond"]
         paused = bond.get("dispatch_paused")
-        out.append(Row(FAIL if paused else PASS, "bond", f"保证金 {int(bond['active_bond']) / 1e6:,.2f} USDC" + ("，但派单已暂停" if paused else ""),
-                       f"Bond {int(bond['active_bond']) / 1e6:,.2f} USDC" + (", but dispatch is paused" if paused else ""),
-                       "有待执行的处罚、停机或正在解押，先处理。" if paused else "", "A penalty, a jail or an unbonding is pending; resolve it first." if paused else ""))
+        why = [(zh, en) for bit, zh, en in ((1, "audit material is late and still awaited", "audit material is late and still awaited"), (2, "the bond is being withdrawn", "the bond is being withdrawn"), (4, "stopped by a penalty", "stopped by a penalty"),
+                                            (8, "a penalty is about to be carried out", "a penalty is about to be carried out")) if int(bond.get("pause_reasons") or 0) & bit]
+        out.append(Row(WARN if paused or low else PASS, "bond", f"Bond {usdc(int(bond['active_bond']))}" + (f", below the required {usdc(terms['running_bond'])}: no orders come" if low else "") + (f"; dispatch is paused ({'; '.join(e for _, e in why) or 'reason unknown'})" if paused else ""),
+                       f"Bond {usdc(int(bond['active_bond']))}" + (f", below the required {usdc(terms['running_bond'])}: no orders come" if low else "") + (f"; dispatch is paused ({'; '.join(e for _, e in why) or 'reason unknown'})" if paused else ""),
+                       "Keep the node running so that it can deliver the audit material of its orders. For a top-up see ./node.sh next-steps." if paused or low else "", "Keep the node running so that it can deliver the audit material of its orders. For a top-up see ./node.sh next-steps." if paused or low else ""))
         for r in rows:
             name = r["model"]
             support = chain.model_support(operator, r["chain_model_id"])
-            ok = bool(support and support.get("declared_support"))
-            fresh = ok and bool(support.get("support_active"))
-            out.append(Row(PASS if fresh else WARN if ok else FAIL, "model-support", f"{name}：{'支持声明有效' if fresh else '已声明，还没生效或已过期' if ok else '没有声明支持'}",
-                           f"{name}: {'support is active' if fresh else 'declared, not active yet or expired' if ok else 'support is not declared'}",
-                           "" if fresh else "刚声明的等下一个周期；过期的重新声明一次（./node.sh next-steps）。",
-                           "" if fresh else "If just declared, wait for the next epoch; if expired, declare it again (./node.sh next-steps)."))
+            fresh = declared(support, height // max(1, terms["epoch_blocks"]))
+            lapsed = not fresh and bool((support or {}).get("declared_support"))
+            out.append(Row(PASS if fresh else WARN if lapsed else FAIL, "model-support", f"{name}: {'declared' if fresh else 'the declaration has lapsed; no orders come' if lapsed else 'support is not declared'}",
+                           f"{name}: {'declared' if fresh else 'the declaration has lapsed; no orders come' if lapsed else 'support is not declared'}",
+                           "" if fresh else "Declare it (./node.sh next-steps).", "" if fresh else "Declare it (./node.sh next-steps)."))
             env = chain.env_class(operator, r["chain_model_id"])
             state = env.get("state") or {}
             ok = bool(env.get("declared")) and state.get("env_class_id") == r["env_class_id"] and bool(env.get("allowed_for_model"))
@@ -540,7 +626,7 @@ def check_registration(net: Dict[str, Any], operator: str, service: str, rows: L
 
 
 # check_engine comes first: it reads what the engine asks of the machine.
-CHECKS: List[Callable[[Target], List[Row]]] = [check_engine, check_system, check_gpu, check_resources, check_memory_disk, check_ports, check_network]
+CHECKS: List[Callable[[Target], List[Row]]] = [check_engine, check_licences, check_system, check_gpu, check_resources, check_memory_disk, check_ports, check_network, check_on_chain]
 
 
 def groups(t: Target) -> Dict[Any, List[Dict[str, Any]]]:
@@ -624,8 +710,9 @@ def verdict(t: Target, rows: List[Row], registered: bool = False) -> None:
     port = next((r for r in rows if r.name == "public-port"), None)
     if port:
         unusable = port.level == FAIL
-        fact("Public port", "Public port", f"{t.public_host}:{t.public_port}" if t.public_host else "-", *(("not usable", "not usable") if unusable else ("not tested from outside", "not tested from outside") if t.public_host else ("not given", "not given")),
-             "✗" if unusable else "!")
+        fact("Public port", "Public port", f"{t.public_host}:{t.public_port}" if t.public_host else "-",
+             *(("not usable", "not usable") if unusable else ("reached from outside", "reached from outside") if port.level == PASS else ("not tested from outside", "not tested from outside") if t.public_host else ("not given", "not given")),
+             "✗" if unusable else "✓" if port.level == PASS else "!")
     if t.net is not None and fit and not registered:
         try:
             terms = Chain(t.net).terms(fit)
@@ -642,11 +729,16 @@ def verdict(t: Target, rows: List[Row], registered: bool = False) -> None:
 
 
 def report(t: Target, chain_rows: Optional[List[Row]] = None) -> bool:
-    """Runs the checks and prints the verdict, then every row. chain_rows: the registration of an installed node."""
+    return not failures(t, chain_rows)
+
+
+def failures(t: Target, chain_rows: Optional[List[Row]] = None) -> List[str]:
+    """Runs the checks, prints the verdict and then every row, and names what failed. chain_rows: the registration of an installed node."""
     print(text("Checking, about half a minute...", "Checking, about half a minute...", " / "), flush=True)
     rows = examine(t) + (chain_rows or [])
-    verdict(t, rows, registered=chain_rows is not None and not any(r.level == FAIL for r in chain_rows))
-    return show(rows)
+    verdict(t, rows, registered=chain_rows is not None and not any(r.level == FAIL or r.level == WARN and r.name in ("bond", "model-support") for r in chain_rows))
+    show(rows)
+    return [r.name for r in rows if r.level == FAIL]
 
 
 def as_json(rows: List[Row]) -> List[Dict[str, str]]:

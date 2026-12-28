@@ -4,49 +4,60 @@
 
 ```
 ./node.sh models --network net.json                          # cards and models
-sudo ./node.sh doctor --network net.json --public-host <address>   # can this machine earn
-sudo ./install.sh --operator trueopen1... --network net.json --public-host <address> --models <model> --bond <USDC>
+sudo ./node.sh doctor --network net.json --public-host <address>   # can this machine earn; lists licences
+sudo ./install.sh --operator trueopen1... --network net.json --public-host <address> --models <model> --accept-licences
+sudo ./node.sh port-test --bond <USDC>                       # prove the public port from another network, then write tx files
 sudo ./node.sh start --wait                                  # waits for the registration, then starts
 sudo ./node.sh next-steps | status | pause | resume | stop | rollback
 ```
 
 ## What it does
 
-`doctor` begins with one screen: can this machine earn anything, on which card and model, is the port usable, what bond the chain asks for, and what only you can do. All single checks follow.
+`doctor` begins with one screen: can this machine earn anything, on which card and model, is the port usable, what bond the chain asks for, and what only you can do. All single checks follow, including the licence terms of every model component and engine, and a comparison of the model package's manifest and registration against the chain.
 
-`install.sh` runs the same checks and changes nothing if one fails. Then it installs system packages, `cortexd` and `cortexctl`, the registered model files, the engine package, keys, certificates, configuration and services, and runs the engine's self-test with the real model. Running it again skips what is done and continues what was interrupted.
+`install.sh` runs the same checks and changes nothing if one fails. Point `--root` at an empty directory (or an existing installation of this installer): any directory that already holds unrelated files is refused so rollback can never delete your files. Then it installs system packages, `cortexd` and `cortexctl`, the registered model files, the engine package, keys, certificates, configuration and services, and runs the engine's self-test with the real model. Running it again skips what is done and continues what was interrupted; pass `--repair-engine` to re-unpack and reinstall a damaged engine.
 
-It does not start the node, never asks for the operator's private key, and never sends a transaction. It writes files for you to sign elsewhere, with everything the chain does not have yet:
+When upgrading over a working installation, the previous working state is backed up first. If the new install or its self-test fails, the installer automatically restores the previous working version and clears any older unsigned transaction files so the node can keep serving open orders and nobody signs a stale transaction by mistake.
+
+It does not start the node, never asks for the operator's private key, and never sends a transaction. Before writing any bond transaction, `next-steps` reads the current penalty parameters directly from the chain and requires a completed `port-test`. Transaction fees read from the chain node are capped at 2 USDC and shown before signing. It writes files for you to sign elsewhere, with everything the chain does not have yet:
 
 | File in `transactions/` | Holds | When |
 |---|---|---|
-| `1-register.json` | bond, role, environment class, the first coins of the service address | now; one signature, all or nothing |
+| `1-register.json` | bond (or top-up), role, environment class, the first coins of the service address | now; one signature, all or nothing |
 | `2-declare-models.json` | the models this node serves | from the next epoch, because a new bond counts only then |
 
-Where the chain admits nodes without a bond, or a model asks for no stake, there is only the first file. `next-steps` looks at the chain and writes the files again with what is still missing. Use `noded` to sign them; browser wallets can sign only one message at a time on this chain.
+Where the chain admits nodes without a bond, or a model asks for no stake, there is only the first file. `next-steps` looks at the chain and writes the files again with what is still missing (including top-ups if a bond fell below the minimum). Use `noded` to sign them; browser wallets can sign only one message at a time on this chain.
 
-`start` checks the machine again and reads the service address's account, the bond, the model support and the environment class from the chain. It refuses to start if one is missing, or if the self-test has not passed; with `--wait` it waits for the chain. `stop` asks you to `pause` first, because stopping with open orders can cost part of the bond.
+**Verify before signing**: because `1-register.json` and `2-declare-models.json` are generated on the GPU machine (which may be rented), copy them to your own computer that holds the operator key and inspect the entire file (`cat 1-register.json`) before running `noded tx sign`. Confirm that:
+- the message count and message types match exactly what `next-steps` listed (no extra or missing messages);
+- `operator_address` / `from_address` is your own address;
+- the bond amount and `MsgSend` recipient (only your node's service address, 1 USDC) are right;
+- `auth_info.fee.amount` matches the printed fee;
+- `memo`, `payer`, `granter` and `extension_options` are empty.
+
+`start` checks the machine again and reads the service address's account, the bond, the model support and the environment class from the chain. For a new node, it refuses to start if any check or the self-test has not passed; with `--wait` it waits for the chain. For an already-registered node that may still owe audit material, non-vital check failures or an un-retested driver/engine change still start the node in paused mode (taking no new orders) so it can deliver owed material and avoid slashing; run `./node.sh resume` once fixed and re-tested. `status` and `start` also check the public model registry and warn if the running engine was withdrawn or the model was retired. `stop` asks you to `pause` first, because stopping with open orders can cost part of the bond.
 
 ## What you must supply
 
-- a network file: fill in a copy of `networks/testnet.example.json`. Gateways are read from the chain;
+- a network file: obtain it only from TrueOpen's official repository or release (or fill in a copy of `networks/testnet.example.json` using official endpoints and hashes). **The network file is the root of trust**: it names the node binaries, model packages and chain endpoints installed as root, so never use one from an untrusted source. Gateways are read from the chain;
 - `cortexd` and `cortexctl`: a URL and SHA-256 in the network file, or `--bin-dir` with your own build (`make build`);
-- model packages: a list of `url` and `sha256` under `packages` in the network file, or `--packages <folder>`.
+- model packages: a list of `url` and `sha256` under `packages` in the network file, or `--packages <folder>`. **Only pass `--packages` with a checkout of the official registry (`github.com/TrueOpen/public-model-registry`)**: a local folder has no hash vouching for it, and its contents decide what is installed as root.
 
 ## Models
 
 The installer has no list of models and no code for one. A model package, a JSON file of the public model registry, names the files, the cards, the engine package and how the node reaches the engine. A new model on a known protocol needs a new package and nothing here.
 
-- A package is refused if its format is unknown, its state is `draft` or `retired`, all its engine packages are withdrawn, or its protocol is unknown.
+- A package is refused if its format is unknown, its state is `draft` or `retired` (even on an already-installed machine), all its engine packages are withdrawn, its manifest/registration disagrees with the chain, or its protocol is unknown.
+- Model and engine licences are printed by `doctor` and must be accepted with `--accept-licences` (any licence marked non-commercial is refused).
 - A package in state `testnet`, or a card marked `ask_first`, is refused with the reason. After TrueOpen has confirmed it to you, `--accept-ask-first` goes on.
-- One install is one engine package, one registration file and one environment class; the chain keeps one class per operator address.
+- One install is one engine package, one registration file and one environment class; the chain keeps one class per operator address. Multiple nodes on one host (different GPUs and `--root` paths) get distinct systemd unit names derived from the real path of `--root`.
 - `engine.connection` decides the node's configuration, the TLS tunnel, the order of the start and the listeners. Known protocols are in `onboard/connection.py`: `ivc-service` and `mm7-loopback`.
 
 The engine package is described in [engines/README.md](engines/README.md). None is published yet, so today every install stops at the check.
 
 ## The public port
 
-The node needs one port reachable from outside. Without a helper outside nobody can prove that from the machine itself. The check resolves the address, refuses private ones, and calls the port by its public address once: if that call comes back, the port mapping works. It never says that the port is reachable, only what was tested.
+The node needs one port reachable from outside to serve audit material keys. `doctor` resolves the address, refuses private addresses, and tests whether a loopback call via the public address returns; it never claims external reachability on that basis alone. Before paying a bond, run `./node.sh port-test` (which listens for a few minutes and serves a unique 8-character word per caller IP), open `http://<public-host>:<public-port>/` from another network such as a phone on mobile data, and type the word back. Pass `--through-gateway` only when a local NAT or Docker port proxy rewrites the caller IP and you actually called from another network.
 
 ## Files
 
@@ -57,14 +68,14 @@ The node needs one port reachable from outside. Without a helper outside nobody 
 | `ram/` | ramfs for audit keys; empty after every reboot |
 | `data/` | the node's order records, the encrypted audit material and, in `data/evidence/audit-tls`, the key of the public port. Kept by `rollback` |
 | `cache/` | downloads an engine keeps to install itself again |
-| `transactions/` | unsigned transactions for the operator |
-| `state/` | what was installed, for `rollback` |
+| `transactions/` | unsigned transactions for the operator (cleared at the start of `install` and `next-steps`) |
+| `state/` | what was installed, `port-test.json`, `licences-accepted`, `before-upgrade` backup, for `rollback` and upgrades |
 
 The password lies next to the key so that the node can restart by itself: the encryption protects a copied key file, not a machine someone else controls. The service key cannot withdraw the bond or the earnings.
 
 The node keeps encrypted audit material on the disk and takes no new orders when less than 20 GiB would stay free.
 
-`rollback` also removes what the engine kept in `/dev/shm`. That is the material of orders which may still be audited: let them finish first.
+`rollback` refuses if a bond is still on chain (or if the chain cannot be reached), because rollback removes what the engine kept in `/dev/shm` for orders that may still be audited. Withdraw the bond and let audits finish first, or pass `--force` only if you are sure no order is open.
 
 ## Containers
 

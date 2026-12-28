@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -21,7 +22,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 
 import world  # noqa: E402
-from onboard import chain, cli, connection, doctor, engine, fetch, gate, hostinfo, install, journal, packages, plan, services, table as tables  # noqa: E402
+from onboard import chain, cli, connection, doctor, engine, fetch, gate, hostinfo, install, journal, packages, plan, porttest, services, table as tables  # noqa: E402
 from onboard.ui import Refused  # noqa: E402
 
 PRO = {"index": 0, "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition", "vram_mib": 97887, "free_mib": 97000, "driver": "595.112.07", "cuda": "13.0"}
@@ -45,7 +46,7 @@ class Case(unittest.TestCase):
         self.tmp = tmp.name
 
         class Handler(world.Chain):
-            files, folder = {}, self.tmp
+            files, folder, served = {}, self.tmp, self.tmp
 
         self.handler = Handler
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -347,12 +348,12 @@ class DoctorTest(Case):
         self.assertEqual((levels(rows, "clock"), levels(rows, "chain-fresh")), (["fail"], ["pass"]))
 
     def test_registration(self):
-        row = {"model": EMBER, "chain_model_id": "a" * 64, "env_class_id": "b" * 64}
+        row = {"model": EMBER, "chain_model_id": "a" * 64, "env_class_id": "b" * 64, "profile_version": 1}
         self.assertEqual(levels(doctor.check_registration(self.net, OPERATOR, SERVICE, [row]), "bond"), ["fail"])
         self.assertEqual(levels(doctor.check_registration(self.net, OPERATOR, SERVICE, [row]), "service-account"), ["fail"])
         self.handler.account = 200
         self.handler.bond = {"active_bond": "5000000000", "dispatch_paused": False}
-        self.handler.support = {"declared_support": True, "support_active": True}
+        self.handler.service, self.handler.support = SERVICE, {"declared_support": True, "support_active": False, "support_fresh_until_epoch": "9"}
         self.handler.env = {"declared": True, "allowed_for_model": True, "state": {"env_class_id": "b" * 64}}
         self.assertEqual({r.level for r in doctor.check_registration(self.net, OPERATOR, SERVICE, [row])}, {"pass"})
         self.handler.material_rule = 1
@@ -513,6 +514,7 @@ class EngineTest(Case):
             return engine.selftest(self.cfg, self.maker), out.getvalue()
 
     def test_only_a_pass_is_a_pass(self):
+        self.gpu([PRO])
         self.do()
         for code, word in ((1, "exit code 1"), (2, "not the registered one"), (3, "settings"), (4, "not a pass")):
             passed, said = self.run_test(code)
@@ -521,7 +523,7 @@ class EngineTest(Case):
         for report in ('{"cases": [{"id": "ball", "measures": {"error-ppm": 51}}]}', '{"passed": true}', "no json"):
             self.assertFalse(self.run_test(0, report)[0])
         self.assertTrue(self.run_test()[0] and engine.tested(self.cfg))
-        self.cfg["card"] = "another"
+        self.gpu([{**PRO, "name": "another"}])
         self.assertFalse(engine.tested(self.cfg))
 
     def test_shared_memory_of_this_node_only(self):
@@ -538,17 +540,22 @@ REAL_POPEN = subprocess.Popen
 
 def unprivileged(args, **kw):
     for key in ("user", "group", "extra_groups"):
-        kw.pop(key)
+        kw.pop(key, None)
     return REAL_POPEN(args, **kw)
 
 
-class PlanTest(Case):
+class PlanCase(Case):
     def setUp(self):
         super().setUp()
         self.cfg = {"root": self.root, "operator": OPERATOR, "net": self.net, "rows": self.table["support"], "public_host": "h", "public_port": 1, "ports": {"keys": 1}}
         os.makedirs(os.path.join(self.root, "keys"))
         action = {"register": {"service_pubkey": "cHVi", "service_key_proof": "cHJvb2Y=", "amount": {"atomic_units": "<ATOMIC_UNITS>"}}}
+        os.makedirs(os.path.join(self.root, "state"))
+        self.prove()
         pathlib.Path(self.root, "keys", "registration.json").write_text(json.dumps({"service_address": SERVICE, "stake_service_action": json.dumps(action)}))
+
+    def prove(self, cfg=None):
+        porttest._file(self.root).write_text(json.dumps({"what": porttest._what(cfg or self.cfg), "at": int(time.time())}))
 
     def steps(self, bond=0):
         out = io.StringIO()
@@ -558,6 +565,15 @@ class PlanTest(Case):
         files = {p.name: json.loads(p.read_text()) for p in folder.glob("*.json")}
         return {name: [m["@type"].rsplit(".", 1)[-1] for m in tx["body"]["messages"]] for name, tx in files.items()}, files, out.getvalue()
 
+    def registered(self, **bond):
+        """The chain knows this node; epoch 10."""
+        self.handler.service, self.handler.account, self.handler.height = SERVICE, 200, 3000
+        self.handler.bond = {"active_bond": "5000000000", "effective_bond_epoch": "4", "role_lock": plan.WORKER, **bond}
+        self.handler.env = {"declared": True, "allowed_for_model": True, "state": {"env_class_id": world.ENV_CLASS}}
+        self.handler.support = {"declared_support": True, "support_active": False, "support_fresh_until_epoch": "12"}
+
+
+class PlanTest(PlanCase):
     ALL = ["MsgStakeService", "MsgSwitchServiceRoleLock", "MsgDeclareOperatorEnvClass", "MsgSend"]
 
     def test_no_amount_no_file(self):
@@ -591,7 +607,7 @@ class PlanTest(Case):
         self.assertEqual(self.steps()[0], {plan.DECLARE: ["MsgDeclareModelSupport"]})
         self.handler.height = 1200
         self.assertEqual(self.steps()[0], {plan.REGISTER: ["MsgDeclareModelSupport"]})
-        self.handler.support = {"declared_support": True, "support_active": True}
+        self.handler.support = {"declared_support": True, "support_active": False, "support_fresh_until_epoch": "5"}
         kinds, _, said = self.steps()
         self.assertEqual(kinds, {})
         self.assertIn("nothing to sign", said)
