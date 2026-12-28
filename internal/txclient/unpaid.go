@@ -2,6 +2,7 @@ package txclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -66,7 +67,18 @@ func (b *Broadcaster) executionFails(ctx context.Context, signed []byte) bool {
 	simCtx, cancel := context.WithTimeout(ctx, simulateGasTimeout)
 	defer cancel()
 	_, err := sim.Simulate(simCtx, signed)
-	return err != nil && strings.Contains(err.Error(), executionFailedLog)
+	_, failed := SimulatedFailure(err)
+	return failed
+}
+
+// SimulatedFailure returns the chain's text when err, from Simulate, says that a
+// message ran and failed. The node's words are only in HTTPStatusError.Message.
+func SimulatedFailure(err error) (string, bool) {
+	var status *HTTPStatusError
+	if errors.As(err, &status) && strings.Contains(status.Message, executionFailedLog) {
+		return status.Message, true
+	}
+	return "", false
 }
 
 // gasPriceExpirer is a ChainGasPricer that can be told its price is out of date.

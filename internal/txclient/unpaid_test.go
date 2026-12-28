@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -174,9 +176,40 @@ type failingSimulationRPC struct {
 
 func (r *failingSimulationRPC) Simulate(context.Context, []byte) (uint64, error) {
 	if r.simulated++; r.simulated <= r.first {
-		return 0, errors.New("failed to execute message; message index: 0: not in the reveal window")
+		return 0, &HTTPStatusError{Status: http.StatusInternalServerError, Message: "failed to execute message; message index: 0: not in the reveal window"}
 	}
 	return r.used, nil
+}
+
+// The answers of a node's /simulate, read by the client that production uses.
+func TestExecutionFailsReadsTheNodesAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"the message failed", 500, `{"code":2, "message":"failed to execute message; message index: 0: not in the reveal window [x/task/keeper/panel.go:10] with gas used: '71234'", "details":[]}`, true},
+		{"refused before the message", 500, `{"code":2, "message":"account sequence mismatch, expected 8, got 7: incorrect account sequence with gas used: '30000'", "details":[]}`, false},
+		{"a proxy's error", 502, "<html>Bad Gateway</html>", false},
+		{"it runs", 200, `{"gas_info":{"gas_wanted":"0","gas_used":"71234"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/cosmos/tx/v1beta1/simulate" {
+					t.Errorf("path %s", r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer node.Close()
+			b := NewBroadcaster(BroadcasterConfig{RPC: NewCosmosHTTPClient(CosmosHTTPConfig{Endpoint: node.URL})})
+			if got := b.executionFails(context.Background(), []byte("signed-tx")); got != tc.want {
+				t.Fatalf("executionFails = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 // A zero-fee protocol message the node would not run yet is tried again without a fee first.
