@@ -350,8 +350,8 @@ func TestRoomOfASignedReceiptStaysUntilItExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRoom(t, keys, 1, "receipt signed")
-	if n, err := keys.ExpireReservations(9001); err != nil || n != 1 {
-		t.Fatalf("expired %d, %v", n, err)
+	if len(keys.UndecidedReservations(9000)) != 0 || len(keys.UndecidedReservations(9001)) != 1 {
+		t.Fatal("the reservation does not end at its height")
 	}
 }
 

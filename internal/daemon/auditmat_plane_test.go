@@ -31,6 +31,23 @@ type planeKeeper struct {
 	height uint64
 	views  map[[32]byte]*taskv1.V1AuditMaterialViewV1
 	reads  int
+	// billing answers TaskBillingAttestation, billingErr replaces the answer.
+	billing    map[[32]byte]*taskv1.QueryTaskBillingAttestationResponse
+	billingErr error
+	asked      int
+}
+
+func (k *planeKeeper) TaskBillingAttestation(_ context.Context, id []byte) (*taskv1.QueryTaskBillingAttestationResponse, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.asked++
+	if k.billingErr != nil {
+		return nil, k.billingErr
+	}
+	if a, ok := k.billing[[32]byte(id)]; ok {
+		return a, nil
+	}
+	return nil, chainclient.ErrNotFound
 }
 
 func (k *planeKeeper) CommittedHeight(context.Context) (uint64, error) {

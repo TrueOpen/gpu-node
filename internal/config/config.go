@@ -1462,9 +1462,11 @@ func (t TxConfig) GasPriceRat() *big.Rat {
 const MinFastJoinLookbackBlocks = 7200
 
 // MinEvidenceRetentionBlocks is the smallest artifacts.minimum_retention_blocks:
-// the longest time the chain lets a receipt wait for the recording Builder's
-// check (receipt_pending_blocks). The material of such a task is asked for only
-// after that wait.
+// the largest receipt_pending_blocks, the time a receipt may wait for the
+// recording Builder's check. The material of such a task is asked for only after
+// that wait. A chain halt during the wait adds its blocks to it, up to
+// outage_extension_max_blocks (14,400 recommended): 57,600 in all, which the
+// recommended retention covers.
 const MinEvidenceRetentionBlocks = 43200
 
 // DefaultSupportCheckIntervalMS is keeper.support_check_interval_ms when the

@@ -97,6 +97,11 @@ type KeyStore struct {
 type Reservation struct {
 	Bytes         int64  `json:"bytes"`
 	ExpiresHeight uint64 `json:"expires_height"`
+	// ReceiptWaits is set while the order's receipt waits for the recording
+	// Builder's check: it is drawn only after that. ReceiptChecked is set once
+	// the check has been made; the draw follows within the usual blocks.
+	ReceiptWaits   bool `json:"receipt_waits,omitempty"`
+	ReceiptChecked bool `json:"receipt_checked,omitempty"`
 }
 
 // RAMFSCheck tells whether dir lies on a ramfs mount according to the mount
@@ -752,7 +757,8 @@ func (s *KeyStore) Resize(taskID [32]byte, bytes int64) {
 		return
 	}
 	defer s.brakeAfter()
-	next := Reservation{Bytes: bytes, ExpiresHeight: r.ExpiresHeight}
+	next := r
+	next.Bytes = bytes
 	if raw, err := json.Marshal(next); err == nil {
 		_ = writeReplace(filepath.Join(s.dir, reservationDir, taskDirName(taskID)), raw)
 	}
@@ -808,13 +814,61 @@ func (s *KeyStore) unreserveLocked(taskID [32]byte) error {
 	return nil
 }
 
-// ExpireReservations drops every reservation whose height has passed.
+// Reservation reads the reservation of a task.
+func (s *KeyStore) Reservation(taskID [32]byte) (Reservation, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	return r, ok
+}
+
+// UndecidedReservations lists the reservations the chain has to be asked about
+// before they are dropped or kept on: those of a waiting receipt, and those past
+// their height whose receipt may be waiting.
+func (s *KeyStore) UndecidedReservations(head uint64) [][32]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out [][32]byte
+	for id, r := range s.reservations {
+		if r.ReceiptWaits || (head > r.ExpiresHeight && !r.ReceiptChecked) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Extend moves the end of a reservation and records how its receipt stands. A
+// task without a reservation is left alone.
+func (s *KeyStore) Extend(taskID [32]byte, expiresHeight uint64, waits, checked bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	if !ok {
+		return nil
+	}
+	next := Reservation{Bytes: r.Bytes, ExpiresHeight: expiresHeight, ReceiptWaits: waits, ReceiptChecked: checked}
+	if next == r {
+		return nil
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err := writeReplace(filepath.Join(s.dir, reservationDir, taskDirName(taskID)), raw); err != nil {
+		return err
+	}
+	s.reservations[taskID] = next
+	return nil
+}
+
+// ExpireReservations drops every reservation whose height has passed and whose
+// receipt is known not to wait.
 func (s *KeyStore) ExpireReservations(head uint64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var expired [][32]byte
 	for id, r := range s.reservations {
-		if head > r.ExpiresHeight {
+		if head > r.ExpiresHeight && r.ReceiptChecked {
 			expired = append(expired, id)
 		}
 	}

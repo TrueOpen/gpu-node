@@ -44,6 +44,7 @@ type AuditMaterialKeeper interface {
 	V1AuditMaterial(ctx context.Context, taskID []byte) (*taskv1.V1AuditMaterialViewV1, error)
 	CommittedCurrentServiceKey(ctx context.Context, participantType, operatorAddress string) (chainclient.ServiceKeySnapshot, uint64, error)
 	SelectedTaskBuilders(ctx context.Context, taskID string) ([]string, error)
+	TaskBillingAttestation(ctx context.Context, taskID []byte) (*taskv1.QueryTaskBillingAttestationResponse, error)
 }
 
 // auditMaterialChain adapts the Keeper client to auditmat.Chain.
@@ -377,6 +378,10 @@ type AuditMaterialPlane struct {
 
 	watch *auditWatch
 	wake  chan struct{}
+	// roomAsked is when the chain was last asked about a held reservation, by
+	// pass (expireRoom).
+	roomAsked map[[32]byte]uint64
+	roomPass  uint64
 
 	// unreachable: the Verifiers could not fetch from this Worker although the
 	// chain counts on it (checkMaterialEndpoint).
