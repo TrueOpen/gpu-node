@@ -21,7 +21,8 @@ from .ui import Refused, say, step
 
 REGISTER, DECLARE = "1-register.json", "2-declare-models.json"
 SERVICE_FUNDS = 1_000_000  # atomic units: 1 USDC, which makes the account and pays fees that are not waived
-BASE_GAS, GAS_PER_MESSAGE = 500_000, 1_500_000
+# Four registering messages took 280,000 gas and one declaration 115,000 on the chain's own test network; this leaves several times that.
+BASE_GAS, GAS_PER_MESSAGE = 300_000, 300_000
 WORKER = "SERVICE_ROLE_LOCK_V1_WORKER"
 
 
