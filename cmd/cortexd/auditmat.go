@@ -21,7 +21,8 @@ import (
 const auditDiskCredential = "trueopen-audit-material"
 
 // auditDiskCopy is the directory of the disk copy and the secret that opens it:
-// the first source that is configured, nil when none is or it cannot be read.
+// the first source that is configured, nil when none is. A secret that cannot be
+// read has no Value.
 func auditDiskCopy(cfg config.Config) (string, *auditmat.DiskSecret) {
 	a := cfg.AuditMaterial
 	if a.MemoryOnly {
@@ -44,7 +45,7 @@ func auditDiskCopy(cfg config.Config) (string, *auditmat.DiskSecret) {
 		secret, err := auditmat.ReadDiskSecret(path, source)
 		if err != nil {
 			slog.Error("ALARM: the secret of the audit material's disk copy cannot be read", "source", source, "error", err)
-			return dir, nil
+			return dir, &auditmat.DiskSecret{Source: source}
 		}
 		return dir, secret
 	}
@@ -88,7 +89,7 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 		LifecycleCap: a.LifecycleCapBlocks, KeyListen: a.KeyServiceListen,
 		KeyEndpoint: a.KeyServiceEndpoint, TLSCertFile: a.KeyServiceTLSCertFile, TLSKeyFile: a.KeyServiceTLSKeyFile,
 		TLSDir: filepath.Join(cfg.Artifacts.Root, "audit-tls"), AllowPrivateHosts: cfg.V1Verify.AllowPrivateDownloadHosts,
-		DiskDir: diskDir, DiskSecret: diskSecret,
+		DiskDir: diskDir, DiskSecret: diskSecret, MinFreeDisk: a.MinFreeDiskBytes,
 		Limits: auditmat.Limits{MaxBytes: a.MaxKeyDirBytes, MaxTasks: a.MaxKeyDirTasks, BrakeBPS: a.AdmissionBrakeBPS},
 		Keeper: keeper, Store: rt.Store, Evidence: ev, Endpoints: rt.BuilderEndpoints,
 		Transport: builderclient.TaskDataTransport{
@@ -116,5 +117,5 @@ func auditMaterialRunners(p *daemon.AuditMaterialPlane) []runtimeRunner {
 	if p == nil {
 		return nil
 	}
-	return []runtimeRunner{p.Run, p.ServeKeys, p.CheckMaterialEndpoint}
+	return []runtimeRunner{p.Run, p.ServeKeys, p.CheckMaterialEndpoint, p.SweepParked}
 }

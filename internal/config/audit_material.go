@@ -31,6 +31,10 @@ type AuditMaterialConfig struct {
 	// trueopen-audit-material, then signer.password_file, then
 	// signer.password_env. With none of them the material is in memory only.
 	DiskKeyFile string `yaml:"disk_key_file"`
+	// MinFreeDiskBytes stays free on the disk of the copy: below it the material of
+	// orders that were not sampled is not written and no new orders are taken.
+	// Default 20 GiB.
+	MinFreeDiskBytes uint64 `yaml:"min_free_disk_bytes"`
 	// PollIntervalMS spaces the passes over the sampled tasks this node is
 	// driving (an upload to retry, a held receipt to rescue at the margin).
 	// Tasks are added by the chain's sampling events, not by scanning the
@@ -81,6 +85,7 @@ const (
 	defaultAuditKeyDir           = "/mnt/trueopen-ramfs/audit-keys"
 	defaultAuditMaxKeyDirBytes   = 4 << 30
 	defaultAuditMaxKeyDirTasks   = 20_000
+	defaultAuditMinFreeDisk      = 20 << 30
 	defaultAuditBrakeBPS         = 8_000
 	defaultAuditWatchLimit       = 4_096
 	defaultAuditReconcileMS      = 300_000
@@ -111,6 +116,9 @@ func (a AuditMaterialConfig) WithDefaults() AuditMaterialConfig {
 	}
 	if a.LifecycleCapBlocks == 0 {
 		a.LifecycleCapBlocks = defaultAuditLifecycleCap
+	}
+	if a.MinFreeDiskBytes == 0 {
+		a.MinFreeDiskBytes = defaultAuditMinFreeDisk
 	}
 	if a.MaxKeyDirBytes == 0 {
 		a.MaxKeyDirBytes = defaultAuditMaxKeyDirBytes
