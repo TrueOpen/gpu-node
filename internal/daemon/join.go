@@ -31,8 +31,6 @@ type RefusedError struct{ Reason string }
 
 func (e *RefusedError) Error() string { return "the chain refuses the message: " + e.Reason }
 
-const messageFailedLog = "failed to execute message"
-
 // SubmitPayload sends one message and waits for its inclusion. The message is
 // simulated first: one that would fail is a RefusedError and costs no fee.
 func (o OperatorTx) SubmitPayload(ctx context.Context, kind txclient.Kind, payload []byte) (txclient.Observation, error) {
@@ -63,8 +61,8 @@ func (o OperatorTx) check(ctx context.Context, kind txclient.Kind, payload []byt
 		return err
 	}
 	_, err = o.rpc.Simulate(ctx, signed)
-	if errors.As(err, &status) && strings.Contains(status.Message, messageFailedLog) {
-		return &RefusedError{Reason: status.Message}
+	if reason, failed := txclient.SimulatedFailure(err); failed {
+		return &RefusedError{Reason: reason}
 	}
 	return nil // anything else is for the broadcast to decide
 }

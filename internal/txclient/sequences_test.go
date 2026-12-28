@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -529,7 +530,7 @@ func (n *feeNode) ChainGasPrice(context.Context, string) (*big.Rat, bool) {
 
 func (n *feeNode) Simulate(_ context.Context, tx []byte) (uint64, error) {
 	if _, refused, fails := n.refuses(tx); refused && fails {
-		return 0, errors.New("failed to execute message; message index: 0: not in the reveal window")
+		return 0, &HTTPStatusError{Status: http.StatusInternalServerError, Message: "failed to execute message; message index: 0: not in the reveal window"}
 	}
 	return 100_000, nil
 }
