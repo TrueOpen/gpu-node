@@ -174,23 +174,7 @@ func (p *AuditMaterialPlane) ObserveEvent(ctx context.Context, event chainclient
 		return nil
 	}
 	if event.RawType == eventTaskSampledForAudit {
-		builder := p.dispatchBuilder(ctx, id)
-		if err := p.keys.UpdateTaskState(id, func(s *auditmat.TaskState) bool {
-			changed := false
-			if s.SampledHeight == 0 {
-				s.SampledHeight, changed = event.Height, true
-			}
-			if s.Builder == "" && builder != "" {
-				s.Builder, changed = builder, true
-			}
-			return changed
-		}); err != nil {
-			p.log.Error("audit material: keep the sampled task", "task", hex.EncodeToString(id[:]), "error", err)
-		}
-		// R3-13 M-5: Never make synchronous loopback HTTP calls on the Keeper
-		// chain-event poller path; generation already sends x-trueopen-ivc-pin: 1,
-		// and p.drive ensures any fallback pin asynchronously on the plane's loop.
-		p.enqueue(id, builder)
+		p.takeSampled(ctx, id, event.Height)
 		return nil
 	}
 	// Concluded, locked, window expired, dispute resolved: a task this node
@@ -199,6 +183,27 @@ func (p *AuditMaterialPlane) ObserveEvent(ctx context.Context, event chainclient
 		p.enqueue(id, "")
 	}
 	return nil
+}
+
+// takeSampled writes a sampled task to the key directory and drives it.
+func (p *AuditMaterialPlane) takeSampled(ctx context.Context, id [32]byte, height uint64) {
+	builder := p.dispatchBuilder(ctx, id)
+	if err := p.keys.UpdateTaskState(id, func(s *auditmat.TaskState) bool {
+		changed := false
+		if s.SampledHeight == 0 {
+			s.SampledHeight, changed = height, true
+		}
+		if s.Builder == "" && builder != "" {
+			s.Builder, changed = builder, true
+		}
+		return changed
+	}); err != nil {
+		p.log.Error("audit material: keep the sampled task", "task", hex.EncodeToString(id[:]), "error", err)
+	}
+	// R3-13 M-5: Never make synchronous loopback HTTP calls on the Keeper
+	// chain-event poller path; generation already sends x-trueopen-ivc-pin: 1,
+	// and p.drive ensures any fallback pin asynchronously on the plane's loop.
+	p.enqueue(id, builder)
 }
 
 func eventTaskID(event chainclient.KeeperEvent) ([32]byte, bool) {
@@ -229,9 +234,14 @@ func (p *AuditMaterialPlane) enqueue(id [32]byte, builder string) {
 // dispatchBuilder is the dispatching Task Builder of a task this node
 // executed, from the local record (task-id index); empty when unknown.
 func (p *AuditMaterialPlane) dispatchBuilder(ctx context.Context, id [32]byte) string {
-	h, _, err := layout.FindInferRecordByTaskID(ctx, p.cfg.Store, hex.EncodeToString(id[:]))
+	taskID := hex.EncodeToString(id[:])
+	h, _, err := layout.FindInferRecordByTaskID(ctx, p.cfg.Store, taskID)
 	if err != nil || h.IsZero() {
-		return ""
+		if _, worked, err := layout.FindWorkedTask(ctx, p.cfg.Store, taskID); err == nil {
+			return worked.BuilderOperatorAddress
+		}
+		parked, _ := p.keys.ParkedTask(id)
+		return parked.Builder
 	}
 	tr, err := layout.GetTaskRecord(ctx, p.cfg.Store, h)
 	if err != nil {

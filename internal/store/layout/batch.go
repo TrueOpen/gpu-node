@@ -515,6 +515,15 @@ func TaskTerminalBatch(ctx context.Context, s *store.Store, taskHash StoredHash,
 		if err != nil {
 			return err
 		}
+		inferRec, _ := inferRecordFromBatch(b, taskHash)
+		if inferRec.TaskID != "" {
+			taskRec, _ := taskRecordFromBatch(b, taskHash)
+			mergedEvidence.Worked = &WorkedTask{DispatchTicketHash: inferRec.DispatchTicketHash, AcceptedInputHash: taskRec.AcceptedInputHash,
+				OutputDigest: inferRec.OutputDigest, BuilderOperatorAddress: taskRec.BuilderOperatorAddress}
+			if err := b.Set(TaskIDEvidenceKey(inferRec.TaskID), taskHash[:]); err != nil {
+				return err
+			}
+		}
 
 		if err := putBatchJSON(b, EvidenceKey(taskHash), mergedEvidence); err != nil {
 			return fmt.Errorf("set evidence: %w", err)
@@ -522,7 +531,6 @@ func TaskTerminalBatch(ctx context.Context, s *store.Store, taskHash StoredHash,
 		if err := b.Delete(TaskKey(taskHash)); err != nil {
 			return err
 		}
-		inferRec, _ := inferRecordFromBatch(b, taskHash)
 		verifyRec, _ := verifyRecordFromBatch(b, taskHash)
 		if err := b.Delete(InferKey(taskHash)); err != nil {
 			return err
@@ -556,6 +564,11 @@ func CleanupBatch(ctx context.Context, s *store.Store, taskHash StoredHash) erro
 	return s.ApplyBatch(ctx, func(b *store.Batch) error {
 		if err := deletePrefixedKeysInBatch(b, []byte(challengePrefixForTask(taskHash))); err != nil {
 			return fmt.Errorf("delete challenge rows: %w", err)
+		}
+		if rec, err := evidenceRecordFromBatch(b, taskHash); err == nil && rec.Worked != nil {
+			if err := b.Delete(TaskIDEvidenceKey(rec.TaskID)); err != nil {
+				return err
+			}
 		}
 		if err := b.Delete(EvidenceKey(taskHash)); err != nil {
 			return err
@@ -1379,6 +1392,25 @@ func FindInferRecordByTaskID(ctx context.Context, s *store.Store, taskID string)
 	copy(h[:], idx)
 	rec, err := GetInferRecord(ctx, s, h)
 	return h, rec, err
+}
+
+// FindWorkedTask looks up what is kept of a task this node worked once its infer
+// and task records are deleted.
+func FindWorkedTask(ctx context.Context, s *store.Store, taskID string) (StoredHash, WorkedTask, error) {
+	var h StoredHash
+	idx, err := s.GetRaw(ctx, TaskIDEvidenceKey(taskID))
+	if err != nil {
+		return h, WorkedTask{}, err
+	}
+	copy(h[:], idx)
+	rec, err := GetEvidenceRecord(ctx, s, h)
+	if err == nil && rec.Worked == nil {
+		err = store.ErrNotFound
+	}
+	if err != nil {
+		return h, WorkedTask{}, err
+	}
+	return h, *rec.Worked, nil
 }
 
 // FindVerifyRecordByTaskID looks up a verify record by its TaskID using the
