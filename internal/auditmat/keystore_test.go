@@ -179,16 +179,7 @@ func TestKeyStoreReservesRoomForAcceptedOrders(t *testing.T) {
 	if u := ks.Usage(); u.Reserved != mib || u.Reservations != 1 {
 		t.Fatalf("after prepare: %+v", u)
 	}
-	// Past its height the chain is asked first; then expiry by height, and
-	// Destroy, drop the rest.
-	if n, err := ks.ExpireReservations(201); err != nil || n != 0 || len(ks.UndecidedReservations(200)) != 0 || len(ks.UndecidedReservations(201)) != 1 {
-		t.Fatalf("expired without an answer: %d %v", n, err)
-	}
-	for _, id := range ks.Reserved() {
-		if err := ks.Extend(id, 200, false, true); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// Expiry by height, and Destroy, drop the rest.
 	if n, err := ks.ExpireReservations(200); err != nil || n != 0 {
 		t.Fatalf("expired at its height: %d %v", n, err)
 	}

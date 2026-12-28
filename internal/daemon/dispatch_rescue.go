@@ -129,7 +129,17 @@ func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord
 	if err != nil {
 		return txclient.Observation{}, err
 	}
-	msg.OutputConfirmation = d.rescueConfirmation(ctx, rec, receipt)
+	if mayWait, confirm := d.receiptMayWait(ctx, rec); mayWait {
+		// Marked before the receipt leaves, so that a stop in between loses nothing.
+		if d.cfg.AuditMaterial && d.cfg.MaterialRoom != nil {
+			if err := d.cfg.MaterialRoom.MarkReceiptMayWait(rec.TaskID); err != nil {
+				d.cfg.Logger.Warn("audit material room of a self-rescued receipt not marked; it ends at its height", "ticket", rec.TicketHash.String(), "error", err)
+			}
+		}
+		if confirm {
+			msg.OutputConfirmation = d.rescueConfirmation(ctx, rec, receipt)
+		}
+	}
 	payload, err := txclient.MarshalMessage(txclient.MsgSubmitInferReceipt, msg)
 	if err != nil {
 		return txclient.Observation{}, err
@@ -153,20 +163,28 @@ type ReceiptWaitReader interface {
 
 var _ ReceiptWaitReader = (*chainclient.KeeperABCIClient)(nil)
 
-// rescueConfirmation is the dispatching Builder's confirmation that it stored
-// the output, for a receipt that will wait for that Builder's check. It is only
-// an addition: whatever keeps it from being read, the receipt goes out without it.
-func (d *Dispatcher) rescueConfirmation(ctx context.Context, rec layout.DispatchRecord, receipt builderclient.SignedInferReceipt) *txclient.OutputStorageConfirmationMessage {
+// receiptMayWait reports whether the chain may have a self-submitted receipt of
+// this task wait, and whether the receipt carries the output confirmation: only
+// when the task's parameters say that it waits. Unreadable parameters count as
+// a receipt that may wait.
+func (d *Dispatcher) receiptMayWait(ctx context.Context, rec layout.DispatchRecord) (mayWait, confirm bool) {
 	reader, ok := d.cfg.Chain.(ReceiptWaitReader)
-	if !ok || d.cfg.OutputConfirmation == nil {
-		return nil
+	if !ok {
+		return false, false
 	}
 	waits, err := reader.TaskReceiptWaits(ctx, hex.EncodeToString(rec.TaskID[:]))
 	if err != nil {
-		d.cfg.Logger.Warn("receipt self-rescue without the output confirmation: the task's parameters are not readable", "ticket", rec.TicketHash.String(), "error", err)
-		return nil
+		d.cfg.Logger.Warn("receipt self-rescue: the task's parameters are not readable", "ticket", rec.TicketHash.String(), "error", err)
+		return true, false
 	}
-	if !waits {
+	return waits, waits
+}
+
+// rescueConfirmation is the dispatching Builder's confirmation that it stored
+// the output, for a receipt that may wait for that Builder's check. It is only
+// an addition: whatever keeps it from being read, the receipt goes out without it.
+func (d *Dispatcher) rescueConfirmation(ctx context.Context, rec layout.DispatchRecord, receipt builderclient.SignedInferReceipt) *txclient.OutputStorageConfirmationMessage {
+	if d.cfg.OutputConfirmation == nil {
 		return nil
 	}
 	c, err := d.cfg.OutputConfirmation(ctx, rec)

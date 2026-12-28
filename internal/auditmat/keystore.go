@@ -97,11 +97,11 @@ type KeyStore struct {
 type Reservation struct {
 	Bytes         int64  `json:"bytes"`
 	ExpiresHeight uint64 `json:"expires_height"`
-	// ReceiptWaits is set while the order's receipt waits for the recording
-	// Builder's check: it is drawn only after that. ReceiptChecked is set once
-	// the check has been made; the draw follows within the usual blocks.
-	ReceiptWaits   bool `json:"receipt_waits,omitempty"`
-	ReceiptChecked bool `json:"receipt_checked,omitempty"`
+	// ReceiptMayWait is set before this node submits the order's receipt itself
+	// and the chain may have it wait for the recording Builder's check: the
+	// order is drawn only after that. The chain is asked before such a
+	// reservation ends; the others end at their height.
+	ReceiptMayWait bool `json:"receipt_may_wait,omitempty"`
 }
 
 // RAMFSCheck tells whether dir lies on a ramfs mount according to the mount
@@ -822,32 +822,45 @@ func (s *KeyStore) Reservation(taskID [32]byte) (Reservation, bool) {
 	return r, ok
 }
 
-// UndecidedReservations lists the reservations the chain has to be asked about
-// before they are dropped or kept on: those of a waiting receipt, and those past
-// their height whose receipt may be waiting.
-func (s *KeyStore) UndecidedReservations(head uint64) [][32]byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out [][32]byte
-	for id, r := range s.reservations {
-		if r.ReceiptWaits || (head > r.ExpiresHeight && !r.ReceiptChecked) {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-// Extend moves the end of a reservation and records how its receipt stands. A
+// MarkReceiptMayWait records that the receipt of a task may wait on chain. A
 // task without a reservation is left alone.
-func (s *KeyStore) Extend(taskID [32]byte, expiresHeight uint64, waits, checked bool) error {
+func (s *KeyStore) MarkReceiptMayWait(taskID [32]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.reservations[taskID]
 	if !ok {
 		return nil
 	}
-	next := Reservation{Bytes: r.Bytes, ExpiresHeight: expiresHeight, ReceiptWaits: waits, ReceiptChecked: checked}
-	if next == r {
+	return s.updateReservationLocked(taskID, Reservation{Bytes: r.Bytes, ExpiresHeight: r.ExpiresHeight, ReceiptMayWait: true})
+}
+
+// WaitingReservations lists the reservations whose receipt may wait on chain.
+func (s *KeyStore) WaitingReservations() [][32]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out [][32]byte
+	for id, r := range s.reservations {
+		if r.ReceiptMayWait {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Extend moves the end of a reservation; mayWait tells whether its receipt may
+// still wait. A task without a reservation is left alone.
+func (s *KeyStore) Extend(taskID [32]byte, expiresHeight uint64, mayWait bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.reservations[taskID]
+	if !ok {
+		return nil
+	}
+	return s.updateReservationLocked(taskID, Reservation{Bytes: r.Bytes, ExpiresHeight: expiresHeight, ReceiptMayWait: mayWait})
+}
+
+func (s *KeyStore) updateReservationLocked(taskID [32]byte, next Reservation) error {
+	if next == s.reservations[taskID] {
 		return nil
 	}
 	raw, err := json.Marshal(next)
@@ -861,14 +874,14 @@ func (s *KeyStore) Extend(taskID [32]byte, expiresHeight uint64, waits, checked 
 	return nil
 }
 
-// ExpireReservations drops every reservation whose height has passed and whose
-// receipt is known not to wait.
+// ExpireReservations drops the reservations past their height and reports how
+// many, except those whose receipt may wait on chain.
 func (s *KeyStore) ExpireReservations(head uint64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var expired [][32]byte
 	for id, r := range s.reservations {
-		if head > r.ExpiresHeight && r.ReceiptChecked {
+		if head > r.ExpiresHeight && !r.ReceiptMayWait {
 			expired = append(expired, id)
 		}
 	}

@@ -379,7 +379,7 @@ type AuditMaterialPlane struct {
 	watch *auditWatch
 	wake  chan struct{}
 	// roomAsked is when the chain was last asked about a held reservation, by
-	// pass (expireRoom).
+	// pass; only decideWaitingRoom uses it and roomPass.
 	roomAsked map[[32]byte]uint64
 	roomPass  uint64
 

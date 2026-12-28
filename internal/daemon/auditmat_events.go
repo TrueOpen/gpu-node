@@ -257,6 +257,12 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	defer pollTicker.Stop()
 	defer reconcileTicker.Stop()
 	defer p.svc.Wait()
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		p.followWaitingRoom(ctx, reconcile)
+	}()
+	defer func() { <-followed }()
 	p.reconcile(ctx)
 	for {
 		p.drive(ctx)
