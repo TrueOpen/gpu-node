@@ -5,11 +5,13 @@ import datetime
 import email.utils
 import hashlib
 import json
+import re
 import socket
 import ssl
 import time
 import urllib.error
 import urllib.request
+from fractions import Fraction
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -114,8 +116,66 @@ class Chain:
     def env_class(self, operator: str, model_hex: str) -> Dict[str, Any]:
         return self.json(f"{self.rest}/TrueOpen/task/v1/operator_env_class/{operator}?model_id=0x{model_hex}") or {}
 
+    def service_key(self, operator: str) -> str:
+        """The service address the chain has for this operator, or an empty string."""
+        body = self.json(f"{self.rest}/TrueOpen/hub/v1/cortex_node/{operator}")
+        return ((body or {}).get("node") or {}).get("current_service_address", "")
+
+    def terms(self, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """What the chain asks of a new node that serves these rows now. Amounts are in atomic units."""
+        params = (self.json(self.rest + "/TrueOpen/hub/v1/params") or {}).get("params")
+        if not params:
+            raise ChainError("no hub parameters")
+        service, support, least = params["service"], 0, 0
+        floors = {f.get("resource_tier", 0): units(f.get("min_bond")) for f in service.get("worker_bond_floor_by_tier") or []}
+        for r in rows:
+            model = (self.json(f"{self.rest}/TrueOpen/hub/v1/model/0x{r['chain_model_id']}") or {}).get("model")
+            profile = (self.json(f"{self.rest}/TrueOpen/hub/v1/profile/0x{r['chain_model_id']}/{r['profile_version']}") or {}).get("profile")
+            if model is None or profile is None:
+                raise ChainError(f"the chain does not know the model 0x{r['chain_model_id']}, version {r['profile_version']}")
+            support = max(support, int(model.get("support_min_stake") or 0), int(model.get("pending_support_min_stake") or 0))
+            least = max(least, int(profile.get("min_stake") or 0), floors.get(profile.get("resource_tier", 0), 0))
+        # Without a bond only where the chain has switched that on.
+        stakeless = bool((params.get("dispatch_weight") or {}).get("stakeless_admission"))
+        return {"min_bond": least if stakeless else max(least, support, units(service.get("service_bond_min_initial"))), "stakeless": stakeless, "support_min_stake": support,
+                "order_multiple": int(service.get("worker_bond_order_value_multiple") or 0), "epoch_blocks": int(params["epoch"]["epoch_length_blocks"])}
+
+    def material_endpoint_missing(self, operator: str) -> bool:
+        """True where the chain pays only nodes that published their material endpoint, and this one has not."""
+        params = self.json(self.rest + "/TrueOpen/task/v1/params") or {}
+        if not int(find(params, "material_lock_rule") or 0):
+            return False
+        body = self.json(f"{self.rest}/TrueOpen/hub/v1/service_descriptor/PARTICIPANT_TYPE_CORTEX/{operator}") or {}
+        return "SERVICE_ENDPOINT_KIND_WORKER_MATERIAL" not in [e.get("endpoint_kind") for e in (body.get("descriptor") or {}).get("endpoints", [])]
+
+    def gas_price(self, denom: str) -> Fraction:
+        """The node's lowest price for one unit of gas; 0 if it names none."""
+        said = (self.json(self.rest + "/cosmos/base/node/v1beta1/config") or {}).get("minimum_gas_price", "")
+        for part in said.split(","):
+            found = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)" + re.escape(denom), part.strip())
+            if found:
+                return Fraction(found.group(1))
+        return Fraction(0)
+
     def earnings(self, operator: str) -> Dict[str, Any]:
         return (self.json(f"{self.rest}/TrueOpen/hub/v1/earnings/{operator}") or {}).get("earnings", {})
+
+
+def units(amount: Optional[Dict[str, Any]]) -> int:
+    return int((amount or {}).get("atomic_units") or 0)
+
+
+def find(value: Any, key: str) -> Any:
+    """The first value under this name, however deep."""
+    if isinstance(value, dict):
+        if key in value:
+            return value[key]
+        value = list(value.values())
+    for item in value if isinstance(value, list) else []:
+        found = find(item, key)
+        if found is not None:
+            return found
+    return None
 
 
 def parse_time(stamp: str) -> float:

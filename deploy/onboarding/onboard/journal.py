@@ -71,6 +71,10 @@ class Journal:
                 services.unmount(entry["path"])
             elif kind == "tree":
                 shutil.rmtree(entry["path"], ignore_errors=True)
+            elif kind == "shm":
+                from .engine import remove_shared_memory
+                for path in remove_shared_memory(entry["id"], entry["user"]):
+                    say(f"Order material in memory removed: {path}", f"Order material in memory removed: {path}")
             elif kind == "weights":
                 if purge_weights:
                     shutil.rmtree(entry["path"], ignore_errors=True)

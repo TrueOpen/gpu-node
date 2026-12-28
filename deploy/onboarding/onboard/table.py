@@ -1,24 +1,12 @@
-"""The support table (card x model) and the network file."""
+"""Matching cards with models, and the network file."""
 from __future__ import annotations
 
 import json
-import pathlib
 import re
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from .ui import Refused
-
-HERE = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_TABLE = HERE / "support-table.json"
-
-
-def load_table(path: Optional[str] = None) -> Dict[str, Any]:
-    with open(path or DEFAULT_TABLE, encoding="utf-8") as fh:
-        table = json.load(fh)
-    if table.get("format") != 1:
-        raise Refused("支持表格式不认识。", "The support table has an unknown format.")
-    return table
 
 
 def card_for(table: Dict[str, Any], gpu_name: str, vram_mib: int) -> Optional[Dict[str, Any]]:
@@ -34,7 +22,10 @@ def model(table: Dict[str, Any], model_id: str) -> Dict[str, Any]:
     for row in table["models"]:
         if row["id"] == model_id:
             return row
-    raise Refused(f"支持表里没有模型 {model_id}。", f"The support table has no model {model_id}.")
+    known = ", ".join(sorted(m["id"] for m in table["models"])) or "-"
+    unread_zh = "".join("\n   " + r["zh"] for r in table["refused"])
+    unread_en = "".join("\n   " + r["en"] for r in table["refused"])
+    raise Refused(f"No package has a model {model_id}. There are: {known}{unread_en}", f"No package has a model {model_id}. There are: {known}{unread_en}")
 
 
 def rows_for(table: Dict[str, Any], card: Optional[Dict[str, Any]], chain_id: Optional[str] = None) -> List[Dict[str, Any]]:

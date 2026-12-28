@@ -101,6 +101,31 @@ def disk_free_gb(path: str) -> float:
     return shutil.disk_usage(existing_parent(path)).free / 1e9
 
 
+def tree_gb(path: str) -> float:
+    total = 0
+    for base, _, names in os.walk(path):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total / 1e9
+
+
+def disk_total_gb(path: str) -> float:
+    try:
+        return shutil.disk_usage(path).total / 1e9
+    except OSError:
+        return 0.0
+
+
+def swap_on() -> bool:
+    try:
+        return len((ROOT / "proc/swaps").read_text().splitlines()) > 1
+    except OSError:
+        return False
+
+
 def fsync_latency_ms(path: str, count: int = 60, size: int = 4096) -> Dict[str, float]:
     """Latency of small synced writes, the pattern of the node's own store."""
     data, took = os.urandom(size), []

@@ -1,0 +1,192 @@
+"""Model packages: one JSON file per model says everything about it.
+
+The format is that of the public model registry (packages/README.md there).
+This module reads the files and lays them out as rows (card x model) for the
+checks and the install. It knows no model, no engine and no medium: a new model
+is a new file, not a change here.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+from fnmatch import fnmatchcase
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import fetch
+from .ui import Refused
+
+FORMAT = 1
+MAX_BYTES = 4 << 20
+_SLUG = re.compile(r"[a-z0-9]+([._-][a-z0-9]+)*")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+# What the checker of the registry asks for in every state; without them nothing can be decided.
+_NEEDED = ("id", "label", "lifecycle", "components", "engine", "needs", "variants", "cards", "support", "privacy")
+STATES = ("draft", "testnet", "open", "retired")
+
+
+def safe_path(name: str) -> str:
+    """A path of a package or a registration, which must stay inside the folder it is meant for."""
+    if not name or name.startswith("/") or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in name.split("/")):
+        raise Refused(f"Unsafe file path: {name!r}", f"Unsafe file path: {name!r}")
+    return name
+
+
+def parse(name: str, raw: bytes) -> Dict[str, Any]:
+    """One package, or Refused. It checks only what this program relies on; the registry's checker does the rest."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or "format" not in data:
+            raise ValueError("no format")
+    except ValueError:
+        raise Refused(f"{name} is not a model package.", f"{name} is not a model package.") from None
+    if type(data["format"]) is not int or data["format"] != FORMAT:
+        raise Refused(f"{name} has format {data['format']!r}; this installer knows only {FORMAT}. Update the installer.",
+                      f"{name} has format {data['format']!r}; this installer knows only {FORMAT}. Update the installer.")
+    try:
+        missing = [key for key in _NEEDED if data.get(key) is None]
+        if missing:
+            raise ValueError("no " + ", ".join(missing))
+        if data["lifecycle"]["state"] not in STATES:
+            raise ValueError(f"state {data['lifecycle']['state']!r}")
+        for item in [data, *data["variants"], *data["cards"], *data["components"]]:
+            if not _SLUG.fullmatch(item["id"]):
+                raise ValueError(f"id {item['id']!r}")
+        for component in data["components"]:
+            for extra in component["extra_files"]:
+                safe_path(extra["path"])
+            if component["path_prefix"]:
+                safe_path(component["path_prefix"].rstrip("/"))
+        variants, cards = {v["id"] for v in data["variants"]}, {c["id"] for c in data["cards"]}
+        for row in data["support"]:
+            if row["variant"] not in variants or row["card"] is not None and row["card"] not in cards:
+                raise ValueError("a support row names an unknown variant or card")
+            for key in ("chain_model_id", "manifest_sha256", "registry_sha256", "env_class_id"):
+                if row[key] is not None and not _HEX64.fullmatch(row[key]):
+                    raise ValueError(key)
+            for key in ("network", "onboarding", "registered", "calibrated", "profile_version", "registry_entry", "registry_url", "min_price_bid",
+                        "cpu_model", "ask_first_reason", "free_vram_mib"):
+                row[key]
+        for engine in data["engine"]["packages"] or []:
+            if not _HEX64.fullmatch(engine["sha256"]):
+                raise ValueError("engine package sha256")
+            for key in ("version", "url", "published_on", "env_class_ids", "chain_model_ids", "withdrawn"):
+                engine[key]
+        for key in ("driver_min", "ram_gb", "disk_gb", "arch"):
+            data["needs"][key]
+        data["engine"]["name"], data["engine"]["connection"], data["privacy"]["telemetry_env"], data["self_test"]
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        raise Refused(f"{name} is incomplete or malformed: {err}", f"{name} is incomplete or malformed: {err}") from None
+    return data
+
+
+class Catalog:
+    """The packages at hand. `table` has the rows the checks use; `refused` what could not be read, and why."""
+
+    def __init__(self) -> None:
+        self.table: Dict[str, Any] = {"cards": [], "models": [], "support": [], "packages": {}, "refused": []}
+
+    def add(self, name: str, raw: bytes, base: str = "") -> None:
+        """A file that cannot be used is noted, not fatal: it must not block the other models."""
+        try:
+            self._add(name, parse(name, raw), base)
+        except Refused as err:
+            self.table["refused"].append({"file": name, "zh": err.zh, "en": err.en})
+
+    def _add(self, name: str, data: Dict[str, Any], base: str) -> None:
+        table = self.table
+        cards = {c["id"]: c for c in table["cards"]}
+        if data["id"] in table["packages"] or {v["id"] for v in data["variants"]} & {m["id"] for m in table["models"]}:
+            raise Refused(f"{name}: another file already has a model of this name.", f"{name}: another file already has a model of this name.")
+        for card in data["cards"]:
+            if card["id"] in cards and (cards[card["id"]]["gpu_name"], cards[card["id"]]["vram_mib"]) != (card["gpu_name"], card["vram_mib"]):
+                raise Refused(f"{name}: card {card['id']} is described differently in another file.", f"{name}: card {card['id']} is described differently in another file.")
+        table["packages"][data["id"]] = {"data": data, "base": base}
+        table["cards"] += [c for c in data["cards"] if c["id"] not in cards]
+        for v in data["variants"]:
+            # Labels are English in the registry; model names read the same in both languages.
+            table["models"].append({"id": v["id"], "package": data["id"], "state": data["lifecycle"]["state"], "label": {"zh": v["label"], "en": v["label"]},
+                                    "profile_kind": v["profile_kind"], "max_opening_bytes": v["max_opening_bytes"], "needs": data["needs"]})
+        newest: Dict[Tuple[Any, ...], int] = {}
+        for r in data["support"]:
+            key = (r["card"], r["variant"], r["network"], r["cpu_model"])
+            newest[key] = max(newest.get(key, 0), r["profile_version"] or 0)
+        for r in data["support"]:
+            # Rows that differ only in the profile version: the highest is the current one.
+            if r["profile_version"] == newest[(r["card"], r["variant"], r["network"], r["cpu_model"])]:
+                table["support"].append({"model": r["variant"], "package": data["id"], **{k: v for k, v in r.items() if k != "variant"}})
+
+
+def load(folder: str = "", sources: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+    """The packages of a folder, or those named by address and SHA-256."""
+    catalog = Catalog()
+    if folder:
+        path = pathlib.Path(folder)
+        if not path.is_dir():
+            raise Refused(f"--packages is not a folder: {folder}", f"--packages is not a folder: {folder}")
+        for file in sorted(path.glob("*.json")):
+            catalog.add(file.name, file.read_bytes(), str(path.absolute().parent))
+    for source in [] if folder else sources or []:
+        name = source.get("url", "").rsplit("/", 1)[-1]
+        try:
+            catalog.add(name, fetch.small(source, name, MAX_BYTES))
+        except Refused as err:
+            catalog.table["refused"].append({"file": name, "zh": err.zh, "en": err.en})
+    if not catalog.table["packages"] and not catalog.table["refused"]:
+        raise Refused("No model package given. Name them in the network file (packages, with url and sha256), or give a folder of them with --packages.",
+                      "No model package given. Name them in the network file (packages, with url and sha256), or give a folder of them with --packages.")
+    return catalog.table
+
+
+def engine_package(table: Dict[str, Any], row: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str, str]:
+    """The newest engine package made for this row that is not withdrawn; without one, why (Chinese, English)."""
+    engine = table["packages"][row["package"]]["data"]["engine"]
+    key, value = ("env_class_ids", row["env_class_id"]) if row["env_class_id"] else ("chain_model_ids", row["chain_model_id"])
+    made = [p for p in engine["packages"] or [] if value in (p[key] or [])]
+    good = [p for p in made if p["withdrawn"] is None]
+    if good:
+        # The list is in order of publication; for the same day the later entry is the newer one.
+        return max(enumerate(good), key=lambda item: (item[1]["published_on"], item[0]))[1], "", ""
+    if made:
+        last = made[-1]
+        return None, (f"Engine package {last['version']} was withdrawn on {last['withdrawn']['on']}: {last['withdrawn']['reason']}. No other version can be used."), (
+            f"Engine package {last['version']} was withdrawn on {last['withdrawn']['on']}: {last['withdrawn']['reason']}. No other version can be used.")
+    return None, "No engine package for this model is published yet, so nobody can install it now.", "No engine package for this model is published yet, so nobody can install it now."
+
+
+def weight_items(table: Dict[str, Any], row: Dict[str, Any], entry: Dict[str, Any]) -> List[fetch.Item]:
+    """The files the registration pins (path, size, hash) and the extra ones of the package, each with its repository."""
+    if "weights" in entry:
+        rows = [(w["file"], w["bytes"], w["sha256"]) for w in entry["weights"].values()]
+    else:
+        rows = [(path, size, sha) for path, (size, sha) in entry["files"].items()]
+    components, items = table["packages"][row["package"]]["data"]["components"], []
+    for path, size, sha in rows:
+        owners = [c for c in components if any(fnmatchcase(path, p) for p in c["registered_files"])]
+        if len(owners) != 1:
+            raise Refused(f"The package names no single source for the registered file {path}.", f"The package names no single source for the registered file {path}.")
+        c = owners[0]
+        items.append(fetch.Item(c["repo"], c["revision"], c["path_prefix"] + path, safe_path(path), size, sha))
+    for c in components:
+        for extra in c["extra_files"]:
+            items.append(fetch.Item(c["repo"], c["revision"], c["path_prefix"] + extra["path"], "extra/" + c["repo"].split("/")[1] + "/" + extra["path"], None, extra["sha256"]))
+    return items
+
+
+def registered_card(registry: Dict[str, Any]) -> Tuple[Optional[int], Optional[List[int]]]:
+    """(exact card memory in MiB, range) as registered; None where the registration does not say."""
+    env = registry.get("env_class", {})
+    span = (env.get("hardware") or {}).get("total_vram_mib_range")
+    # memory_total_mib is nvidia-smi's number and is compared as it is. Other registrations record what the
+    # framework saw (total_memory_mib), which is always less, so that one says nothing about nvidia-smi's.
+    exact = (env.get("gpu") or {}).get("memory_total_mib")
+    return exact if type(exact) is int else None, span if isinstance(span, list) and len(span) == 2 else None
+
+
+def save(table: Dict[str, Any], package: str, folder: str) -> None:
+    """Keeps the package an install used, for the later checks of that node."""
+    os.makedirs(folder, exist_ok=True)
+    for old in pathlib.Path(folder).glob("*.json"):
+        old.unlink()
+    pathlib.Path(folder, package + ".json").write_text(json.dumps(table["packages"][package]["data"], ensure_ascii=False, indent=1) + "\n")

@@ -11,9 +11,5 @@
   "cortexd": {"url": "", "sha256": ""},
   "cortexctl": {"url": "", "sha256": ""}
  },
- "engines": {
-  "image": {"url": "", "sha256": ""},
-  "speech": {"url": "", "sha256": ""},
-  "video": {"url": "", "sha256": ""}
- }
+ "packages": []
 }

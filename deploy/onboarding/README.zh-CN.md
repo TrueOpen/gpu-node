@@ -1,5 +1,7 @@
 # 安装和体检 GPU 节点
 
+> This translation describes an earlier version of the installer. [README.md](README.md) is the current one.
+
 检查机器 → 安装 → 你自己签名登记 → 启动。
 
 ```

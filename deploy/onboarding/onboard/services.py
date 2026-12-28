@@ -11,13 +11,14 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 from . import hostinfo
 from .ui import Refused, say
 
 UNIT_DIR = "/etc/systemd/system"
 STOP_WAIT_S = 90
+BASE_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
 
 def load(root: str) -> Dict[str, Any]:
@@ -50,6 +51,8 @@ def unit_text(cfg: Dict[str, Any], svc: Dict[str, Any]) -> str:
     prefix = f"trueopen-{cfg['instance']}-"
     after = " ".join([prefix + "ram.service"] + [prefix + a + ".service" for a in svc["after"]])
     env = "\n".join("Environment=" + _systemd_quote(f"{k}={v}") for k, v in sorted(svc["env"].items()))
+    codes = " ".join(str(c) for c in svc.get("final_exits", []))
+    final = f"RestartPreventExitStatus={codes}\n" if codes else ""
     writable = " ".join(_systemd_quote(p) for p in svc["writable"])
     return f"""[Unit]
 Description=TrueOpen GPU node ({cfg['instance']}): {svc['name']}
@@ -65,7 +68,7 @@ ExecStart={' '.join(_systemd_quote(a) for a in svc['argv'])}
 {env}
 Restart=always
 RestartSec=5
-TimeoutStopSec={STOP_WAIT_S}
+{final}TimeoutStopSec={STOP_WAIT_S}
 LimitNOFILE=65536
 NoNewPrivileges=true
 PrivateTmp=true
@@ -110,6 +113,9 @@ class Systemd:
         return out.strip()
 
     def install(self, journal: Any) -> None:
+        for entry in list(journal.entries):
+            if entry["kind"] == "unit" and entry["name"] not in self.units():
+                self.remove(entry["name"])  # an earlier install with another engine needed it
         for name, body in self.units().items():
             journal.add("unit", name=name)
             journal.write(f"{UNIT_DIR}/{name}", body)
@@ -220,6 +226,7 @@ def supervise(cfg: Dict[str, Any]) -> int:
     delay = {s["name"]: 1.0 for s in cfg["services"]}
     due = {s["name"]: 0.0 for s in cfg["services"]}
     began: Dict[str, float] = {}
+    given_up: Set[str] = set()
 
     def spawn(svc: Dict[str, Any]) -> None:
         name = svc["name"]
@@ -227,7 +234,7 @@ def supervise(cfg: Dict[str, Any]) -> int:
             print(f"{time.strftime('%FT%T')} start {name}: {shlex.join(svc['argv'][:3])}", flush=True)
             procs[name] = subprocess.Popen(svc["argv"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=root, start_new_session=True,
                                            user=user.pw_uid, group=user.pw_gid, extra_groups=[],
-                                           env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": os.path.join(root, "data"), "LANG": "C.UTF-8", **svc["env"]})
+                                           env={**BASE_ENV, "HOME": os.path.join(root, "data"), **svc["env"]})
         began[name] = time.time()
 
     while not stopping:
@@ -239,10 +246,17 @@ def supervise(cfg: Dict[str, Any]) -> int:
                     delay[name] = 1.0
                 state[name] = "active"
                 continue
-            if proc is not None:
+            if proc is not None and proc.returncode in svc.get("final_exits", []):
+                print(f"{time.strftime('%FT%T')} {name} exited with {proc.returncode}: trying again cannot help, so it stays stopped", flush=True)
+                procs.pop(name)
+                given_up.add(name)
+            elif proc is not None:
                 print(f"{time.strftime('%FT%T')} {name} exited with {proc.returncode}, again in {delay[name]:.0f} s", flush=True)
                 due[name], delay[name] = time.time() + delay[name], min(60.0, delay[name] * 2)
                 procs.pop(name)
+            if name in given_up:
+                state[name] = "failed"
+                continue
             if time.time() >= due[name]:
                 try:
                     spawn(svc)

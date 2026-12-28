@@ -10,7 +10,8 @@ Files only: nothing here is published on a platform.
 For both:
 
 - choose an on-demand machine, not an interruptible one. Power lost while an order is being audited can cost half of the bond;
-- choose the exact card from `../support-table.json` ("Server Edition" is part of the name);
+- choose the exact card that `../node.sh models` shows ("Server Edition" is part of the name), and a machine or container that sees only that one;
+- give a container a large `--shm-size`: engines keep the material of open orders in `/dev/shm`;
 - map one TCP port to 18464 and pass the outside address and port;
 - the operator's private key is never needed on the machine. Do not put it in a template variable.
 

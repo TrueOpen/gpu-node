@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import io
 import json
 import os
 import pathlib
@@ -19,6 +20,10 @@ AGENT = {"User-Agent": "gpu-node-onboarding"}
 CHUNK = 1 << 20
 ATTEMPTS = 6
 PROGRESS_S = 15.0
+
+
+class TooLarge(Refused):
+    """A file that is too large to be looked at before the install."""
 
 
 class Item(NamedTuple):
@@ -103,37 +108,53 @@ def download(url: str, dest: str, sha256: str, label: str = "") -> bool:
                   f"Download failed: {label} ({last}). Try another network, or a mirror in HF_ENDPOINT; the part already fetched is reused.")
 
 
+def is_remote(url: str, label: str) -> bool:
+    if "://" not in url:
+        return False
+    if not url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        raise Refused(f"The address of {label} must be https.", f"The address of {label} must be https.")
+    return True
+
+
+def small(source: Dict[str, str], label: str, limit: int) -> bytes:
+    """A small file in memory, checked, for the checks before anything is changed. source as for fetch_or_copy."""
+    url, sha256 = source.get("url", ""), source.get("sha256", "")
+    raw, last = b"", ""
+    for attempt in range(ATTEMPTS - 3 if is_remote(url, label) else 1):
+        try:
+            if "://" in url:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=30) as resp:
+                    raw = resp.read(limit + 1)
+            else:
+                with open(url, "rb") as fh:
+                    raw = fh.read(limit + 1)
+            break
+        except (OSError, ValueError) as err:
+            last = str(err)
+            if attempt + 1 < ATTEMPTS - 3 and "://" in url:
+                time.sleep(2 ** attempt)
+    else:
+        raise Refused(f"Cannot read {label}: {last}", f"Cannot read {label}: {last}")
+    if len(raw) > limit:
+        raise TooLarge(f"{label} is larger than {limit >> 20} MiB.", f"{label} is larger than {limit >> 20} MiB.")
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise Refused(f"The hash of {label} is not the stated one; it was not used.", f"The hash of {label} is not the stated one; it was not used.")
+    return raw
+
+
 def fetch_or_copy(source: Dict[str, str], dest: str, label: str) -> None:
     """source is {"url", "sha256"}; a url may also be a local path."""
     url = source["url"]
-    if "://" in url:
-        if not url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
-            raise Refused(f"{label} 的下载地址必须是 https。", f"The address of {label} must be https.")
+    if is_remote(url, label):
         download(url, dest, source["sha256"], label)
         return
     if not os.path.isfile(url):
         raise Refused(f"找不到 {label}：{url}", f"{label} not found: {url}")
     if sha256_file(url) != source["sha256"]:
-        raise Refused(f"{label} 的哈希和网络文件不一致。", f"The hash of {label} differs from the network file.")
+        raise Refused(f"The hash of {label} is not the stated one.", f"The hash of {label} is not the stated one.")
     pathlib.Path(dest).parent.mkdir(parents=True, exist_ok=True)
     if not os.path.exists(dest) or sha256_file(dest) != source["sha256"]:
         shutil.copyfile(url, dest)
-
-
-def weight_items(model: Dict[str, Any], entry: Dict[str, Any]) -> List[Item]:
-    """The files the registration pins (path, size, hash) and where each comes from."""
-    src, items = model["weights"], []
-    other = src.get("other_repo")
-    if "weights" in entry:
-        rows = [(w["file"], w["bytes"], w["sha256"]) for w in entry["weights"].values()]
-    else:
-        rows = [(path, size, sha) for path, (size, sha) in entry["files"].items()]
-    for path, size, sha in rows:
-        origin = other if other and path.endswith(tuple(other["suffixes"])) else src
-        items.append(Item(origin["repo"], origin["revision"], src.get("path_prefix", "") + path, path, size, sha))
-    for repo, revision, path, sha in src.get("extra", []):
-        items.append(Item(repo, revision, path, "extra/" + repo.split("/")[1] + "/" + path, None, sha))
-    return items
 
 
 def hf_url(item: Item, path: Optional[str] = None) -> str:
@@ -162,6 +183,67 @@ def fetch_weights(items: List[Item], folder: str) -> None:
             download(hf_url(item, find_moved(item)), dest, item.sha256, label)
 
 
+# What an engine may ask of the machine, in engine.json at the top of its package. All are optional.
+DECLARABLE = {"format": int, "one_card_visible": bool, "shm_min_gb": int, "swap_off": bool}
+
+
+def read_declaration(raw: Optional[bytes]) -> Dict[str, Any]:
+    """An engine's own demands. One this installer does not know is refused rather than passed over."""
+    if raw is None:
+        return {}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        unknown = sorted(set(data) - set(DECLARABLE))
+        if data.get("format") != 1 or unknown:
+            raise Refused(f"This installer does not know what the engine package asks for (engine.json): {', '.join(unknown) or 'format'}. Update the installer.",
+                          f"This installer does not know what the engine package asks for (engine.json): {', '.join(unknown) or 'format'}. Update the installer.")
+        if any(type(data[key]) is not DECLARABLE[key] for key in data):
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise Refused("engine.json in the engine package is malformed.", "engine.json in the engine package is malformed.") from None
+    return data
+
+
+def mark(folder: str, name: str) -> str:
+    """The hash of the engine package that .package (unpacked) or .installed (finished) in this folder names."""
+    try:
+        return pathlib.Path(folder, name).read_text().strip()
+    except OSError:
+        return ""
+
+
+def unpacked(folder: str, sha256: str) -> Optional[Dict[str, Any]]:
+    """What the engine in this folder asks of the machine, if it is this package; otherwise None."""
+    if mark(folder, ".package") != sha256:
+        return None
+    path = pathlib.Path(folder, "engine.json")
+    return read_declaration(path.read_bytes() if path.exists() else None)
+
+
+def _declared(tar: tarfile.TarFile) -> Dict[str, Any]:
+    for member in tar:
+        if member.isfile() and member.name in ("engine.json", "./engine.json") and member.size < CHUNK:
+            return read_declaration(tar.extractfile(member).read())  # type: ignore[union-attr]
+    return {}
+
+
+def declaration(raw: bytes) -> Dict[str, Any]:
+    """engine.json out of a package that has not been unpacked."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+            return _declared(tar)
+    except (tarfile.TarError, EOFError, OSError):
+        raise Refused("The engine package is not a complete tar.gz.", "The engine package is not a complete tar.gz.") from None
+
+
+def declaration_of(path: str) -> Dict[str, Any]:
+    try:
+        with tarfile.open(path, "r:gz") as tar:
+            return _declared(tar)
+    except (tarfile.TarError, EOFError, OSError):
+        raise Refused("The engine package is not a complete tar.gz.", "The engine package is not a complete tar.gz.") from None
+
+
 def unpack(archive: str, folder: str) -> None:
     """Extracts a tar.gz, refusing entries that would leave the folder."""
     os.makedirs(folder, exist_ok=True)
@@ -174,4 +256,12 @@ def unpack(archive: str, folder: str) -> None:
             inside = all(p == base or p.startswith(base + os.sep) for p in (target, link))
             if not inside or not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
                 raise Refused(f"安装包里有越界的文件：{member.name}", f"The package holds an unsafe entry: {member.name}")
+            # Whoever built the archive, on this machine its files are root's and nobody else can change them.
+            member.uid = member.gid = 0
+            member.uname = member.gname = ""
+            member.mode = (member.mode or 0o644) & 0o755
+        # The checks above are ours; the default of newer Python versions refuses some harmless links.
+        trusted = getattr(tarfile, "fully_trusted_filter", None)
+        if trusted is not None:
+            tar.extraction_filter = trusted
         tar.extractall(base)
