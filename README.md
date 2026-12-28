@@ -920,14 +920,21 @@ Upgrade in this order:
    - `uri`: `audit_material.key_service_endpoint`. It must be `https`, and
      Verifiers must be able to reach it from the public internet: a host
      with only loopback or private addresses does not count as published.
+   - `protocol_version`: `v2`. It says that this node keeps the material of
+     orders that were not sampled (below). A node that serves image, video or
+     speech orders without a disk copy does not, and publishes `v1`; the log
+     line below names the right one.
    - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
      (SubjectPublicKeyInfo).
-4. Governance sets `material_lock_rule` to 1.
+4. When every node publishes `v2`, governance sets `material_lock_rule` to 1 and
+   the `recheck_*` and `must_audit_*` parameters in one proposal. The chain does
+   not accept one without the others.
 
 The node compares the published endpoint with the one it serves at startup and
 every five minutes. When they differ it logs `material endpoint: publish it`
-with the three values to publish. Under `material_lock_rule` 1 it also takes no
-new orders until they match.
+with the values to publish. Under `material_lock_rule` 1 it also takes no
+new orders until they match; a different `protocol_version` alone stops them only
+while `recheck_unpaid_orders` is not 0.
 
 `audit_material.lifecycle_cap_blocks` must be at least 194,475 (default
 195,000); the node does not start with less.
@@ -946,6 +953,22 @@ Keep the node online until its sampled tasks have concluded. A sampled task
 whose material could not be verified is refunded to the user and not paid. A
 node that is offline for a long time can lose all its unpaid income from that
 period. Its stake is not touched for this.
+
+#### Material of orders that were not sampled
+
+The chain can audit an order after its draw, until the order is paid (chain
+parameter `recheck_unpaid_orders`; 0 never does it). The node keeps the material
+until the chain says that it is no longer needed:
+
+- Text orders: `cortexctl evidence cleanup` leaves the evidence of such an order.
+- Image, video and speech orders: the bundle is encrypted and written to
+  `<disk_copy_dir>/parked`, and then the staged files are released. This needs
+  the disk copy described below. Without it the node logs an alarm, and such an
+  order is refunded to the user if it is audited. If the write fails, or less
+  than `audit_material.min_free_disk_bytes` (default 20 GiB) would stay free, the
+  staged files stay and the node takes no new orders until a write succeeds.
+  Plan the disk for all orders of the time between two payments. Two nodes must
+  not share one `disk_copy_dir`.
 
 #### Material that survives a reboot
 

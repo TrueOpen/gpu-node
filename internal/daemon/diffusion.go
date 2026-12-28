@@ -102,6 +102,9 @@ type DiffusionWorker struct {
 	// materialRoom, when the V1 audit material plane is on, is narrowed to
 	// a delivered task's material size (C4 N5).
 	materialRoom atomic.Pointer[AuditMaterialRoom]
+	// keepMaterial, when that plane is on, keeps the material of an order that was
+	// not sampled for an audit that can still come (AuditMaterialPlane.keepUnsampled).
+	keepMaterial atomic.Pointer[func(context.Context, [32]byte) error]
 
 	// mm7Mu guards mm7Cache (bounded single-copy RAM cache), mm7KnownTasks
 	// (on-disk task record index rebuilt on restart), and mm7Ready (latest

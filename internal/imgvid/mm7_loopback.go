@@ -79,6 +79,9 @@ var (
 	ErrMM7RedirectRefused = errors.New("mm7 loopback client refuses HTTP redirects")
 	// ErrMM7SecretInvalid refuses an empty or short loopback shared secret.
 	ErrMM7SecretInvalid = errors.New("mm7 loopback shared secret must be at least 16 characters")
+	// ErrMM7StageMismatch marks a staged file that is not the one the order
+	// recorded: asking again does not bring that one back.
+	ErrMM7StageMismatch = errors.New("mm7 stage holds another file than the recorded one")
 	// ErrMM7ContentPolicyRefused marks an HTTP 451 content safety policy refusal
 	// from the local worker so TaskRunner halts immediately without retrying (中-2).
 	ErrMM7ContentPolicyRefused = errors.New("mm7 content policy refused (HTTP 451)")
@@ -1732,7 +1735,7 @@ func (c *MM7LoopbackClient) ReadStage(ctx context.Context, orderID string, expec
 	if hdrHex := strings.ToLower(strings.TrimSpace(hdr.Get(HeaderMM7CommitmentSHA256))); hdrHex != "" {
 		hdrHash, hErr := hash32(hdrHex)
 		if hErr != nil || hdrHash != expectedSHA256 {
-			return nil, fmt.Errorf("mm7 stage header %s=%q does not match expected %x", HeaderMM7CommitmentSHA256, hdrHex, expectedSHA256)
+			return nil, fmt.Errorf("%w: header %s=%q does not match expected %x", ErrMM7StageMismatch, HeaderMM7CommitmentSHA256, hdrHex, expectedSHA256)
 		}
 	}
 	if bytesHdr := strings.TrimSpace(hdr.Get(HeaderMM7CommitmentBytes)); bytesHdr != "" {
@@ -1742,7 +1745,7 @@ func (c *MM7LoopbackClient) ReadStage(ctx context.Context, orderID string, expec
 		}
 	}
 	if got := sha256.Sum256(body); got != expectedSHA256 {
-		return nil, fmt.Errorf("mm7 staged commitment body hashes to %x, expected %x", got, expectedSHA256)
+		return nil, fmt.Errorf("%w: mm7 staged commitment body hashes to %x, expected %x", ErrMM7StageMismatch, got, expectedSHA256)
 	}
 	return body, nil
 }
@@ -1946,19 +1949,19 @@ func (c *MM7LoopbackClient) ReadStageBundle(
 			clear(input)
 			clear(output)
 			clear(opening)
-			return nil, nil, nil, fmt.Errorf("mm7 stage bundle input hashes to %x, expected %x", inSum, wantInputHash)
+			return nil, nil, nil, fmt.Errorf("%w: mm7 stage bundle input hashes to %x, expected %x", ErrMM7StageMismatch, inSum, wantInputHash)
 		}
 		if outSum != wantOutputHash {
 			clear(input)
 			clear(output)
 			clear(opening)
-			return nil, nil, nil, fmt.Errorf("mm7 stage bundle output hashes to %x, expected %x", outSum, wantOutputHash)
+			return nil, nil, nil, fmt.Errorf("%w: mm7 stage bundle output hashes to %x, expected %x", ErrMM7StageMismatch, outSum, wantOutputHash)
 		}
 		if openSum != wantOpeningHash {
 			clear(input)
 			clear(output)
 			clear(opening)
-			return nil, nil, nil, fmt.Errorf("mm7 stage bundle opening hashes to %x, expected %x", openSum, wantOpeningHash)
+			return nil, nil, nil, fmt.Errorf("%w: mm7 stage bundle opening hashes to %x, expected %x", ErrMM7StageMismatch, openSum, wantOpeningHash)
 		}
 		return input, output, opening, nil
 	}
@@ -1982,19 +1985,19 @@ func (c *MM7LoopbackClient) ReadStageBundle(
 		clear(input)
 		clear(output)
 		clear(opening)
-		return nil, nil, nil, fmt.Errorf("mm7 stage bundle input hashes to %x, expected %x", got, wantInputHash)
+		return nil, nil, nil, fmt.Errorf("%w: mm7 stage bundle input hashes to %x, expected %x", ErrMM7StageMismatch, got, wantInputHash)
 	}
 	if got := sha256.Sum256(output); got != wantOutputHash {
 		clear(input)
 		clear(output)
 		clear(opening)
-		return nil, nil, nil, fmt.Errorf("mm7 stage bundle output hashes to %x, expected %x", got, wantOutputHash)
+		return nil, nil, nil, fmt.Errorf("%w: mm7 stage bundle output hashes to %x, expected %x", ErrMM7StageMismatch, got, wantOutputHash)
 	}
 	if got := sha256.Sum256(opening); got != wantOpeningHash {
 		clear(input)
 		clear(output)
 		clear(opening)
-		return nil, nil, nil, fmt.Errorf("mm7 stage bundle opening hashes to %x, expected %x", got, wantOpeningHash)
+		return nil, nil, nil, fmt.Errorf("%w: mm7 stage bundle opening hashes to %x, expected %x", ErrMM7StageMismatch, got, wantOpeningHash)
 	}
 	return input, output, opening, nil
 }

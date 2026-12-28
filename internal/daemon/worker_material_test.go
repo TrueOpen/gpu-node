@@ -16,6 +16,7 @@ import (
 
 	"github.com/TrueOpen/cortex/internal/auditmat"
 	"github.com/TrueOpen/cortex/internal/chainclient"
+	"github.com/TrueOpen/cortex/internal/imgvid"
 	"github.com/TrueOpen/cortex/internal/nodewire"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 	cortexv1 "github.com/TrueOpen/cortex/proto/cortex/v1"
@@ -24,6 +25,7 @@ import (
 
 // describedKeeper is v1Keeper with a service descriptor for every operator.
 type describedKeeper struct {
+	oldVersion bool
 	v1Keeper
 	descriptor chainclient.ServiceDescriptorSnapshot
 	err        error
@@ -33,9 +35,16 @@ func (k *describedKeeper) ServiceDescriptor(context.Context, string, string, uin
 	return k.descriptor, k.err
 }
 
+func (k *describedKeeper) version() string {
+	if k.oldVersion {
+		return "v1"
+	}
+	return materialProtocolV2
+}
+
 func (k *describedKeeper) publish(t *testing.T, uri string, pin *[32]byte) {
 	t.Helper()
-	ep := chainclient.ServiceEndpointSnapshot{Kind: chainclient.EndpointKindWorkerMaterial, URI: uri, ProtocolVersion: "v1"}
+	ep := chainclient.ServiceEndpointSnapshot{Kind: chainclient.EndpointKindWorkerMaterial, URI: uri, ProtocolVersion: k.version()}
 	if pin != nil {
 		ep.TLSPubkeyHash = chainclient.NewOptionalHash32(chainclient.HexHash(*pin))
 	}
@@ -165,9 +174,19 @@ func TestPublishedMaterialEndpointIsCompared(t *testing.T) {
 	other := sha256.Sum256(nil)
 	keeper.publish(t, p.cfg.KeyEndpoint, &other)
 	check("not this node's certificate")
+	keeper.oldVersion = true
 	keeper.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
 	check("cannot reach 127.0.0.1")
 	p.cfg.AllowPrivateHosts = true
+	check("protocol_version")
+	keeper.oldVersion = false
+	keeper.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
+	check("")
+	// Image orders without a disk copy: the node does not claim to keep them.
+	p.cfg.Diffusion = &DiffusionWorker{cfg: DiffusionWorkerConfig{MM7Loopback: &imgvid.MM7LoopbackClient{}}}
+	check("protocol_version")
+	keeper.oldVersion = true
+	keeper.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
 	check("")
 }
 
@@ -182,11 +201,13 @@ func TestOnlyAPublicHostIsPubliclyDialable(t *testing.T) {
 
 type ruledKeeper struct {
 	describedKeeper
-	rule    uint32
-	ruleErr error
+	rule, recheck uint32
+	ruleErr       error
 }
 
-func (k *ruledKeeper) MaterialLockRule(context.Context) (uint32, error) { return k.rule, k.ruleErr }
+func (k *ruledKeeper) MaterialRules(context.Context) (uint32, uint32, error) {
+	return k.rule, k.recheck, k.ruleErr
+}
 
 // Under rule 1 a Worker whose endpoint is missing takes no new orders; a chain
 // that cannot be read neither stops nor starts them.
@@ -211,4 +232,11 @@ func TestUnpublishedMaterialEndpointStopsNewOrders(t *testing.T) {
 	k.err = nil
 	k.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
 	check("published", false)
+	k.oldVersion = true
+	k.publish(t, p.cfg.KeyEndpoint, &p.tls.SPKISHA256)
+	check("another version, no rechecks", false)
+	k.recheck = 5
+	check("another version", true)
+	k.recheck = 0
+	check("rechecks off again", false)
 }
