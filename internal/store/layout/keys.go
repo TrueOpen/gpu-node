@@ -13,6 +13,7 @@ const (
 	verifyPrefix          = "verify/"
 	taskIDInferPrefix     = "task-id/infer/"
 	taskIDVerifyPrefix    = "task-id/verify/"
+	taskIDEvidencePrefix  = "task-id/evidence/"
 	deliveryPrefix        = "delivery/"
 	evidencePrefix        = "evidence/"
 	challengePrefix       = "challenge/"
@@ -49,6 +50,12 @@ func TaskIDInferKey(taskID string) []byte {
 // TaskIDVerifyKey returns the task-id/verify/<taskID> key.
 func TaskIDVerifyKey(taskID string) []byte {
 	return []byte(taskIDVerifyPrefix + taskID)
+}
+
+// TaskIDEvidenceKey returns the task-id/evidence/<taskID> key, kept for the tasks
+// whose evidence record has Worked set.
+func TaskIDEvidenceKey(taskID string) []byte {
+	return []byte(taskIDEvidencePrefix + taskID)
 }
 
 // EvidenceKey returns the evidence/ key: evidence/<taskHash:32>

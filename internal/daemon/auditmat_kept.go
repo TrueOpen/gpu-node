@@ -1,0 +1,253 @@
+package daemon
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/TrueOpen/cortex/internal/auditmat"
+	"github.com/TrueOpen/cortex/internal/chainclient"
+	"github.com/TrueOpen/cortex/internal/store/layout"
+	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
+)
+
+// The material of an order that is not sampled is kept until the chain says that no
+// audit can ask for it any more (V1AuditMaterialViewV1.recheck_possible): the staged
+// files of an image, video or speech order are parked on disk, sealed
+// (auditmat/parked.go); the evidence files of a text order stay where they are, and
+// the evidence cleanup asks AuditMaterialNeeded first.
+
+const (
+	parkedSweepEvery = 5 * time.Minute
+	// parkedAskEvery is how often the chain is asked about one bundle it still needs,
+	// parkedPerPass how many are asked about at a time.
+	parkedAskEvery      = time.Hour
+	parkedPerPass       = 1000
+	parkedErrorsPerPass = 5
+	noDiskWarnEvery     = time.Hour
+	// notKeptHold is how long one failure to keep material stops new orders; the
+	// order is tried again on every pass of the diffusion worker.
+	notKeptHold = 10 * time.Minute
+)
+
+// keepUnsampled keeps the material of an order the chain did not sample. An error
+// says that it is not kept yet and its sources must stay: it is tried again. Only a
+// bundle that cannot be written stops new orders.
+func (p *AuditMaterialPlane) keepUnsampled(ctx context.Context, id [32]byte) error {
+	err := p.svc.Park(withUnsampled(ctx), auditmat.TaskRef{TaskID: id, Builder: p.dispatchBuilder(ctx, id)})
+	task := hex.EncodeToString(id[:])
+	switch {
+	case err == nil:
+		p.notKeptAt.Store(0)
+		return nil
+	case errors.Is(err, auditmat.ErrNoDiskCopy) && !p.diskConfigured():
+		p.noDiskMu.Lock()
+		defer p.noDiskMu.Unlock()
+		if time.Since(p.noDiskWarned) >= noDiskWarnEvery {
+			p.noDiskWarned = time.Now()
+			p.log.Error("ALARM: the material of orders that were not sampled is not kept: the chain can still audit them until they are paid, and refunds one without material; set audit_material.disk_key_file",
+				"task", task)
+		}
+		return nil
+	case errors.Is(err, auditmat.ErrUnsupportedProfile), errors.Is(err, auditmat.ErrSourceLost):
+		p.log.Error("ALARM: the audit material of an order that was not sampled is lost: the order is refunded if the chain audits it", "task", task, "error", err)
+		return nil
+	case errors.Is(err, auditmat.ErrNotParked), errors.Is(err, auditmat.ErrNoDiskCopy):
+		if !p.materialNotKept(p.notKeptAt.Swap(time.Now().UnixNano())) {
+			p.log.Error("ALARM: no new orders are taken: the audit material of an order that was not sampled cannot be kept on disk", "task", task, "error", err)
+		}
+	}
+	return fmt.Errorf("keep the audit material of an order that was not sampled: %w", err)
+}
+
+// diskConfigured reports a node that is meant to keep material on disk.
+func (p *AuditMaterialPlane) diskConfigured() bool {
+	return p.cfg.DiskDir != "" && p.cfg.DiskSecret != nil
+}
+
+// materialNotKept reports whether a failure at the given time still stops new orders.
+func (*AuditMaterialPlane) materialNotKept(at int64) bool {
+	return at != 0 && time.Since(time.Unix(0, at)) < notKeptHold
+}
+
+// keepsUnsampled reports whether this node keeps the material of every order it takes
+// for as long as the chain can ask for it, unless the disk fails. Text evidence is on
+// disk anyway.
+func (p *AuditMaterialPlane) keepsUnsampled() bool {
+	return p.diskConfigured() || !p.cfg.Diffusion.isMM7Loopback()
+}
+
+type unsampledKey struct{}
+
+// withUnsampled marks a read of the staged files for an order that was not sampled:
+// a failure is not the loss of a sampled order's material.
+func withUnsampled(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unsampledKey{}, true)
+}
+
+// SweepParked removes the parked material nobody can ask for any more, at the start
+// and every few minutes until ctx ends.
+func (p *AuditMaterialPlane) SweepParked(ctx context.Context) error {
+	ticker := time.NewTicker(parkedSweepEvery)
+	defer ticker.Stop()
+	for {
+		p.sweepParked(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// parkedCheck is what is known of one parked bundle.
+type parkedCheck struct {
+	next time.Time
+	// absent: the chain did not know the task when it was last asked.
+	absent bool
+}
+
+// sweepParked asks the chain about the parked bundles that are due, the longest
+// waiting first and a limited number a pass. A chain node can be behind, or be
+// another one than last time: that it does not know a task counts only from the height
+// the bundle was parked at, and when it says so in two passes.
+func (p *AuditMaterialPlane) sweepParked(ctx context.Context, now time.Time) {
+	seen := make(map[[32]byte]parkedCheck, len(p.parked))
+	var due [][32]byte
+	for _, id := range p.keys.ParkedTasks() {
+		seen[id] = p.parked[id]
+		if !now.Before(seen[id].next) {
+			due = append(due, id)
+		}
+	}
+	p.parked = seen
+	if len(due) == 0 {
+		return
+	}
+	slices.SortFunc(due, func(a, b [32]byte) int { return seen[a].next.Compare(seen[b].next) })
+	height, err := p.cfg.Keeper.CommittedHeight(ctx)
+	if err != nil {
+		p.log.Warn("kept audit material: read the chain's height", "error", err)
+		return
+	}
+	failed := 0
+	for _, id := range due[:min(len(due), parkedPerPass)] {
+		if ctx.Err() != nil {
+			return
+		}
+		task := hex.EncodeToString(id[:])
+		state, err := auditMaterialState(ctx, p.cfg.Keeper, id[:])
+		if err != nil {
+			p.log.Warn("kept audit material: ask the chain whether it is still needed", "task", task, "error", err)
+			seen[id] = parkedCheck{next: now, absent: seen[id].absent} // after the others next time
+			if failed++; failed == parkedErrorsPerPass {
+				return
+			}
+			continue
+		}
+		check := parkedCheck{next: now.Add(parkedAskEvery)}
+		if state == materialUnknown {
+			parked, _ := p.keys.ParkedTask(id)
+			if height < parked.Height {
+				check.next = now // the chain node is behind: this says nothing
+			} else if !seen[id].absent {
+				check = parkedCheck{next: now, absent: true}
+			} else {
+				state = materialNotNeeded
+			}
+		}
+		if state == materialNotNeeded {
+			if err := p.keys.DropParked(id); err != nil {
+				p.log.Error("kept audit material not removed", "task", task, "error", err)
+			}
+		}
+		if state == materialAudited && !p.watch.has(id) {
+			p.takeSampled(ctx, id, height) // its event was missed
+		}
+		seen[id] = check
+	}
+}
+
+// setMaterialKeeper lets the diffusion worker keep a staged order's material before
+// it lets the stage go.
+func (d *DiffusionWorker) setMaterialKeeper(keep func(context.Context, [32]byte) error) {
+	if d != nil {
+		d.keepMaterial.Store(&keep)
+	}
+}
+
+// keepUnsampled keeps the material of an order that was not sampled and can still be
+// audited. view is the chain's; an error says that the stage must stay.
+func (d *DiffusionWorker) keepUnsampled(ctx context.Context, id [32]byte, view *taskv1.V1AuditMaterialViewV1) error {
+	keep := d.keepMaterial.Load()
+	if keep == nil || view.GetDrawHeight() == 0 || view.GetSampled() || !view.GetRecheckPossible() {
+		return nil
+	}
+	return (*keep)(ctx, id)
+}
+
+func (d *DiffusionWorker) keepUnsampledTask(ctx context.Context, taskID string) error {
+	chain, ok := d.cfg.Chain.(v1AuditMaterialChainReader)
+	id, err := decodeHexHash32(taskID)
+	if !ok || err != nil || d.keepMaterial.Load() == nil {
+		return nil
+	}
+	view, err := chain.V1AuditMaterial(ctx, id[:])
+	if errors.Is(err, chainclient.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return d.keepUnsampled(ctx, id, view)
+}
+
+type v1AuditMaterialViewer interface {
+	V1AuditMaterial(ctx context.Context, taskID []byte) (*taskv1.V1AuditMaterialViewV1, error)
+}
+
+type materialState int
+
+const (
+	materialUnknown materialState = iota // the chain does not know the task's audit
+	materialNotNeeded
+	materialAuditable
+	materialAudited
+)
+
+// auditMaterialState asks the chain whether an audit of the task runs or can still
+// start.
+func auditMaterialState(ctx context.Context, chain v1AuditMaterialViewer, taskID []byte) (materialState, error) {
+	view, err := chain.V1AuditMaterial(ctx, taskID)
+	switch {
+	case errors.Is(err, chainclient.ErrNotFound):
+		return materialUnknown, nil
+	case err != nil:
+		return materialUnknown, err
+	case !view.GetAuditKnown():
+		return materialUnknown, nil
+	case view.GetSampled() && view.GetConclusion() == taskv1.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED:
+		return materialAudited, nil
+	case view.GetRecheckPossible():
+		return materialAuditable, nil
+	}
+	return materialNotNeeded, nil
+}
+
+// AuditMaterialNeeded reports whether the evidence of a task this node worked must
+// stay for an audit. keeper is the runtime's; one that cannot answer keeps nothing.
+func AuditMaterialNeeded(ctx context.Context, keeper any, metadata layout.Evidence) (bool, error) {
+	chain, ok := keeper.(v1AuditMaterialViewer)
+	if !ok || metadata.Worked == nil {
+		return false, nil
+	}
+	id, err := decodeHexHash32(metadata.TaskID)
+	if err != nil {
+		return false, nil
+	}
+	state, err := auditMaterialState(ctx, chain, id[:])
+	return state == materialAuditable || state == materialAudited, err
+}
