@@ -276,6 +276,17 @@ dispatch:
   # Builder sends inline input only to nodes that set it. Frames stay within
   # the stream's 1 MiB bound either way.
   # inline_input_max_bytes: 262144
+  # How many blocks the issue_height of a dispatch ticket may be from this
+  # node's own height. 0 means the default, 50.
+  # issue_height_tolerance_blocks: 50
+  # true stores the order input before an accept that says the input has arrived;
+  # false (default) sends the accept first and stores the input behind it, before
+  # the inference starts.
+  # input_store_before_accept: false
+  # How long before a ticket's answer_by_ms an accept under input attestation is
+  # answered (milliseconds): the time to sign, store and send it. Raise it on a
+  # slow disk. 0 means the default, 400.
+  # attestation_answer_margin_ms: 400
   # For Profiles that require the anchor commitment only: the longest
   # sequence (prompt plus generated tokens) of an order this node takes. An
   # audit opening grows with the sequence and is bounded by the chain and the

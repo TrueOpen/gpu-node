@@ -463,6 +463,64 @@ func (V1QueueKindV1) EnumDescriptor() ([]byte, []int) {
 	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{6}
 }
 
+// GatewayLapseReasonV1 is why a gateway lost its standing. When several apply
+// at once the lowest number is recorded.
+type GatewayLapseReasonV1 int32
+
+const (
+	// Never written.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_UNSPECIFIED GatewayLapseReasonV1 = 0
+	// It is not in the BuilderSet in force, or its admission was revoked.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_NOT_IN_SET GatewayLapseReasonV1 = 1
+	// Its service key is not active.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_SERVICE_KEY GatewayLapseReasonV1 = 2
+	// Its compensation account is below builder_compensation_account_min_balance.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE GatewayLapseReasonV1 = 3
+)
+
+// Enum value maps for GatewayLapseReasonV1.
+var (
+	GatewayLapseReasonV1_name = map[int32]string{
+		0: "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
+		1: "GATEWAY_LAPSE_REASON_V1_NOT_IN_SET",
+		2: "GATEWAY_LAPSE_REASON_V1_SERVICE_KEY",
+		3: "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE",
+	}
+	GatewayLapseReasonV1_value = map[string]int32{
+		"GATEWAY_LAPSE_REASON_V1_UNSPECIFIED":          0,
+		"GATEWAY_LAPSE_REASON_V1_NOT_IN_SET":           1,
+		"GATEWAY_LAPSE_REASON_V1_SERVICE_KEY":          2,
+		"GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE": 3,
+	}
+)
+
+func (x GatewayLapseReasonV1) Enum() *GatewayLapseReasonV1 {
+	p := new(GatewayLapseReasonV1)
+	*p = x
+	return p
+}
+
+func (x GatewayLapseReasonV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (GatewayLapseReasonV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_v1_audit_proto_enumTypes[7].Descriptor()
+}
+
+func (GatewayLapseReasonV1) Type() protoreflect.EnumType {
+	return &file_task_v1_v1_audit_proto_enumTypes[7]
+}
+
+func (x GatewayLapseReasonV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use GatewayLapseReasonV1.Descriptor instead.
+func (GatewayLapseReasonV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{7}
+}
+
 // SettlementPeriodEpochV1 is one segment of the settlement period schedule:
 // from base_height on, period base_period + k covers the k-th run of
 // period_blocks blocks.
@@ -1038,8 +1096,15 @@ type TaskAuditMetaState struct {
 	BillingAnomalyClass BillingAnomalyClassV1 `protobuf:"varint,40,opt,name=billing_anomaly_class,json=billingAnomalyClass,proto3,enum=task.v1.BillingAnomalyClassV1" json:"billing_anomaly_class,omitempty"`
 	// Set with conclusion MATERIAL_UNAVAILABLE only.
 	UnavailableReason V1MaterialUnavailableReasonV1 `protobuf:"varint,41,opt,name=unavailable_reason,json=unavailableReason,proto3,enum=task.v1.V1MaterialUnavailableReasonV1" json:"unavailable_reason,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Where the gateway share of this task goes: the frozen
+	// unsubmitted_gateway_share_rule when the Worker submitted the receipt after
+	// the Task Builders' window or recorded the order itself, otherwise 0. Written
+	// once, with that transaction; a later billing check does not change it.
+	GatewayShareRule uint32 `protobuf:"varint,42,opt,name=gateway_share_rule,json=gatewayShareRule,proto3" json:"gateway_share_rule,omitempty"`
+	// The dispatch record was submitted by the Worker (MsgRecordOwnDispatch).
+	DispatchRecordedByWorker bool `protobuf:"varint,43,opt,name=dispatch_recorded_by_worker,json=dispatchRecordedByWorker,proto3" json:"dispatch_recorded_by_worker,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TaskAuditMetaState) Reset() {
@@ -1359,6 +1424,155 @@ func (x *TaskAuditMetaState) GetUnavailableReason() V1MaterialUnavailableReasonV
 	return V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED
 }
 
+func (x *TaskAuditMetaState) GetGatewayShareRule() uint32 {
+	if x != nil {
+		return x.GatewayShareRule
+	}
+	return 0
+}
+
+func (x *TaskAuditMetaState) GetDispatchRecordedByWorker() bool {
+	if x != nil {
+		return x.DispatchRecordedByWorker
+	}
+	return false
+}
+
+// GatewayLapseV1 is one span of heights in which a gateway had no standing.
+type GatewayLapseV1 struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// First block at whose end the standing was missing.
+	FromHeight uint64 `protobuf:"varint,1,opt,name=from_height,json=fromHeight,proto3" json:"from_height,omitempty"`
+	// First block at whose end it was back; zero while the lapse is open.
+	UntilHeight uint64 `protobuf:"varint,2,opt,name=until_height,json=untilHeight,proto3" json:"until_height,omitempty"`
+	// Reason at from_height.
+	Reason        GatewayLapseReasonV1 `protobuf:"varint,3,opt,name=reason,proto3,enum=task.v1.GatewayLapseReasonV1" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GatewayLapseV1) Reset() {
+	*x = GatewayLapseV1{}
+	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayLapseV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayLapseV1) ProtoMessage() {}
+
+func (x *GatewayLapseV1) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayLapseV1.ProtoReflect.Descriptor instead.
+func (*GatewayLapseV1) Descriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GatewayLapseV1) GetFromHeight() uint64 {
+	if x != nil {
+		return x.FromHeight
+	}
+	return 0
+}
+
+func (x *GatewayLapseV1) GetUntilHeight() uint64 {
+	if x != nil {
+		return x.UntilHeight
+	}
+	return 0
+}
+
+func (x *GatewayLapseV1) GetReason() GatewayLapseReasonV1 {
+	if x != nil {
+		return x.Reason
+	}
+	return GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_UNSPECIFIED
+}
+
+// GatewayStandingState records the heights at which a gateway could not record
+// orders (key builder_address). It is kept at the end of each block, for the
+// members of the BuilderSet and for the gateways that already have a row. That
+// starts when worker_record_window_blocks is first set and does not stop when it
+// is cleared: a Session keeps the value it was created with. The balance is
+// compared with the parameters in force. An order recorded with
+// MsgRecordOwnDispatch needs an accept_height in no lapse, that is outside
+// from_height <= accept_height < until_height, and not below since_height.
+type GatewayStandingState struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	BuilderAddress string                 `protobuf:"bytes,1,opt,name=builder_address,json=builderAddress,proto3" json:"builder_address,omitempty"`
+	// First height this row covers.
+	SinceHeight uint64 `protobuf:"varint,2,opt,name=since_height,json=sinceHeight,proto3" json:"since_height,omitempty"`
+	// Ascending and disjoint; only the last can be open. A lapse that no order
+	// can still refer to is dropped, and so is the oldest above the limit of 16.
+	Lapses        []*GatewayLapseV1 `protobuf:"bytes,3,rep,name=lapses,proto3" json:"lapses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GatewayStandingState) Reset() {
+	*x = GatewayStandingState{}
+	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayStandingState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayStandingState) ProtoMessage() {}
+
+func (x *GatewayStandingState) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayStandingState.ProtoReflect.Descriptor instead.
+func (*GatewayStandingState) Descriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GatewayStandingState) GetBuilderAddress() string {
+	if x != nil {
+		return x.BuilderAddress
+	}
+	return ""
+}
+
+func (x *GatewayStandingState) GetSinceHeight() uint64 {
+	if x != nil {
+		return x.SinceHeight
+	}
+	return 0
+}
+
+func (x *GatewayStandingState) GetLapses() []*GatewayLapseV1 {
+	if x != nil {
+		return x.Lapses
+	}
+	return nil
+}
+
 // DrawHeightSeedState is the draw seed every receipt anchored at one height
 // shares. Queueing a task later never changes the seed.
 type DrawHeightSeedState struct {
@@ -1381,7 +1595,7 @@ type DrawHeightSeedState struct {
 
 func (x *DrawHeightSeedState) Reset() {
 	*x = DrawHeightSeedState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1607,7 @@ func (x *DrawHeightSeedState) String() string {
 func (*DrawHeightSeedState) ProtoMessage() {}
 
 func (x *DrawHeightSeedState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1620,7 @@ func (x *DrawHeightSeedState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrawHeightSeedState.ProtoReflect.Descriptor instead.
 func (*DrawHeightSeedState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{7}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DrawHeightSeedState) GetAnchorHeight() uint64 {
@@ -1506,7 +1720,7 @@ type WorkerPeriodDispatchSeqState struct {
 
 func (x *WorkerPeriodDispatchSeqState) Reset() {
 	*x = WorkerPeriodDispatchSeqState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1518,7 +1732,7 @@ func (x *WorkerPeriodDispatchSeqState) String() string {
 func (*WorkerPeriodDispatchSeqState) ProtoMessage() {}
 
 func (x *WorkerPeriodDispatchSeqState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1531,7 +1745,7 @@ func (x *WorkerPeriodDispatchSeqState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodDispatchSeqState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodDispatchSeqState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{8}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *WorkerPeriodDispatchSeqState) GetWorker() string {
@@ -1568,7 +1782,7 @@ type WorkerPeriodFloorState struct {
 
 func (x *WorkerPeriodFloorState) Reset() {
 	*x = WorkerPeriodFloorState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1580,7 +1794,7 @@ func (x *WorkerPeriodFloorState) String() string {
 func (*WorkerPeriodFloorState) ProtoMessage() {}
 
 func (x *WorkerPeriodFloorState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1593,7 +1807,7 @@ func (x *WorkerPeriodFloorState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodFloorState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodFloorState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{9}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *WorkerPeriodFloorState) GetWorker() string {
@@ -1630,7 +1844,7 @@ type WorkerPeriodSlowUncheckedState struct {
 
 func (x *WorkerPeriodSlowUncheckedState) Reset() {
 	*x = WorkerPeriodSlowUncheckedState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1642,7 +1856,7 @@ func (x *WorkerPeriodSlowUncheckedState) String() string {
 func (*WorkerPeriodSlowUncheckedState) ProtoMessage() {}
 
 func (x *WorkerPeriodSlowUncheckedState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1655,7 +1869,7 @@ func (x *WorkerPeriodSlowUncheckedState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodSlowUncheckedState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodSlowUncheckedState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{10}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WorkerPeriodSlowUncheckedState) GetWorker() string {
@@ -1692,7 +1906,7 @@ type BuilderPeriodOpsForceState struct {
 
 func (x *BuilderPeriodOpsForceState) Reset() {
 	*x = BuilderPeriodOpsForceState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +1918,7 @@ func (x *BuilderPeriodOpsForceState) String() string {
 func (*BuilderPeriodOpsForceState) ProtoMessage() {}
 
 func (x *BuilderPeriodOpsForceState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1717,7 +1931,7 @@ func (x *BuilderPeriodOpsForceState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuilderPeriodOpsForceState.ProtoReflect.Descriptor instead.
 func (*BuilderPeriodOpsForceState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{11}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *BuilderPeriodOpsForceState) GetBuilder() string {
@@ -1756,7 +1970,7 @@ type WorkerPeriodFenwickNodeState struct {
 
 func (x *WorkerPeriodFenwickNodeState) Reset() {
 	*x = WorkerPeriodFenwickNodeState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1768,7 +1982,7 @@ func (x *WorkerPeriodFenwickNodeState) String() string {
 func (*WorkerPeriodFenwickNodeState) ProtoMessage() {}
 
 func (x *WorkerPeriodFenwickNodeState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1781,7 +1995,7 @@ func (x *WorkerPeriodFenwickNodeState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodFenwickNodeState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodFenwickNodeState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{12}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WorkerPeriodFenwickNodeState) GetWorker() string {
@@ -1835,7 +2049,7 @@ type WorkerPeriodPruneDueState struct {
 
 func (x *WorkerPeriodPruneDueState) Reset() {
 	*x = WorkerPeriodPruneDueState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1847,7 +2061,7 @@ func (x *WorkerPeriodPruneDueState) String() string {
 func (*WorkerPeriodPruneDueState) ProtoMessage() {}
 
 func (x *WorkerPeriodPruneDueState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1860,7 +2074,7 @@ func (x *WorkerPeriodPruneDueState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodPruneDueState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodPruneDueState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{13}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WorkerPeriodPruneDueState) GetDueHeight() uint64 {
@@ -1902,7 +2116,7 @@ type QueryTaskBillingAttestationRequest struct {
 
 func (x *QueryTaskBillingAttestationRequest) Reset() {
 	*x = QueryTaskBillingAttestationRequest{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1914,7 +2128,7 @@ func (x *QueryTaskBillingAttestationRequest) String() string {
 func (*QueryTaskBillingAttestationRequest) ProtoMessage() {}
 
 func (x *QueryTaskBillingAttestationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1927,7 +2141,7 @@ func (x *QueryTaskBillingAttestationRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use QueryTaskBillingAttestationRequest.ProtoReflect.Descriptor instead.
 func (*QueryTaskBillingAttestationRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{14}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *QueryTaskBillingAttestationRequest) GetTaskId() []byte {
@@ -1955,7 +2169,7 @@ type QueryTaskBillingAttestationResponse struct {
 
 func (x *QueryTaskBillingAttestationResponse) Reset() {
 	*x = QueryTaskBillingAttestationResponse{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1967,7 +2181,7 @@ func (x *QueryTaskBillingAttestationResponse) String() string {
 func (*QueryTaskBillingAttestationResponse) ProtoMessage() {}
 
 func (x *QueryTaskBillingAttestationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1980,7 +2194,7 @@ func (x *QueryTaskBillingAttestationResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use QueryTaskBillingAttestationResponse.ProtoReflect.Descriptor instead.
 func (*QueryTaskBillingAttestationResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{15}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *QueryTaskBillingAttestationResponse) GetTaskId() []byte {
@@ -2070,7 +2284,7 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\bfailures\x18\t \x01(\rR\bfailures\x12)\n" +
 	"\x10quarantine_count\x18\n" +
 	" \x01(\rR\x0fquarantineCount\x126\n" +
-	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\x8b\x10\n" +
+	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\xf8\x10\n" +
 	"\x12TaskAuditMetaState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12'\n" +
 	"\x0fdispatch_period\x18\x02 \x01(\x04R\x0edispatchPeriod\x12!\n" +
@@ -2116,7 +2330,18 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x13force_closed_height\x18& \x01(\x04R\x11forceClosedHeight\x12<\n" +
 	"\x17attested_billing_digest\x18' \x01(\fB\x04\xc8\xf3\x18\x02R\x15attestedBillingDigest\x12R\n" +
 	"\x15billing_anomaly_class\x18( \x01(\x0e2\x1e.task.v1.BillingAnomalyClassV1R\x13billingAnomalyClass\x12U\n" +
-	"\x12unavailable_reason\x18) \x01(\x0e2&.task.v1.V1MaterialUnavailableReasonV1R\x11unavailableReason\"\xba\x03\n" +
+	"\x12unavailable_reason\x18) \x01(\x0e2&.task.v1.V1MaterialUnavailableReasonV1R\x11unavailableReason\x12,\n" +
+	"\x12gateway_share_rule\x18* \x01(\rR\x10gatewayShareRule\x12=\n" +
+	"\x1bdispatch_recorded_by_worker\x18+ \x01(\bR\x18dispatchRecordedByWorker\"\x8b\x01\n" +
+	"\x0eGatewayLapseV1\x12\x1f\n" +
+	"\vfrom_height\x18\x01 \x01(\x04R\n" +
+	"fromHeight\x12!\n" +
+	"\funtil_height\x18\x02 \x01(\x04R\vuntilHeight\x125\n" +
+	"\x06reason\x18\x03 \x01(\x0e2\x1d.task.v1.GatewayLapseReasonV1R\x06reason\"\xad\x01\n" +
+	"\x14GatewayStandingState\x12A\n" +
+	"\x0fbuilder_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0ebuilderAddress\x12!\n" +
+	"\fsince_height\x18\x02 \x01(\x04R\vsinceHeight\x12/\n" +
+	"\x06lapses\x18\x03 \x03(\v2\x17.task.v1.GatewayLapseV1R\x06lapses\"\xba\x03\n" +
 	"\x13DrawHeightSeedState\x12#\n" +
 	"\ranchor_height\x18\x01 \x01(\x04R\fanchorHeight\x121\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x19.task.v1.DrawSeedStatusV1R\x06status\x12\x0e\n" +
@@ -2209,7 +2434,12 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x15V1_QUEUE_KIND_V1_DRAW\x10\x01\x12!\n" +
 	"\x1dV1_QUEUE_KIND_V1_BILLING_HOLD\x10\x02\x12\x1c\n" +
 	"\x18V1_QUEUE_KIND_V1_ARREARS\x10\x03\x12!\n" +
-	"\x1dV1_QUEUE_KIND_V1_SLOW_RECEIPT\x10\x04B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"\x1dV1_QUEUE_KIND_V1_SLOW_RECEIPT\x10\x04*\xc2\x01\n" +
+	"\x14GatewayLapseReasonV1\x12'\n" +
+	"#GATEWAY_LAPSE_REASON_V1_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"GATEWAY_LAPSE_REASON_V1_NOT_IN_SET\x10\x01\x12'\n" +
+	"#GATEWAY_LAPSE_REASON_V1_SERVICE_KEY\x10\x02\x120\n" +
+	",GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE\x10\x03B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_v1_audit_proto_rawDescOnce sync.Once
@@ -2223,8 +2453,8 @@ func file_task_v1_v1_audit_proto_rawDescGZIP() []byte {
 	return file_task_v1_v1_audit_proto_rawDescData
 }
 
-var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_task_v1_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_task_v1_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_task_v1_v1_audit_proto_goTypes = []any{
 	(BillingCheckStatusV1)(0),                   // 0: task.v1.BillingCheckStatusV1
 	(BillingAnomalyClassV1)(0),                  // 1: task.v1.BillingAnomalyClassV1
@@ -2233,48 +2463,53 @@ var file_task_v1_v1_audit_proto_goTypes = []any{
 	(V1MaterialUnavailableReasonV1)(0),          // 4: task.v1.V1MaterialUnavailableReasonV1
 	(DrawSeedStatusV1)(0),                       // 5: task.v1.DrawSeedStatusV1
 	(V1QueueKindV1)(0),                          // 6: task.v1.V1QueueKindV1
-	(*SettlementPeriodEpochV1)(nil),             // 7: task.v1.SettlementPeriodEpochV1
-	(*SettlementPeriodBaseState)(nil),           // 8: task.v1.SettlementPeriodBaseState
-	(*OutagePauseClockState)(nil),               // 9: task.v1.OutagePauseClockState
-	(*BuilderHeartbeatState)(nil),               // 10: task.v1.BuilderHeartbeatState
-	(*AuditPoolLedgerState)(nil),                // 11: task.v1.AuditPoolLedgerState
-	(*VerifierArrearsState)(nil),                // 12: task.v1.VerifierArrearsState
-	(*TaskAuditMetaState)(nil),                  // 13: task.v1.TaskAuditMetaState
-	(*DrawHeightSeedState)(nil),                 // 14: task.v1.DrawHeightSeedState
-	(*WorkerPeriodDispatchSeqState)(nil),        // 15: task.v1.WorkerPeriodDispatchSeqState
-	(*WorkerPeriodFloorState)(nil),              // 16: task.v1.WorkerPeriodFloorState
-	(*WorkerPeriodSlowUncheckedState)(nil),      // 17: task.v1.WorkerPeriodSlowUncheckedState
-	(*BuilderPeriodOpsForceState)(nil),          // 18: task.v1.BuilderPeriodOpsForceState
-	(*WorkerPeriodFenwickNodeState)(nil),        // 19: task.v1.WorkerPeriodFenwickNodeState
-	(*WorkerPeriodPruneDueState)(nil),           // 20: task.v1.WorkerPeriodPruneDueState
-	(*QueryTaskBillingAttestationRequest)(nil),  // 21: task.v1.QueryTaskBillingAttestationRequest
-	(*QueryTaskBillingAttestationResponse)(nil), // 22: task.v1.QueryTaskBillingAttestationResponse
-	(*v1.Amount)(nil),                           // 23: shared.v1.Amount
+	(GatewayLapseReasonV1)(0),                   // 7: task.v1.GatewayLapseReasonV1
+	(*SettlementPeriodEpochV1)(nil),             // 8: task.v1.SettlementPeriodEpochV1
+	(*SettlementPeriodBaseState)(nil),           // 9: task.v1.SettlementPeriodBaseState
+	(*OutagePauseClockState)(nil),               // 10: task.v1.OutagePauseClockState
+	(*BuilderHeartbeatState)(nil),               // 11: task.v1.BuilderHeartbeatState
+	(*AuditPoolLedgerState)(nil),                // 12: task.v1.AuditPoolLedgerState
+	(*VerifierArrearsState)(nil),                // 13: task.v1.VerifierArrearsState
+	(*TaskAuditMetaState)(nil),                  // 14: task.v1.TaskAuditMetaState
+	(*GatewayLapseV1)(nil),                      // 15: task.v1.GatewayLapseV1
+	(*GatewayStandingState)(nil),                // 16: task.v1.GatewayStandingState
+	(*DrawHeightSeedState)(nil),                 // 17: task.v1.DrawHeightSeedState
+	(*WorkerPeriodDispatchSeqState)(nil),        // 18: task.v1.WorkerPeriodDispatchSeqState
+	(*WorkerPeriodFloorState)(nil),              // 19: task.v1.WorkerPeriodFloorState
+	(*WorkerPeriodSlowUncheckedState)(nil),      // 20: task.v1.WorkerPeriodSlowUncheckedState
+	(*BuilderPeriodOpsForceState)(nil),          // 21: task.v1.BuilderPeriodOpsForceState
+	(*WorkerPeriodFenwickNodeState)(nil),        // 22: task.v1.WorkerPeriodFenwickNodeState
+	(*WorkerPeriodPruneDueState)(nil),           // 23: task.v1.WorkerPeriodPruneDueState
+	(*QueryTaskBillingAttestationRequest)(nil),  // 24: task.v1.QueryTaskBillingAttestationRequest
+	(*QueryTaskBillingAttestationResponse)(nil), // 25: task.v1.QueryTaskBillingAttestationResponse
+	(*v1.Amount)(nil),                           // 26: shared.v1.Amount
 }
 var file_task_v1_v1_audit_proto_depIdxs = []int32{
-	7,  // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
-	23, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
-	23, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
-	23, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
-	23, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
-	23, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
-	23, // 6: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
+	8,  // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
+	26, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
+	26, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
+	26, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
+	26, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
+	26, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
+	26, // 6: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
 	0,  // 7: task.v1.TaskAuditMetaState.billing_status:type_name -> task.v1.BillingCheckStatusV1
 	2,  // 8: task.v1.TaskAuditMetaState.trigger_kind:type_name -> task.v1.AuditTriggerKindV1
 	3,  // 9: task.v1.TaskAuditMetaState.conclusion:type_name -> task.v1.AuditConclusionV1
-	23, // 10: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
+	26, // 10: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
 	6,  // 11: task.v1.TaskAuditMetaState.quarantined_queue:type_name -> task.v1.V1QueueKindV1
 	1,  // 12: task.v1.TaskAuditMetaState.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
 	4,  // 13: task.v1.TaskAuditMetaState.unavailable_reason:type_name -> task.v1.V1MaterialUnavailableReasonV1
-	5,  // 14: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
-	23, // 15: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
-	0,  // 16: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
-	1,  // 17: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	7,  // 14: task.v1.GatewayLapseV1.reason:type_name -> task.v1.GatewayLapseReasonV1
+	15, // 15: task.v1.GatewayStandingState.lapses:type_name -> task.v1.GatewayLapseV1
+	5,  // 16: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
+	26, // 17: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
+	0,  // 18: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
+	1,  // 19: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_v1_audit_proto_init() }
@@ -2287,8 +2522,8 @@ func file_task_v1_v1_audit_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_v1_audit_proto_rawDesc), len(file_task_v1_v1_audit_proto_rawDesc)),
-			NumEnums:      7,
-			NumMessages:   16,
+			NumEnums:      8,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

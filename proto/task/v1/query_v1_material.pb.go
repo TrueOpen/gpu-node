@@ -1324,6 +1324,96 @@ func (x *QueryV1OutageClockResponse) GetDeclarations() []*V1ManualOutageDeclarat
 	return nil
 }
 
+// QueryGatewayStandingRequest selects one gateway.
+type QueryGatewayStandingRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	BuilderAddress string                 `protobuf:"bytes,1,opt,name=builder_address,json=builderAddress,proto3" json:"builder_address,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *QueryGatewayStandingRequest) Reset() {
+	*x = QueryGatewayStandingRequest{}
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryGatewayStandingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryGatewayStandingRequest) ProtoMessage() {}
+
+func (x *QueryGatewayStandingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryGatewayStandingRequest.ProtoReflect.Descriptor instead.
+func (*QueryGatewayStandingRequest) Descriptor() ([]byte, []int) {
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *QueryGatewayStandingRequest) GetBuilderAddress() string {
+	if x != nil {
+		return x.BuilderAddress
+	}
+	return ""
+}
+
+// QueryGatewayStandingResponse returns its row.
+type QueryGatewayStandingResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Standing      *GatewayStandingState  `protobuf:"bytes,1,opt,name=standing,proto3" json:"standing,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryGatewayStandingResponse) Reset() {
+	*x = QueryGatewayStandingResponse{}
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryGatewayStandingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryGatewayStandingResponse) ProtoMessage() {}
+
+func (x *QueryGatewayStandingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryGatewayStandingResponse.ProtoReflect.Descriptor instead.
+func (*QueryGatewayStandingResponse) Descriptor() ([]byte, []int) {
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *QueryGatewayStandingResponse) GetStanding() *GatewayStandingState {
+	if x != nil {
+		return x.Standing
+	}
+	return nil
+}
+
 var File_task_v1_query_v1_material_proto protoreflect.FileDescriptor
 
 const file_task_v1_query_v1_material_proto_rawDesc = "" +
@@ -1412,7 +1502,11 @@ const file_task_v1_query_v1_material_proto_rawDesc = "" +
 	"\x05clock\x18\x02 \x01(\v2\x1e.task.v1.OutagePauseClockStateR\x05clock\x12\x16\n" +
 	"\x06height\x18\x03 \x01(\x04R\x06height\x123\n" +
 	"\x16manual_outage_in_force\x18\x04 \x01(\bR\x13manualOutageInForce\x12Q\n" +
-	"\fdeclarations\x18\x05 \x03(\v2'.task.v1.V1ManualOutageDeclarationStateB\x04\xc8\xde\x1f\x00R\fdeclarationsB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"\fdeclarations\x18\x05 \x03(\v2'.task.v1.V1ManualOutageDeclarationStateB\x04\xc8\xde\x1f\x00R\fdeclarations\"`\n" +
+	"\x1bQueryGatewayStandingRequest\x12A\n" +
+	"\x0fbuilder_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0ebuilderAddress\"_\n" +
+	"\x1cQueryGatewayStandingResponse\x12?\n" +
+	"\bstanding\x18\x01 \x01(\v2\x1d.task.v1.GatewayStandingStateB\x04\xc8\xde\x1f\x00R\bstandingB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_query_v1_material_proto_rawDescOnce sync.Once
@@ -1426,7 +1520,7 @@ func file_task_v1_query_v1_material_proto_rawDescGZIP() []byte {
 	return file_task_v1_query_v1_material_proto_rawDescData
 }
 
-var file_task_v1_query_v1_material_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_task_v1_query_v1_material_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_task_v1_query_v1_material_proto_goTypes = []any{
 	(*QueryV1AuditMaterialRequest)(nil),        // 0: task.v1.QueryV1AuditMaterialRequest
 	(*V1AuditMaterialViewV1)(nil),              // 1: task.v1.V1AuditMaterialViewV1
@@ -1449,36 +1543,40 @@ var file_task_v1_query_v1_material_proto_goTypes = []any{
 	(*QueryV1TaskBillingInputsResponse)(nil),   // 18: task.v1.QueryV1TaskBillingInputsResponse
 	(*QueryV1OutageClockRequest)(nil),          // 19: task.v1.QueryV1OutageClockRequest
 	(*QueryV1OutageClockResponse)(nil),         // 20: task.v1.QueryV1OutageClockResponse
-	(AuditConclusionV1)(0),                     // 21: task.v1.AuditConclusionV1
-	(*MaterialLockState)(nil),                  // 22: task.v1.MaterialLockState
-	(*V1PanelAssignmentState)(nil),             // 23: task.v1.V1PanelAssignmentState
-	(*DrawHeightSeedState)(nil),                // 24: task.v1.DrawHeightSeedState
-	(*V1HolderDisputeStatsState)(nil),          // 25: task.v1.V1HolderDisputeStatsState
-	(*OperatorEnvClassState)(nil),              // 26: task.v1.OperatorEnvClassState
-	(*V1PanelVoteState)(nil),                   // 27: task.v1.V1PanelVoteState
-	(v1.TaskType)(0),                           // 28: shared.v1.TaskType
-	(*OutagePauseClockState)(nil),              // 29: task.v1.OutagePauseClockState
-	(*V1ManualOutageDeclarationState)(nil),     // 30: task.v1.V1ManualOutageDeclarationState
+	(*QueryGatewayStandingRequest)(nil),        // 21: task.v1.QueryGatewayStandingRequest
+	(*QueryGatewayStandingResponse)(nil),       // 22: task.v1.QueryGatewayStandingResponse
+	(AuditConclusionV1)(0),                     // 23: task.v1.AuditConclusionV1
+	(*MaterialLockState)(nil),                  // 24: task.v1.MaterialLockState
+	(*V1PanelAssignmentState)(nil),             // 25: task.v1.V1PanelAssignmentState
+	(*DrawHeightSeedState)(nil),                // 26: task.v1.DrawHeightSeedState
+	(*V1HolderDisputeStatsState)(nil),          // 27: task.v1.V1HolderDisputeStatsState
+	(*OperatorEnvClassState)(nil),              // 28: task.v1.OperatorEnvClassState
+	(*V1PanelVoteState)(nil),                   // 29: task.v1.V1PanelVoteState
+	(v1.TaskType)(0),                           // 30: shared.v1.TaskType
+	(*OutagePauseClockState)(nil),              // 31: task.v1.OutagePauseClockState
+	(*V1ManualOutageDeclarationState)(nil),     // 32: task.v1.V1ManualOutageDeclarationState
+	(*GatewayStandingState)(nil),               // 33: task.v1.GatewayStandingState
 }
 var file_task_v1_query_v1_material_proto_depIdxs = []int32{
-	21, // 0: task.v1.V1AuditMaterialViewV1.conclusion:type_name -> task.v1.AuditConclusionV1
-	22, // 1: task.v1.V1AuditMaterialViewV1.material:type_name -> task.v1.MaterialLockState
-	23, // 2: task.v1.V1AuditMaterialViewV1.panel:type_name -> task.v1.V1PanelAssignmentState
+	23, // 0: task.v1.V1AuditMaterialViewV1.conclusion:type_name -> task.v1.AuditConclusionV1
+	24, // 1: task.v1.V1AuditMaterialViewV1.material:type_name -> task.v1.MaterialLockState
+	25, // 2: task.v1.V1AuditMaterialViewV1.panel:type_name -> task.v1.V1PanelAssignmentState
 	1,  // 3: task.v1.QueryV1AuditMaterialResponse.view:type_name -> task.v1.V1AuditMaterialViewV1
-	24, // 4: task.v1.QueryV1DrawHeightSeedResponse.seed:type_name -> task.v1.DrawHeightSeedState
-	25, // 5: task.v1.QueryV1MaterialHolderStatsResponse.stats:type_name -> task.v1.V1HolderDisputeStatsState
-	26, // 6: task.v1.QueryOperatorEnvClassResponse.state:type_name -> task.v1.OperatorEnvClassState
+	26, // 4: task.v1.QueryV1DrawHeightSeedResponse.seed:type_name -> task.v1.DrawHeightSeedState
+	27, // 5: task.v1.QueryV1MaterialHolderStatsResponse.stats:type_name -> task.v1.V1HolderDisputeStatsState
+	28, // 6: task.v1.QueryOperatorEnvClassResponse.state:type_name -> task.v1.OperatorEnvClassState
 	10, // 7: task.v1.QueryV1DispatchPausesResponse.pauses:type_name -> task.v1.V1DispatchPauseEntryV1
 	13, // 8: task.v1.QueryV1VerifierTasksResponse.tasks:type_name -> task.v1.V1VerifierTaskEntryV1
-	27, // 9: task.v1.QueryV1PanelVoteResponse.vote:type_name -> task.v1.V1PanelVoteState
-	28, // 10: task.v1.QueryV1TaskBillingInputsResponse.task_type:type_name -> shared.v1.TaskType
-	29, // 11: task.v1.QueryV1OutageClockResponse.clock:type_name -> task.v1.OutagePauseClockState
-	30, // 12: task.v1.QueryV1OutageClockResponse.declarations:type_name -> task.v1.V1ManualOutageDeclarationState
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	29, // 9: task.v1.QueryV1PanelVoteResponse.vote:type_name -> task.v1.V1PanelVoteState
+	30, // 10: task.v1.QueryV1TaskBillingInputsResponse.task_type:type_name -> shared.v1.TaskType
+	31, // 11: task.v1.QueryV1OutageClockResponse.clock:type_name -> task.v1.OutagePauseClockState
+	32, // 12: task.v1.QueryV1OutageClockResponse.declarations:type_name -> task.v1.V1ManualOutageDeclarationState
+	33, // 13: task.v1.QueryGatewayStandingResponse.standing:type_name -> task.v1.GatewayStandingState
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_query_v1_material_proto_init() }
@@ -1496,7 +1594,7 @@ func file_task_v1_query_v1_material_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_query_v1_material_proto_rawDesc), len(file_task_v1_query_v1_material_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
