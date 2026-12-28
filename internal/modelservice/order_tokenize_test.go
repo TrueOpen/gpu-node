@@ -3,6 +3,7 @@ package modelservice
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -62,5 +63,28 @@ func TestTokenizeOrderInputFollowsTheInferencePath(t *testing.T) {
 	got, err := svc.DetokenizeIDs(ctx, testQwenModelID(), "1", []uint32{11, 12})
 	if err != nil || string(got) != "abc" {
 		t.Fatalf("detokenize: %q %v", got, err)
+	}
+}
+
+// vLLM renames reasoning_content on /v1/chat/completions and not on /tokenize, so
+// both paths get the messages renamed already. The first two cases rendered
+// differently on vLLM 0.36 with Qwen4 (45 and 43 tokens, 44 and 43).
+func TestReasoningContentIsRenamedForBothPaths(t *testing.T) {
+	const wrap = `{"messages":[%s]}`
+	for in, want := range map[string]string{
+		`{"role":"assistant","content":"ok","reasoning_content":"I think"}`:              `{"content":"ok","reasoning":"I think","role":"assistant"}`,
+		`{"role":"assistant","reasoning":null,"reasoning_content":"two"}`:                `{"reasoning":"two","role":"assistant"}`,
+		`{"role":"assistant","reasoning":"one","reasoning_content":"two"}`:               `{"reasoning":"one","role":"assistant"}`,
+		`{"role":"assistant","content":"ok","reasoning_content":null}`:                   `{"content":"ok","role":"assistant"}`,
+		`{"role":"user", "content":"say \"reasoning_content\"", "z":1}`:                  `{"role":"user", "content":"say \"reasoning_content\"", "z":1}`,
+		`{"role":"user","content":"a <b>"},{"role":"assistant","reasoning_content":"c"}`: `{"role":"user","content":"a \u003cb\u003e"},{"reasoning":"c","role":"assistant"}`,
+	} {
+		chat, isChat, err := parseChatInferInput([]byte(fmt.Sprintf(wrap, in)))
+		if err != nil || !isChat {
+			t.Fatalf("%s: %v %v", in, isChat, err)
+		}
+		if got := string(chat.Messages); got != "["+want+"]" {
+			t.Errorf("%s:\n got %s\nwant [%s]", in, got, want)
+		}
 	}
 }

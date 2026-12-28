@@ -379,7 +379,50 @@ func parseChatInferInput(input []byte) (chatInferInput, bool, error) {
 	if messagesEmpty(parsed.Messages) {
 		return chatInferInput{}, true, fmt.Errorf("modelservice local chat: request has no messages")
 	}
+	parsed.Messages = renameReasoningContent(parsed.Messages)
 	return parsed, true, nil
+}
+
+// renameReasoningContent gives every message its reasoning under the name the
+// engine renders. vLLM's /v1/chat/completions renames reasoning_content to
+// reasoning before it renders; its /tokenize does not and drops the text. The
+// Verifier renders with /tokenize, so without this an honest Worker's prompt does
+// not match. The rule is vLLM's: reasoning_content always goes, and it counts
+// only where reasoning is absent or null. Messages without the field, and
+// anything that is not a list of objects, are returned as they are.
+func renameReasoningContent(raw json.RawMessage) json.RawMessage {
+	var messages []json.RawMessage
+	if json.Unmarshal(raw, &messages) != nil {
+		return raw
+	}
+	changed := false
+	for i := range messages {
+		var message map[string]json.RawMessage
+		if json.Unmarshal(messages[i], &message) != nil {
+			continue
+		}
+		reasoning, found := message["reasoning_content"]
+		if !found {
+			continue
+		}
+		delete(message, "reasoning_content")
+		if own, ok := message["reasoning"]; (!ok || string(own) == "null") && string(reasoning) != "null" {
+			message["reasoning"] = reasoning
+		}
+		renamed, err := json.Marshal(message)
+		if err != nil {
+			return raw
+		}
+		messages[i], changed = renamed, true
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(messages)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // messagesEmpty reports whether the raw messages value is absent or an empty
