@@ -205,7 +205,7 @@ func TestExecutionFailsReadsTheNodesAnswer(t *testing.T) {
 			}))
 			defer node.Close()
 			b := NewBroadcaster(BroadcasterConfig{RPC: NewCosmosHTTPClient(CosmosHTTPConfig{Endpoint: node.URL})})
-			if got := b.executionFails(context.Background(), []byte("signed-tx")); got != tc.want {
+			if got := b.executionFails(context.Background(), Request{}, []byte("signed-tx")); got != tc.want {
 				t.Fatalf("executionFails = %v, want %v", got, tc.want)
 			}
 		})
@@ -224,6 +224,10 @@ func TestZeroFeeMessageNotDueYetIsNotPaidFor(t *testing.T) {
 	obs, err := b.Submit(context.Background(), feeRequest(t, MsgSubmitVerifyResult, 1_000_000))
 	if err != nil || obs.Rejected || obs.Fee.Amount != 0 || len(rpc.broadcasts) != 3 {
 		t.Fatalf("Submit = %+v, %v after %d broadcasts; want the third, free", obs, err, len(rpc.broadcasts))
+	}
+	// The gas is the simulated one, not tx.gas_limit, once the message may run.
+	if last := signer.requests[len(signer.requests)-1]; last.GasLimit == 400_000 || last.GasLimit < 150_000 {
+		t.Fatalf("gas limit %d, want the simulated 150000 with its margin", last.GasLimit)
 	}
 }
 

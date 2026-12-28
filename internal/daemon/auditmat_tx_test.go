@@ -125,3 +125,24 @@ func TestMaterialTransactionsOfOneAccountAllLand(t *testing.T) {
 		t.Fatalf("%d of %d failed, %d landed, %d refused for their sequence", failed, 2*tasks, len(chain.included), chain.refused)
 	}
 }
+
+type requestRecorder struct{ requests []txclient.Request }
+
+func (r *requestRecorder) Submit(_ context.Context, req txclient.Request) (txclient.Observation, error) {
+	r.requests = append(r.requests, req)
+	return txclient.Observation{Accepted: true}, nil
+}
+
+// One task's refused transaction must not hold up the rescue of the others.
+func TestMaterialTransactionsDoNotWaitOutARefusal(t *testing.T) {
+	tx := &requestRecorder{}
+	rescue := auditMaterialRescuer{submitter: func() (txclient.Client, string) { return tx, "trueopen1service" }}
+	id := [32]byte{1}
+	if err := rescue.RegisterAuditMaterial(context.Background(), id, &taskv1.MsgRegisterAuditMaterial{TaskId: id[:],
+		MaterialBundleHash: bytes.Repeat([]byte{1}, 32), MaterialSizeBytes: 10, AuditKeyFingerprint: bytes.Repeat([]byte{2}, 32)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(tx.requests) != 1 || !tx.requests[0].CallerRetries {
+		t.Fatalf("%+v", tx.requests)
+	}
+}

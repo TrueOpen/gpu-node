@@ -651,7 +651,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				}
 			}
 			continue
-		case result.Code == CodeInsufficientFee && exempt && b.executionFails(ctx, signed):
+		case result.Code == CodeInsufficientFee && exempt && b.executionFails(ctx, req, signed):
 			// The node would not run the message either: it is behind the chain, or the message is
 			// not due yet or no longer. Paying would not change that, so it is not paid for.
 			if !b.mayWait(req, notDueWaits) {
@@ -662,6 +662,9 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				pause = b.cfg.FundsWait
 			}
 			notDueWaits++
+			if unsimulated {
+				gasSized = false // simulated again once the message may run
+			}
 			attempt = -1
 			lastRejected = obs
 			sequence = 0

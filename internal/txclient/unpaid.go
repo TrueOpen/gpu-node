@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -59,7 +60,7 @@ func (b *Broadcaster) mayWait(req Request, waits int) bool {
 
 // executionFails reports that the node, asked to simulate signed, ran its message and failed.
 // Any other answer, or none, is false.
-func (b *Broadcaster) executionFails(ctx context.Context, signed []byte) bool {
+func (b *Broadcaster) executionFails(ctx context.Context, req Request, signed []byte) bool {
 	sim, ok := b.cfg.RPC.(GasSimulator)
 	if !ok {
 		return false
@@ -67,7 +68,10 @@ func (b *Broadcaster) executionFails(ctx context.Context, signed []byte) bool {
 	simCtx, cancel := context.WithTimeout(ctx, simulateGasTimeout)
 	defer cancel()
 	_, err := sim.Simulate(simCtx, signed)
-	_, failed := SimulatedFailure(err)
+	reason, failed := SimulatedFailure(err)
+	if failed {
+		slog.Warn("the node does not run the message now; it is not paid for", "kind", string(req.Kind), "task_id", req.TaskID, "log", reason)
+	}
 	return failed
 }
 
