@@ -402,6 +402,52 @@ func TestReceivingBuildersResolvesEveryTaskBuilderInChainOrder(t *testing.T) {
 	}
 }
 
+// failingEndpoints answers like echoingEndpoints except for the operators it
+// has an error for.
+type failingEndpoints map[string]error
+
+func (f failingEndpoints) ResolveBuilderEndpoint(ctx context.Context, operator string) (BuilderEndpoint, error) {
+	if err := f[operator]; err != nil {
+		return BuilderEndpoint{}, err
+	}
+	return echoingEndpoints{}.ResolveBuilderEndpoint(ctx, operator)
+}
+
+// Only a revoked service key takes a Task Builder out of the list; any other
+// failure still refuses the whole list, and an empty list is an error.
+func TestReceivingBuildersLeavesOutARevokedServiceKey(t *testing.T) {
+	a, b, c := "trueopen1abuilder", "trueopen1bbuilder", "trueopen1cbuilder"
+	revoked := fmt.Errorf("Builder: %w at height 7", builderdirectory.ErrServiceKeyRevoked)
+	for name, tc := range map[string]struct {
+		failing failingEndpoints
+		want    []string
+	}{
+		"none revoked":           {failingEndpoints{}, []string{a, b, c}},
+		"first revoked":          {failingEndpoints{a: revoked}, []string{b, c}},
+		"one left":               {failingEndpoints{a: revoked, c: revoked}, []string{b}},
+		"all revoked":            {failingEndpoints{a: revoked, b: revoked, c: revoked}, nil},
+		"unreachable":            {failingEndpoints{b: errors.New("connection refused")}, nil},
+		"revoked and unverified": {failingEndpoints{a: revoked, c: errors.New("descriptor mismatch")}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := NewReceivingBuilders(tc.failing, staticSelection{builders: []string{a, b, c}})
+			builders, err := provider.ResolveReceivingBuilders(context.Background(), worker.ReceivingBuilderRef{
+				SessionID: "session-1", TaskID: "session-1/7", AssignedBuilderOperator: a,
+			})
+			if (err != nil) != (tc.want == nil) {
+				t.Fatalf("builders = %+v, err = %v, want %v", builders, err, tc.want)
+			}
+			var got []string
+			for _, builder := range builders {
+				got = append(got, builder.OperatorAddress)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("resolved %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestReceivingBuildersRefusesWithoutASelectionReader pins the refusal rather
 // than a fallback. Answering with the single assigned Builder would hand back a
 // one-element list that a caller cannot distinguish from a task that genuinely
