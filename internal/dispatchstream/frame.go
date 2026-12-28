@@ -31,6 +31,8 @@ const (
 	variantVerifyResultSubmitted variant = 16
 	variantAck                   variant = 17
 	variantKeepalive             variant = 18
+	variantDispatchRecord        variant = 23 // only on a stream that declared it; this node does not
+	variantInputPending          variant = 24 // not retained: SendInputPending
 )
 
 // Frame field numbers outside the oneof.
@@ -45,7 +47,7 @@ const (
 func (v variant) fromCortex() bool {
 	switch v {
 	case variantHandraise, variantAccept, variantReject, variantInputRequest,
-		variantVerifierHandraise, variantVerifyResultSubmitted:
+		variantVerifierHandraise, variantVerifyResultSubmitted, variantInputPending:
 		return true
 	}
 	return false
@@ -55,7 +57,7 @@ func (v variant) fromCortex() bool {
 func (v variant) fromBuilder() bool {
 	switch v {
 	case variantHandraiseRoot, variantOffer, variantInputResponse, variantRevoke,
-		variantRecordResult, variantOpenVerify, variantVerifierAssignment:
+		variantRecordResult, variantOpenVerify, variantVerifierAssignment, variantDispatchRecord:
 		return true
 	}
 	return false

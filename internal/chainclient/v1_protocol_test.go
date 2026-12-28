@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"net/http"
+	"strings"
 	"testing"
 
 	gogoproto "github.com/cosmos/gogoproto/proto"
@@ -131,5 +132,22 @@ func TestV1ProtocolEnabledFromTheDeclaredField(t *testing.T) {
 	}
 	if !taskV1Enabled(&taskv1.TaskParamsV1{SchemaVersion: 3, Verification: &taskv1.VerificationParamsV1{V1ProtocolEnabled: true}}) {
 		t.Fatal("schema 3 with the declared flag on is not V1")
+	}
+}
+
+func TestTaskReceiptWaitsReadsTheFrozenParameters(t *testing.T) {
+	for _, blocks := range []uint64{0, 9000} {
+		server := newABCITestServer(t, func(path, _ string, _ []byte) (gogoproto.Message, uint32, string) {
+			if path != taskQuery+"TaskFrozenParams" {
+				t.Errorf("unexpected query %q", path)
+			}
+			return &taskv1.QueryTaskFrozenParamsResponse{Params: &taskv1.TaskParamsV1{SchemaVersion: 3,
+				Verification: &taskv1.VerificationParamsV1{ReceiptPendingBlocks: blocks}}}, 0, ""
+		})
+		got, err := NewKeeperABCIClientWithTransport(server.URL, http.DefaultTransport).TaskReceiptWaits(context.Background(), strings.Repeat("ab", 32))
+		server.Close()
+		if err != nil || got != (blocks != 0) {
+			t.Fatalf("receipt_pending_blocks %d: waits = %v, %v", blocks, got, err)
+		}
 	}
 }

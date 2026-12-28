@@ -295,7 +295,7 @@ func TestResolveRejectsRevokedOrForeignServiceKey(t *testing.T) {
 	resolver, keeper := newFixture(t, nexusEndpoint("https://nexus.example.org"), Options{})
 
 	keeper.serviceKey.Status = "REVOKED"
-	if _, err := resolver.Resolve(context.Background(), testOperator); err == nil || !strings.Contains(err.Error(), "service key status") {
+	if _, err := resolver.Resolve(context.Background(), testOperator); !errors.Is(err, ErrServiceKeyRevoked) || !strings.Contains(err.Error(), "service key status") {
 		t.Fatalf("err = %v, want revoked status rejection", err)
 	}
 
@@ -303,14 +303,14 @@ func TestResolveRejectsRevokedOrForeignServiceKey(t *testing.T) {
 	// at or below the served height, so the key is past it.
 	keeper.serviceKey.Status = "REVOKED"
 	keeper.serviceKey.RevokedHeight = chainclient.Uint64String(400)
-	if _, err := resolver.Resolve(context.Background(), testOperator); err == nil || !strings.Contains(err.Error(), "revoked at height") {
+	if _, err := resolver.Resolve(context.Background(), testOperator); !errors.Is(err, ErrServiceKeyRevoked) || !strings.Contains(err.Error(), "revoked at height") {
 		t.Fatalf("err = %v, want revocation-height rejection", err)
 	}
 
 	keeper.serviceKey.Status = "ACTIVE"
 	keeper.serviceKey.RevokedHeight = chainclient.Uint64String(0)
 	keeper.serviceKey.OperatorAddress = "trueopen1other"
-	if _, err := resolver.Resolve(context.Background(), testOperator); err == nil || !strings.Contains(err.Error(), "does not belong to Builder") {
+	if _, err := resolver.Resolve(context.Background(), testOperator); err == nil || errors.Is(err, ErrServiceKeyRevoked) || !strings.Contains(err.Error(), "does not belong to Builder") {
 		t.Fatalf("err = %v, want operator mismatch rejection", err)
 	}
 }

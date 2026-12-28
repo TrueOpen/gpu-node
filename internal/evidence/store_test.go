@@ -231,6 +231,7 @@ func (*recordingEvidenceIndex) CleanupEvidence(context.Context, codec.Hash) erro
 func (*recordingEvidenceIndex) ListEvidenceChallenges(context.Context, codec.Hash) ([]string, error) {
 	return nil, nil
 }
+func (*recordingEvidenceIndex) WithSharedArtifactLock(fn func() error) error     { return fn() }
 func (*recordingEvidenceIndex) WithArtifactLock(fn func() error) error           { return fn() }
 func (*recordingEvidenceIndex) DeleteEvidence(context.Context, codec.Hash) error { return nil }
 

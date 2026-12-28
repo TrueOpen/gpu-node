@@ -88,6 +88,10 @@ func (c *mm7FakeV1Chain) V1AuditMaterial(_ context.Context, taskID []byte) (*tas
 	return v, nil
 }
 
+func (c *mm7FakeV1Chain) TaskBillingAttestation(context.Context, []byte) (*taskv1.QueryTaskBillingAttestationResponse, error) {
+	return nil, chainclient.ErrNotFound
+}
+
 func (c *mm7FakeV1Chain) CommittedCurrentServiceKey(context.Context, string, string) (chainclient.ServiceKeySnapshot, uint64, error) {
 	return chainclient.ServiceKeySnapshot{}, 0, chainclient.ErrNotFound
 }

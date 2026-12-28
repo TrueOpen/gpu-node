@@ -162,6 +162,144 @@ func (x *MsgRecordDispatchResponse) GetBatchDigest() []byte {
 	return nil
 }
 
+// MsgRecordOwnDispatch records one order through the Worker that accepted it
+// (Session frozen with worker_record_window_blocks). The signer is the current
+// Cortex service address of the winner. The entry is the one a Task Builder
+// would submit: order, signed dispatch record, winner ticket and accept, and it
+// passes the same admission, with these differences:
+//   - the accept carries accept_height and has expired, and the height is at
+//     most min(accept expiry + worker_record_window_blocks, record deadline,
+//     order_expire_height);
+//   - the BuilderSet is the one the order names, which need not be current;
+//   - the Task Builder's present state does not refuse it. accept_height must
+//     be outside every retained lapse of its standing, see GatewayStandingState.
+//
+// The transaction fails, with the DispatchRejectCodeV1 name in the error, where
+// an entry of MsgRecordDispatch would be answered REJECTED. An entry already
+// recorded answers NOOP.
+type MsgRecordOwnDispatch struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Entry            *DispatchEntryV1       `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	SubmitterAddress string                 `protobuf:"bytes,2,opt,name=submitter_address,json=submitterAddress,proto3" json:"submitter_address,omitempty"`
+	// Fee rule 5, optional: as MsgRecordDispatch.dispatch_bases, for this order.
+	DispatchBasis *DispatchBasisV1 `protobuf:"bytes,3,opt,name=dispatch_basis,json=dispatchBasis,proto3" json:"dispatch_basis,omitempty"`
+	// Optional: as MsgRecordDispatch.input_tokens_attestations, for this order.
+	InputTokensAttestation *OrderInputTokensAttestationV1 `protobuf:"bytes,4,opt,name=input_tokens_attestation,json=inputTokensAttestation,proto3" json:"input_tokens_attestation,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *MsgRecordOwnDispatch) Reset() {
+	*x = MsgRecordOwnDispatch{}
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MsgRecordOwnDispatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MsgRecordOwnDispatch) ProtoMessage() {}
+
+func (x *MsgRecordOwnDispatch) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MsgRecordOwnDispatch.ProtoReflect.Descriptor instead.
+func (*MsgRecordOwnDispatch) Descriptor() ([]byte, []int) {
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *MsgRecordOwnDispatch) GetEntry() *DispatchEntryV1 {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+func (x *MsgRecordOwnDispatch) GetSubmitterAddress() string {
+	if x != nil {
+		return x.SubmitterAddress
+	}
+	return ""
+}
+
+func (x *MsgRecordOwnDispatch) GetDispatchBasis() *DispatchBasisV1 {
+	if x != nil {
+		return x.DispatchBasis
+	}
+	return nil
+}
+
+func (x *MsgRecordOwnDispatch) GetInputTokensAttestation() *OrderInputTokensAttestationV1 {
+	if x != nil {
+		return x.InputTokensAttestation
+	}
+	return nil
+}
+
+// MsgRecordOwnDispatchResponse reports whether the entry changed state.
+type MsgRecordOwnDispatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        v1.MutationStatusV1    `protobuf:"varint,1,opt,name=status,proto3,enum=shared.v1.MutationStatusV1" json:"status,omitempty"`
+	TaskId        []byte                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MsgRecordOwnDispatchResponse) Reset() {
+	*x = MsgRecordOwnDispatchResponse{}
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MsgRecordOwnDispatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MsgRecordOwnDispatchResponse) ProtoMessage() {}
+
+func (x *MsgRecordOwnDispatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MsgRecordOwnDispatchResponse.ProtoReflect.Descriptor instead.
+func (*MsgRecordOwnDispatchResponse) Descriptor() ([]byte, []int) {
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *MsgRecordOwnDispatchResponse) GetStatus() v1.MutationStatusV1 {
+	if x != nil {
+		return x.Status
+	}
+	return v1.MutationStatusV1(0)
+}
+
+func (x *MsgRecordOwnDispatchResponse) GetTaskId() []byte {
+	if x != nil {
+		return x.TaskId
+	}
+	return nil
+}
+
 // MsgClaimDispatchCompensation authenticates current submitter identity separately
 // from retained ticket/accept proofs. A retained Session and bounded sequence
 // are required; a paid sequence cannot claim again after its old receipt prunes.
@@ -177,7 +315,7 @@ type MsgClaimDispatchCompensation struct {
 
 func (x *MsgClaimDispatchCompensation) Reset() {
 	*x = MsgClaimDispatchCompensation{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[2]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -189,7 +327,7 @@ func (x *MsgClaimDispatchCompensation) String() string {
 func (*MsgClaimDispatchCompensation) ProtoMessage() {}
 
 func (x *MsgClaimDispatchCompensation) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[2]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -202,7 +340,7 @@ func (x *MsgClaimDispatchCompensation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgClaimDispatchCompensation.ProtoReflect.Descriptor instead.
 func (*MsgClaimDispatchCompensation) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{2}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *MsgClaimDispatchCompensation) GetOrder() *SignedOrderV2 {
@@ -246,7 +384,7 @@ type MsgClaimDispatchCompensationResponse struct {
 
 func (x *MsgClaimDispatchCompensationResponse) Reset() {
 	*x = MsgClaimDispatchCompensationResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[3]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -258,7 +396,7 @@ func (x *MsgClaimDispatchCompensationResponse) String() string {
 func (*MsgClaimDispatchCompensationResponse) ProtoMessage() {}
 
 func (x *MsgClaimDispatchCompensationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[3]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -271,7 +409,7 @@ func (x *MsgClaimDispatchCompensationResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use MsgClaimDispatchCompensationResponse.ProtoReflect.Descriptor instead.
 func (*MsgClaimDispatchCompensationResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{3}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *MsgClaimDispatchCompensationResponse) GetDispatchTicketHash() []byte {
@@ -318,7 +456,7 @@ type MsgRebutDispatchCompensation struct {
 
 func (x *MsgRebutDispatchCompensation) Reset() {
 	*x = MsgRebutDispatchCompensation{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[4]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -330,7 +468,7 @@ func (x *MsgRebutDispatchCompensation) String() string {
 func (*MsgRebutDispatchCompensation) ProtoMessage() {}
 
 func (x *MsgRebutDispatchCompensation) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[4]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -343,7 +481,7 @@ func (x *MsgRebutDispatchCompensation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgRebutDispatchCompensation.ProtoReflect.Descriptor instead.
 func (*MsgRebutDispatchCompensation) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{4}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *MsgRebutDispatchCompensation) GetDispatchTicketHash() []byte {
@@ -386,7 +524,7 @@ type MsgRebutDispatchCompensationResponse struct {
 
 func (x *MsgRebutDispatchCompensationResponse) Reset() {
 	*x = MsgRebutDispatchCompensationResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[5]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -398,7 +536,7 @@ func (x *MsgRebutDispatchCompensationResponse) String() string {
 func (*MsgRebutDispatchCompensationResponse) ProtoMessage() {}
 
 func (x *MsgRebutDispatchCompensationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[5]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -411,7 +549,7 @@ func (x *MsgRebutDispatchCompensationResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use MsgRebutDispatchCompensationResponse.ProtoReflect.Descriptor instead.
 func (*MsgRebutDispatchCompensationResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{5}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *MsgRebutDispatchCompensationResponse) GetDispatchTicketHash() []byte {
@@ -456,7 +594,7 @@ type MsgChallengeDispatchOmission struct {
 
 func (x *MsgChallengeDispatchOmission) Reset() {
 	*x = MsgChallengeDispatchOmission{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[6]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -468,7 +606,7 @@ func (x *MsgChallengeDispatchOmission) String() string {
 func (*MsgChallengeDispatchOmission) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchOmission) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[6]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -481,7 +619,7 @@ func (x *MsgChallengeDispatchOmission) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgChallengeDispatchOmission.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchOmission) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{6}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *MsgChallengeDispatchOmission) GetTaskId() []byte {
@@ -558,7 +696,7 @@ type MsgChallengeDispatchOmissionResponse struct {
 
 func (x *MsgChallengeDispatchOmissionResponse) Reset() {
 	*x = MsgChallengeDispatchOmissionResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[7]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -570,7 +708,7 @@ func (x *MsgChallengeDispatchOmissionResponse) String() string {
 func (*MsgChallengeDispatchOmissionResponse) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchOmissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[7]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -583,7 +721,7 @@ func (x *MsgChallengeDispatchOmissionResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use MsgChallengeDispatchOmissionResponse.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchOmissionResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{7}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *MsgChallengeDispatchOmissionResponse) GetChallenge() *DispatchChallengeState {
@@ -614,7 +752,7 @@ type MsgChallengeDispatchDraw struct {
 
 func (x *MsgChallengeDispatchDraw) Reset() {
 	*x = MsgChallengeDispatchDraw{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[8]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -626,7 +764,7 @@ func (x *MsgChallengeDispatchDraw) String() string {
 func (*MsgChallengeDispatchDraw) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchDraw) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[8]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -639,7 +777,7 @@ func (x *MsgChallengeDispatchDraw) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgChallengeDispatchDraw.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchDraw) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{8}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *MsgChallengeDispatchDraw) GetTaskId() []byte {
@@ -688,7 +826,7 @@ type MsgChallengeDispatchDrawResponse struct {
 
 func (x *MsgChallengeDispatchDrawResponse) Reset() {
 	*x = MsgChallengeDispatchDrawResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[9]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -700,7 +838,7 @@ func (x *MsgChallengeDispatchDrawResponse) String() string {
 func (*MsgChallengeDispatchDrawResponse) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchDrawResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[9]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -713,7 +851,7 @@ func (x *MsgChallengeDispatchDrawResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgChallengeDispatchDrawResponse.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchDrawResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{9}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *MsgChallengeDispatchDrawResponse) GetChallenge() *DispatchChallengeState {
@@ -742,7 +880,7 @@ type MsgChallengeDispatchSkip struct {
 
 func (x *MsgChallengeDispatchSkip) Reset() {
 	*x = MsgChallengeDispatchSkip{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[10]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -754,7 +892,7 @@ func (x *MsgChallengeDispatchSkip) String() string {
 func (*MsgChallengeDispatchSkip) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchSkip) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[10]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -767,7 +905,7 @@ func (x *MsgChallengeDispatchSkip) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgChallengeDispatchSkip.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchSkip) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{10}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *MsgChallengeDispatchSkip) GetTaskId() []byte {
@@ -802,7 +940,7 @@ type MsgChallengeDispatchSkipResponse struct {
 
 func (x *MsgChallengeDispatchSkipResponse) Reset() {
 	*x = MsgChallengeDispatchSkipResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[11]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -814,7 +952,7 @@ func (x *MsgChallengeDispatchSkipResponse) String() string {
 func (*MsgChallengeDispatchSkipResponse) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchSkipResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[11]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -827,7 +965,7 @@ func (x *MsgChallengeDispatchSkipResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgChallengeDispatchSkipResponse.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchSkipResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{11}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *MsgChallengeDispatchSkipResponse) GetChallenge() *DispatchChallengeState {
@@ -856,7 +994,7 @@ type MsgReportDispatchRosterUnavailable struct {
 
 func (x *MsgReportDispatchRosterUnavailable) Reset() {
 	*x = MsgReportDispatchRosterUnavailable{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[12]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -868,7 +1006,7 @@ func (x *MsgReportDispatchRosterUnavailable) String() string {
 func (*MsgReportDispatchRosterUnavailable) ProtoMessage() {}
 
 func (x *MsgReportDispatchRosterUnavailable) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[12]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -881,7 +1019,7 @@ func (x *MsgReportDispatchRosterUnavailable) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use MsgReportDispatchRosterUnavailable.ProtoReflect.Descriptor instead.
 func (*MsgReportDispatchRosterUnavailable) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{12}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *MsgReportDispatchRosterUnavailable) GetTaskId() []byte {
@@ -916,7 +1054,7 @@ type MsgReportDispatchRosterUnavailableResponse struct {
 
 func (x *MsgReportDispatchRosterUnavailableResponse) Reset() {
 	*x = MsgReportDispatchRosterUnavailableResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[13]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -928,7 +1066,7 @@ func (x *MsgReportDispatchRosterUnavailableResponse) String() string {
 func (*MsgReportDispatchRosterUnavailableResponse) ProtoMessage() {}
 
 func (x *MsgReportDispatchRosterUnavailableResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[13]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -941,7 +1079,7 @@ func (x *MsgReportDispatchRosterUnavailableResponse) ProtoReflect() protoreflect
 
 // Deprecated: Use MsgReportDispatchRosterUnavailableResponse.ProtoReflect.Descriptor instead.
 func (*MsgReportDispatchRosterUnavailableResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{13}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *MsgReportDispatchRosterUnavailableResponse) GetChallenge() *DispatchChallengeState {
@@ -970,7 +1108,7 @@ type MsgChallengeDispatchDoubleDispatch struct {
 
 func (x *MsgChallengeDispatchDoubleDispatch) Reset() {
 	*x = MsgChallengeDispatchDoubleDispatch{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[14]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -982,7 +1120,7 @@ func (x *MsgChallengeDispatchDoubleDispatch) String() string {
 func (*MsgChallengeDispatchDoubleDispatch) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchDoubleDispatch) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[14]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -995,7 +1133,7 @@ func (x *MsgChallengeDispatchDoubleDispatch) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use MsgChallengeDispatchDoubleDispatch.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchDoubleDispatch) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{14}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *MsgChallengeDispatchDoubleDispatch) GetChallengerAddress() string {
@@ -1030,7 +1168,7 @@ type MsgChallengeDispatchDoubleDispatchResponse struct {
 
 func (x *MsgChallengeDispatchDoubleDispatchResponse) Reset() {
 	*x = MsgChallengeDispatchDoubleDispatchResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[15]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1042,7 +1180,7 @@ func (x *MsgChallengeDispatchDoubleDispatchResponse) String() string {
 func (*MsgChallengeDispatchDoubleDispatchResponse) ProtoMessage() {}
 
 func (x *MsgChallengeDispatchDoubleDispatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[15]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1055,7 +1193,7 @@ func (x *MsgChallengeDispatchDoubleDispatchResponse) ProtoReflect() protoreflect
 
 // Deprecated: Use MsgChallengeDispatchDoubleDispatchResponse.ProtoReflect.Descriptor instead.
 func (*MsgChallengeDispatchDoubleDispatchResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{15}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *MsgChallengeDispatchDoubleDispatchResponse) GetChallenge() *DispatchChallengeState {
@@ -1090,7 +1228,7 @@ type MsgRespondDispatchChallenge struct {
 
 func (x *MsgRespondDispatchChallenge) Reset() {
 	*x = MsgRespondDispatchChallenge{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[16]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1102,7 +1240,7 @@ func (x *MsgRespondDispatchChallenge) String() string {
 func (*MsgRespondDispatchChallenge) ProtoMessage() {}
 
 func (x *MsgRespondDispatchChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[16]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1115,7 +1253,7 @@ func (x *MsgRespondDispatchChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgRespondDispatchChallenge.ProtoReflect.Descriptor instead.
 func (*MsgRespondDispatchChallenge) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{16}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *MsgRespondDispatchChallenge) GetChallengeId() []byte {
@@ -1184,7 +1322,7 @@ type MsgRespondDispatchChallengeResponse struct {
 
 func (x *MsgRespondDispatchChallengeResponse) Reset() {
 	*x = MsgRespondDispatchChallengeResponse{}
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[17]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1196,7 +1334,7 @@ func (x *MsgRespondDispatchChallengeResponse) String() string {
 func (*MsgRespondDispatchChallengeResponse) ProtoMessage() {}
 
 func (x *MsgRespondDispatchChallengeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_msg_dispatch_proto_msgTypes[17]
+	mi := &file_task_v1_msg_dispatch_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1209,7 +1347,7 @@ func (x *MsgRespondDispatchChallengeResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use MsgRespondDispatchChallengeResponse.ProtoReflect.Descriptor instead.
 func (*MsgRespondDispatchChallengeResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{17}
+	return file_task_v1_msg_dispatch_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *MsgRespondDispatchChallengeResponse) GetChallenge() *DispatchChallengeState {
@@ -1238,7 +1376,15 @@ const file_task_v1_msg_dispatch_proto_rawDesc = "" +
 	"\x0edispatch_bases\x18\x04 \x03(\v2\x18.task.v1.DispatchBasisV1R\rdispatchBases:<\x82\xe7\xb0*\x11submitter_address\x8a\xe7\xb0*!trueopen/x/task/MsgRecordDispatch\"z\n" +
 	"\x19MsgRecordDispatchResponse\x124\n" +
 	"\aresults\x18\x01 \x03(\v2\x1a.task.v1.BatchItemResultV1R\aresults\x12'\n" +
-	"\fbatch_digest\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\vbatchDigest\"\xc2\x02\n" +
+	"\fbatch_digest\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\vbatchDigest\"\xf1\x02\n" +
+	"\x14MsgRecordOwnDispatch\x12.\n" +
+	"\x05entry\x18\x01 \x01(\v2\x18.task.v1.DispatchEntryV1R\x05entry\x12E\n" +
+	"\x11submitter_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x10submitterAddress\x12?\n" +
+	"\x0edispatch_basis\x18\x03 \x01(\v2\x18.task.v1.DispatchBasisV1R\rdispatchBasis\x12`\n" +
+	"\x18input_tokens_attestation\x18\x04 \x01(\v2&.task.v1.OrderInputTokensAttestationV1R\x16inputTokensAttestation:?\x82\xe7\xb0*\x11submitter_address\x8a\xe7\xb0*$trueopen/x/task/MsgRecordOwnDispatch\"r\n" +
+	"\x1cMsgRecordOwnDispatchResponse\x123\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x1b.shared.v1.MutationStatusV1R\x06status\x12\x1d\n" +
+	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\xc2\x02\n" +
 	"\x1cMsgClaimDispatchCompensation\x12,\n" +
 	"\x05order\x18\x01 \x01(\v2\x16.task.v1.SignedOrderV2R\x05order\x121\n" +
 	"\x06ticket\x18\x02 \x01(\v2\x19.task.v1.DispatchTicketV1R\x06ticket\x121\n" +
@@ -1328,87 +1474,94 @@ func file_task_v1_msg_dispatch_proto_rawDescGZIP() []byte {
 	return file_task_v1_msg_dispatch_proto_rawDescData
 }
 
-var file_task_v1_msg_dispatch_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_task_v1_msg_dispatch_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_task_v1_msg_dispatch_proto_goTypes = []any{
 	(*MsgRecordDispatch)(nil),                          // 0: task.v1.MsgRecordDispatch
 	(*MsgRecordDispatchResponse)(nil),                  // 1: task.v1.MsgRecordDispatchResponse
-	(*MsgClaimDispatchCompensation)(nil),               // 2: task.v1.MsgClaimDispatchCompensation
-	(*MsgClaimDispatchCompensationResponse)(nil),       // 3: task.v1.MsgClaimDispatchCompensationResponse
-	(*MsgRebutDispatchCompensation)(nil),               // 4: task.v1.MsgRebutDispatchCompensation
-	(*MsgRebutDispatchCompensationResponse)(nil),       // 5: task.v1.MsgRebutDispatchCompensationResponse
-	(*MsgChallengeDispatchOmission)(nil),               // 6: task.v1.MsgChallengeDispatchOmission
-	(*MsgChallengeDispatchOmissionResponse)(nil),       // 7: task.v1.MsgChallengeDispatchOmissionResponse
-	(*MsgChallengeDispatchDraw)(nil),                   // 8: task.v1.MsgChallengeDispatchDraw
-	(*MsgChallengeDispatchDrawResponse)(nil),           // 9: task.v1.MsgChallengeDispatchDrawResponse
-	(*MsgChallengeDispatchSkip)(nil),                   // 10: task.v1.MsgChallengeDispatchSkip
-	(*MsgChallengeDispatchSkipResponse)(nil),           // 11: task.v1.MsgChallengeDispatchSkipResponse
-	(*MsgReportDispatchRosterUnavailable)(nil),         // 12: task.v1.MsgReportDispatchRosterUnavailable
-	(*MsgReportDispatchRosterUnavailableResponse)(nil), // 13: task.v1.MsgReportDispatchRosterUnavailableResponse
-	(*MsgChallengeDispatchDoubleDispatch)(nil),         // 14: task.v1.MsgChallengeDispatchDoubleDispatch
-	(*MsgChallengeDispatchDoubleDispatchResponse)(nil), // 15: task.v1.MsgChallengeDispatchDoubleDispatchResponse
-	(*MsgRespondDispatchChallenge)(nil),                // 16: task.v1.MsgRespondDispatchChallenge
-	(*MsgRespondDispatchChallengeResponse)(nil),        // 17: task.v1.MsgRespondDispatchChallengeResponse
-	(*DispatchRecordEntryV1)(nil),                      // 18: task.v1.DispatchRecordEntryV1
-	(*OrderInputTokensAttestationV1)(nil),              // 19: task.v1.OrderInputTokensAttestationV1
-	(*DispatchBasisV1)(nil),                            // 20: task.v1.DispatchBasisV1
-	(*BatchItemResultV1)(nil),                          // 21: task.v1.BatchItemResultV1
-	(*SignedOrderV2)(nil),                              // 22: task.v1.SignedOrderV2
-	(*DispatchTicketV1)(nil),                           // 23: task.v1.DispatchTicketV1
-	(*DispatchAcceptV1)(nil),                           // 24: task.v1.DispatchAcceptV1
-	(*v1.Amount)(nil),                                  // 25: shared.v1.Amount
-	(v1.MutationStatusV1)(0),                           // 26: shared.v1.MutationStatusV1
-	(*DispatchRecordV1)(nil),                           // 27: task.v1.DispatchRecordV1
-	(*DispatchRejectV1)(nil),                           // 28: task.v1.DispatchRejectV1
-	(DispatchCompensationClaimStatusV1)(0),             // 29: task.v1.DispatchCompensationClaimStatusV1
-	(*DispatchRosterV1)(nil),                           // 30: task.v1.DispatchRosterV1
-	(*SignedHandraiseRootV1)(nil),                      // 31: task.v1.SignedHandraiseRootV1
-	(*HandraiseInclusionProofV1)(nil),                  // 32: task.v1.HandraiseInclusionProofV1
-	(*DispatchRosterNonInclusionProofV1)(nil),          // 33: task.v1.DispatchRosterNonInclusionProofV1
-	(*DispatchChallengeState)(nil),                     // 34: task.v1.DispatchChallengeState
+	(*MsgRecordOwnDispatch)(nil),                       // 2: task.v1.MsgRecordOwnDispatch
+	(*MsgRecordOwnDispatchResponse)(nil),               // 3: task.v1.MsgRecordOwnDispatchResponse
+	(*MsgClaimDispatchCompensation)(nil),               // 4: task.v1.MsgClaimDispatchCompensation
+	(*MsgClaimDispatchCompensationResponse)(nil),       // 5: task.v1.MsgClaimDispatchCompensationResponse
+	(*MsgRebutDispatchCompensation)(nil),               // 6: task.v1.MsgRebutDispatchCompensation
+	(*MsgRebutDispatchCompensationResponse)(nil),       // 7: task.v1.MsgRebutDispatchCompensationResponse
+	(*MsgChallengeDispatchOmission)(nil),               // 8: task.v1.MsgChallengeDispatchOmission
+	(*MsgChallengeDispatchOmissionResponse)(nil),       // 9: task.v1.MsgChallengeDispatchOmissionResponse
+	(*MsgChallengeDispatchDraw)(nil),                   // 10: task.v1.MsgChallengeDispatchDraw
+	(*MsgChallengeDispatchDrawResponse)(nil),           // 11: task.v1.MsgChallengeDispatchDrawResponse
+	(*MsgChallengeDispatchSkip)(nil),                   // 12: task.v1.MsgChallengeDispatchSkip
+	(*MsgChallengeDispatchSkipResponse)(nil),           // 13: task.v1.MsgChallengeDispatchSkipResponse
+	(*MsgReportDispatchRosterUnavailable)(nil),         // 14: task.v1.MsgReportDispatchRosterUnavailable
+	(*MsgReportDispatchRosterUnavailableResponse)(nil), // 15: task.v1.MsgReportDispatchRosterUnavailableResponse
+	(*MsgChallengeDispatchDoubleDispatch)(nil),         // 16: task.v1.MsgChallengeDispatchDoubleDispatch
+	(*MsgChallengeDispatchDoubleDispatchResponse)(nil), // 17: task.v1.MsgChallengeDispatchDoubleDispatchResponse
+	(*MsgRespondDispatchChallenge)(nil),                // 18: task.v1.MsgRespondDispatchChallenge
+	(*MsgRespondDispatchChallengeResponse)(nil),        // 19: task.v1.MsgRespondDispatchChallengeResponse
+	(*DispatchRecordEntryV1)(nil),                      // 20: task.v1.DispatchRecordEntryV1
+	(*OrderInputTokensAttestationV1)(nil),              // 21: task.v1.OrderInputTokensAttestationV1
+	(*DispatchBasisV1)(nil),                            // 22: task.v1.DispatchBasisV1
+	(*BatchItemResultV1)(nil),                          // 23: task.v1.BatchItemResultV1
+	(*DispatchEntryV1)(nil),                            // 24: task.v1.DispatchEntryV1
+	(v1.MutationStatusV1)(0),                           // 25: shared.v1.MutationStatusV1
+	(*SignedOrderV2)(nil),                              // 26: task.v1.SignedOrderV2
+	(*DispatchTicketV1)(nil),                           // 27: task.v1.DispatchTicketV1
+	(*DispatchAcceptV1)(nil),                           // 28: task.v1.DispatchAcceptV1
+	(*v1.Amount)(nil),                                  // 29: shared.v1.Amount
+	(*DispatchRecordV1)(nil),                           // 30: task.v1.DispatchRecordV1
+	(*DispatchRejectV1)(nil),                           // 31: task.v1.DispatchRejectV1
+	(DispatchCompensationClaimStatusV1)(0),             // 32: task.v1.DispatchCompensationClaimStatusV1
+	(*DispatchRosterV1)(nil),                           // 33: task.v1.DispatchRosterV1
+	(*SignedHandraiseRootV1)(nil),                      // 34: task.v1.SignedHandraiseRootV1
+	(*HandraiseInclusionProofV1)(nil),                  // 35: task.v1.HandraiseInclusionProofV1
+	(*DispatchRosterNonInclusionProofV1)(nil),          // 36: task.v1.DispatchRosterNonInclusionProofV1
+	(*DispatchChallengeState)(nil),                     // 37: task.v1.DispatchChallengeState
 }
 var file_task_v1_msg_dispatch_proto_depIdxs = []int32{
-	18, // 0: task.v1.MsgRecordDispatch.entries:type_name -> task.v1.DispatchRecordEntryV1
-	19, // 1: task.v1.MsgRecordDispatch.input_tokens_attestations:type_name -> task.v1.OrderInputTokensAttestationV1
-	20, // 2: task.v1.MsgRecordDispatch.dispatch_bases:type_name -> task.v1.DispatchBasisV1
-	21, // 3: task.v1.MsgRecordDispatchResponse.results:type_name -> task.v1.BatchItemResultV1
-	22, // 4: task.v1.MsgClaimDispatchCompensation.order:type_name -> task.v1.SignedOrderV2
-	23, // 5: task.v1.MsgClaimDispatchCompensation.ticket:type_name -> task.v1.DispatchTicketV1
-	24, // 6: task.v1.MsgClaimDispatchCompensation.accept:type_name -> task.v1.DispatchAcceptV1
-	25, // 7: task.v1.MsgClaimDispatchCompensationResponse.amount:type_name -> shared.v1.Amount
-	26, // 8: task.v1.MsgClaimDispatchCompensationResponse.status:type_name -> shared.v1.MutationStatusV1
-	27, // 9: task.v1.MsgRebutDispatchCompensation.record:type_name -> task.v1.DispatchRecordV1
-	28, // 10: task.v1.MsgRebutDispatchCompensation.reject:type_name -> task.v1.DispatchRejectV1
-	29, // 11: task.v1.MsgRebutDispatchCompensationResponse.claim_status:type_name -> task.v1.DispatchCompensationClaimStatusV1
-	26, // 12: task.v1.MsgRebutDispatchCompensationResponse.status:type_name -> shared.v1.MutationStatusV1
-	30, // 13: task.v1.MsgChallengeDispatchOmission.roster:type_name -> task.v1.DispatchRosterV1
-	30, // 14: task.v1.MsgChallengeDispatchOmission.first_round_roster:type_name -> task.v1.DispatchRosterV1
-	31, // 15: task.v1.MsgChallengeDispatchOmission.handraise_root:type_name -> task.v1.SignedHandraiseRootV1
-	32, // 16: task.v1.MsgChallengeDispatchOmission.inclusion_proof:type_name -> task.v1.HandraiseInclusionProofV1
-	33, // 17: task.v1.MsgChallengeDispatchOmission.non_inclusion_proof:type_name -> task.v1.DispatchRosterNonInclusionProofV1
-	31, // 18: task.v1.MsgChallengeDispatchOmission.bound_handraise_root:type_name -> task.v1.SignedHandraiseRootV1
-	34, // 19: task.v1.MsgChallengeDispatchOmissionResponse.challenge:type_name -> task.v1.DispatchChallengeState
-	26, // 20: task.v1.MsgChallengeDispatchOmissionResponse.status:type_name -> shared.v1.MutationStatusV1
-	30, // 21: task.v1.MsgChallengeDispatchDraw.roster:type_name -> task.v1.DispatchRosterV1
-	30, // 22: task.v1.MsgChallengeDispatchDraw.first_round_roster:type_name -> task.v1.DispatchRosterV1
-	34, // 23: task.v1.MsgChallengeDispatchDrawResponse.challenge:type_name -> task.v1.DispatchChallengeState
-	26, // 24: task.v1.MsgChallengeDispatchDrawResponse.status:type_name -> shared.v1.MutationStatusV1
-	34, // 25: task.v1.MsgChallengeDispatchSkipResponse.challenge:type_name -> task.v1.DispatchChallengeState
-	26, // 26: task.v1.MsgChallengeDispatchSkipResponse.status:type_name -> shared.v1.MutationStatusV1
-	34, // 27: task.v1.MsgReportDispatchRosterUnavailableResponse.challenge:type_name -> task.v1.DispatchChallengeState
-	26, // 28: task.v1.MsgReportDispatchRosterUnavailableResponse.status:type_name -> shared.v1.MutationStatusV1
-	27, // 29: task.v1.MsgChallengeDispatchDoubleDispatch.record:type_name -> task.v1.DispatchRecordV1
-	22, // 30: task.v1.MsgChallengeDispatchDoubleDispatch.order:type_name -> task.v1.SignedOrderV2
-	34, // 31: task.v1.MsgChallengeDispatchDoubleDispatchResponse.challenge:type_name -> task.v1.DispatchChallengeState
-	26, // 32: task.v1.MsgChallengeDispatchDoubleDispatchResponse.status:type_name -> shared.v1.MutationStatusV1
-	28, // 33: task.v1.MsgRespondDispatchChallenge.reject:type_name -> task.v1.DispatchRejectV1
-	30, // 34: task.v1.MsgRespondDispatchChallenge.roster:type_name -> task.v1.DispatchRosterV1
-	34, // 35: task.v1.MsgRespondDispatchChallengeResponse.challenge:type_name -> task.v1.DispatchChallengeState
-	26, // 36: task.v1.MsgRespondDispatchChallengeResponse.status:type_name -> shared.v1.MutationStatusV1
-	37, // [37:37] is the sub-list for method output_type
-	37, // [37:37] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	20, // 0: task.v1.MsgRecordDispatch.entries:type_name -> task.v1.DispatchRecordEntryV1
+	21, // 1: task.v1.MsgRecordDispatch.input_tokens_attestations:type_name -> task.v1.OrderInputTokensAttestationV1
+	22, // 2: task.v1.MsgRecordDispatch.dispatch_bases:type_name -> task.v1.DispatchBasisV1
+	23, // 3: task.v1.MsgRecordDispatchResponse.results:type_name -> task.v1.BatchItemResultV1
+	24, // 4: task.v1.MsgRecordOwnDispatch.entry:type_name -> task.v1.DispatchEntryV1
+	22, // 5: task.v1.MsgRecordOwnDispatch.dispatch_basis:type_name -> task.v1.DispatchBasisV1
+	21, // 6: task.v1.MsgRecordOwnDispatch.input_tokens_attestation:type_name -> task.v1.OrderInputTokensAttestationV1
+	25, // 7: task.v1.MsgRecordOwnDispatchResponse.status:type_name -> shared.v1.MutationStatusV1
+	26, // 8: task.v1.MsgClaimDispatchCompensation.order:type_name -> task.v1.SignedOrderV2
+	27, // 9: task.v1.MsgClaimDispatchCompensation.ticket:type_name -> task.v1.DispatchTicketV1
+	28, // 10: task.v1.MsgClaimDispatchCompensation.accept:type_name -> task.v1.DispatchAcceptV1
+	29, // 11: task.v1.MsgClaimDispatchCompensationResponse.amount:type_name -> shared.v1.Amount
+	25, // 12: task.v1.MsgClaimDispatchCompensationResponse.status:type_name -> shared.v1.MutationStatusV1
+	30, // 13: task.v1.MsgRebutDispatchCompensation.record:type_name -> task.v1.DispatchRecordV1
+	31, // 14: task.v1.MsgRebutDispatchCompensation.reject:type_name -> task.v1.DispatchRejectV1
+	32, // 15: task.v1.MsgRebutDispatchCompensationResponse.claim_status:type_name -> task.v1.DispatchCompensationClaimStatusV1
+	25, // 16: task.v1.MsgRebutDispatchCompensationResponse.status:type_name -> shared.v1.MutationStatusV1
+	33, // 17: task.v1.MsgChallengeDispatchOmission.roster:type_name -> task.v1.DispatchRosterV1
+	33, // 18: task.v1.MsgChallengeDispatchOmission.first_round_roster:type_name -> task.v1.DispatchRosterV1
+	34, // 19: task.v1.MsgChallengeDispatchOmission.handraise_root:type_name -> task.v1.SignedHandraiseRootV1
+	35, // 20: task.v1.MsgChallengeDispatchOmission.inclusion_proof:type_name -> task.v1.HandraiseInclusionProofV1
+	36, // 21: task.v1.MsgChallengeDispatchOmission.non_inclusion_proof:type_name -> task.v1.DispatchRosterNonInclusionProofV1
+	34, // 22: task.v1.MsgChallengeDispatchOmission.bound_handraise_root:type_name -> task.v1.SignedHandraiseRootV1
+	37, // 23: task.v1.MsgChallengeDispatchOmissionResponse.challenge:type_name -> task.v1.DispatchChallengeState
+	25, // 24: task.v1.MsgChallengeDispatchOmissionResponse.status:type_name -> shared.v1.MutationStatusV1
+	33, // 25: task.v1.MsgChallengeDispatchDraw.roster:type_name -> task.v1.DispatchRosterV1
+	33, // 26: task.v1.MsgChallengeDispatchDraw.first_round_roster:type_name -> task.v1.DispatchRosterV1
+	37, // 27: task.v1.MsgChallengeDispatchDrawResponse.challenge:type_name -> task.v1.DispatchChallengeState
+	25, // 28: task.v1.MsgChallengeDispatchDrawResponse.status:type_name -> shared.v1.MutationStatusV1
+	37, // 29: task.v1.MsgChallengeDispatchSkipResponse.challenge:type_name -> task.v1.DispatchChallengeState
+	25, // 30: task.v1.MsgChallengeDispatchSkipResponse.status:type_name -> shared.v1.MutationStatusV1
+	37, // 31: task.v1.MsgReportDispatchRosterUnavailableResponse.challenge:type_name -> task.v1.DispatchChallengeState
+	25, // 32: task.v1.MsgReportDispatchRosterUnavailableResponse.status:type_name -> shared.v1.MutationStatusV1
+	30, // 33: task.v1.MsgChallengeDispatchDoubleDispatch.record:type_name -> task.v1.DispatchRecordV1
+	26, // 34: task.v1.MsgChallengeDispatchDoubleDispatch.order:type_name -> task.v1.SignedOrderV2
+	37, // 35: task.v1.MsgChallengeDispatchDoubleDispatchResponse.challenge:type_name -> task.v1.DispatchChallengeState
+	25, // 36: task.v1.MsgChallengeDispatchDoubleDispatchResponse.status:type_name -> shared.v1.MutationStatusV1
+	31, // 37: task.v1.MsgRespondDispatchChallenge.reject:type_name -> task.v1.DispatchRejectV1
+	33, // 38: task.v1.MsgRespondDispatchChallenge.roster:type_name -> task.v1.DispatchRosterV1
+	37, // 39: task.v1.MsgRespondDispatchChallengeResponse.challenge:type_name -> task.v1.DispatchChallengeState
+	25, // 40: task.v1.MsgRespondDispatchChallengeResponse.status:type_name -> shared.v1.MutationStatusV1
+	41, // [41:41] is the sub-list for method output_type
+	41, // [41:41] is the sub-list for method input_type
+	41, // [41:41] is the sub-list for extension type_name
+	41, // [41:41] is the sub-list for extension extendee
+	0,  // [0:41] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_msg_dispatch_proto_init() }
@@ -1421,10 +1574,10 @@ func file_task_v1_msg_dispatch_proto_init() {
 	file_task_v1_fee_rule_5_proto_init()
 	file_task_v1_msg_assignment_proto_init()
 	file_task_v1_msg_verification_proto_init()
-	file_task_v1_msg_dispatch_proto_msgTypes[4].OneofWrappers = []any{}
 	file_task_v1_msg_dispatch_proto_msgTypes[6].OneofWrappers = []any{}
 	file_task_v1_msg_dispatch_proto_msgTypes[8].OneofWrappers = []any{}
-	file_task_v1_msg_dispatch_proto_msgTypes[16].OneofWrappers = []any{
+	file_task_v1_msg_dispatch_proto_msgTypes[10].OneofWrappers = []any{}
+	file_task_v1_msg_dispatch_proto_msgTypes[18].OneofWrappers = []any{
 		(*MsgRespondDispatchChallenge_Reject)(nil),
 		(*MsgRespondDispatchChallenge_Roster)(nil),
 	}
@@ -1434,7 +1587,7 @@ func file_task_v1_msg_dispatch_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_msg_dispatch_proto_rawDesc), len(file_task_v1_msg_dispatch_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

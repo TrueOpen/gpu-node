@@ -289,7 +289,9 @@ func (e *productionInferExecutor) RunInfer(ctx context.Context, taskHash codec.H
 		Capability: task.Capability, BuilderOperatorAddress: dispatched.rec.Builder}
 	// The Dispatcher's same-stream fetch is the only input source (TD §5.1):
 	// it verified the input and committed it under the task hash before it
-	// admitted this responsibility. The Worker never fetches it itself.
+	// admitted this responsibility. The Worker never fetches it itself. Every
+	// attempt reads the stored input back and compares its hash, so nothing is
+	// generated, and no receipt signed, for an input that is not in the store.
 	inputSource := "local"
 	input, readErr := persistence.ReadArtifact(ctx, task.TaskID, string(layout.ArtifactTaskInput))
 	if readErr != nil || codec.HashBytes(input) != task.InputDigest {

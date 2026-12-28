@@ -230,6 +230,10 @@ const (
 	// nor penalised, and no verification fee is paid. The cause is in
 	// TaskAuditMetaState.unavailable_reason.
 	AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE AuditConclusionV1 = 7
+	// The recording Task Builder did not confirm a receipt the Worker submitted
+	// itself: never drawn, refunded in full, the Worker is neither paid nor
+	// penalised. TaskAuditMetaState.receipt_confirmation says which case it is.
+	AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED AuditConclusionV1 = 8
 )
 
 // Enum value maps for AuditConclusionV1.
@@ -243,6 +247,7 @@ var (
 		5: "AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED",
 		6: "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT",
 		7: "AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE",
+		8: "AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED",
 	}
 	AuditConclusionV1_value = map[string]int32{
 		"AUDIT_CONCLUSION_V1_UNSPECIFIED":             0,
@@ -253,6 +258,7 @@ var (
 		"AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED": 5,
 		"AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT":      6,
 		"AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE":    7,
+		"AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED":     8,
 	}
 )
 
@@ -281,6 +287,125 @@ func (x AuditConclusionV1) Number() protoreflect.EnumNumber {
 // Deprecated: Use AuditConclusionV1.Descriptor instead.
 func (AuditConclusionV1) EnumDescriptor() ([]byte, []int) {
 	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{3}
+}
+
+// ReceiptConfirmationV1 is where a receipt stands that the Worker submitted
+// itself under receipt_pending_blocks.
+type ReceiptConfirmationV1 int32
+
+const (
+	// The rule does not apply to this receipt.
+	ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_UNSPECIFIED ReceiptConfirmationV1 = 0
+	// Waiting for the recording Task Builder, until slow_due_height.
+	ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_PENDING ReceiptConfirmationV1 = 1
+	// It checked the receipt against the output it holds: the task goes on to the
+	// draw like any other.
+	ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_CONFIRMED ReceiptConfirmationV1 = 2
+	// It says that no output reached it. A record, never a ground for a penalty.
+	ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_NOT_RECEIVED ReceiptConfirmationV1 = 3
+	// It said nothing in time.
+	ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_LAPSED ReceiptConfirmationV1 = 4
+)
+
+// Enum value maps for ReceiptConfirmationV1.
+var (
+	ReceiptConfirmationV1_name = map[int32]string{
+		0: "RECEIPT_CONFIRMATION_V1_UNSPECIFIED",
+		1: "RECEIPT_CONFIRMATION_V1_PENDING",
+		2: "RECEIPT_CONFIRMATION_V1_CONFIRMED",
+		3: "RECEIPT_CONFIRMATION_V1_NOT_RECEIVED",
+		4: "RECEIPT_CONFIRMATION_V1_LAPSED",
+	}
+	ReceiptConfirmationV1_value = map[string]int32{
+		"RECEIPT_CONFIRMATION_V1_UNSPECIFIED":  0,
+		"RECEIPT_CONFIRMATION_V1_PENDING":      1,
+		"RECEIPT_CONFIRMATION_V1_CONFIRMED":    2,
+		"RECEIPT_CONFIRMATION_V1_NOT_RECEIVED": 3,
+		"RECEIPT_CONFIRMATION_V1_LAPSED":       4,
+	}
+)
+
+func (x ReceiptConfirmationV1) Enum() *ReceiptConfirmationV1 {
+	p := new(ReceiptConfirmationV1)
+	*p = x
+	return p
+}
+
+func (x ReceiptConfirmationV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReceiptConfirmationV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_v1_audit_proto_enumTypes[4].Descriptor()
+}
+
+func (ReceiptConfirmationV1) Type() protoreflect.EnumType {
+	return &file_task_v1_v1_audit_proto_enumTypes[4]
+}
+
+func (x ReceiptConfirmationV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReceiptConfirmationV1.Descriptor instead.
+func (ReceiptConfirmationV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{4}
+}
+
+// ReceiptDeliveryCheckV1 is what a Task Builder found when it looked for the
+// output of a receipt in its own store.
+type ReceiptDeliveryCheckV1 int32
+
+const (
+	// Not stated. Refused for a receipt that waits under receipt_pending_blocks,
+	// without effect for any other.
+	ReceiptDeliveryCheckV1_RECEIPT_DELIVERY_CHECK_V1_UNSPECIFIED ReceiptDeliveryCheckV1 = 0
+	// It holds the complete output, and its hash is the receipt's.
+	ReceiptDeliveryCheckV1_RECEIPT_DELIVERY_CHECK_V1_OUTPUT_HELD ReceiptDeliveryCheckV1 = 1
+	// No output reached it. Only for a receipt that waits; the billing fields are
+	// then unset.
+	ReceiptDeliveryCheckV1_RECEIPT_DELIVERY_CHECK_V1_OUTPUT_NOT_RECEIVED ReceiptDeliveryCheckV1 = 2
+)
+
+// Enum value maps for ReceiptDeliveryCheckV1.
+var (
+	ReceiptDeliveryCheckV1_name = map[int32]string{
+		0: "RECEIPT_DELIVERY_CHECK_V1_UNSPECIFIED",
+		1: "RECEIPT_DELIVERY_CHECK_V1_OUTPUT_HELD",
+		2: "RECEIPT_DELIVERY_CHECK_V1_OUTPUT_NOT_RECEIVED",
+	}
+	ReceiptDeliveryCheckV1_value = map[string]int32{
+		"RECEIPT_DELIVERY_CHECK_V1_UNSPECIFIED":         0,
+		"RECEIPT_DELIVERY_CHECK_V1_OUTPUT_HELD":         1,
+		"RECEIPT_DELIVERY_CHECK_V1_OUTPUT_NOT_RECEIVED": 2,
+	}
+)
+
+func (x ReceiptDeliveryCheckV1) Enum() *ReceiptDeliveryCheckV1 {
+	p := new(ReceiptDeliveryCheckV1)
+	*p = x
+	return p
+}
+
+func (x ReceiptDeliveryCheckV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReceiptDeliveryCheckV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_v1_audit_proto_enumTypes[5].Descriptor()
+}
+
+func (ReceiptDeliveryCheckV1) Type() protoreflect.EnumType {
+	return &file_task_v1_v1_audit_proto_enumTypes[5]
+}
+
+func (x ReceiptDeliveryCheckV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReceiptDeliveryCheckV1.Descriptor instead.
+func (ReceiptDeliveryCheckV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{5}
 }
 
 // V1MaterialUnavailableReasonV1 is why an audit concluded
@@ -332,11 +457,11 @@ func (x V1MaterialUnavailableReasonV1) String() string {
 }
 
 func (V1MaterialUnavailableReasonV1) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_v1_v1_audit_proto_enumTypes[4].Descriptor()
+	return file_task_v1_v1_audit_proto_enumTypes[6].Descriptor()
 }
 
 func (V1MaterialUnavailableReasonV1) Type() protoreflect.EnumType {
-	return &file_task_v1_v1_audit_proto_enumTypes[4]
+	return &file_task_v1_v1_audit_proto_enumTypes[6]
 }
 
 func (x V1MaterialUnavailableReasonV1) Number() protoreflect.EnumNumber {
@@ -345,7 +470,7 @@ func (x V1MaterialUnavailableReasonV1) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use V1MaterialUnavailableReasonV1.Descriptor instead.
 func (V1MaterialUnavailableReasonV1) EnumDescriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{4}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{6}
 }
 
 // DrawSeedStatusV1 is the state of one receipt height's shared draw seed.
@@ -385,11 +510,11 @@ func (x DrawSeedStatusV1) String() string {
 }
 
 func (DrawSeedStatusV1) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_v1_v1_audit_proto_enumTypes[5].Descriptor()
+	return file_task_v1_v1_audit_proto_enumTypes[7].Descriptor()
 }
 
 func (DrawSeedStatusV1) Type() protoreflect.EnumType {
-	return &file_task_v1_v1_audit_proto_enumTypes[5]
+	return &file_task_v1_v1_audit_proto_enumTypes[7]
 }
 
 func (x DrawSeedStatusV1) Number() protoreflect.EnumNumber {
@@ -398,7 +523,7 @@ func (x DrawSeedStatusV1) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DrawSeedStatusV1.Descriptor instead.
 func (DrawSeedStatusV1) EnumDescriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{5}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{7}
 }
 
 // V1QueueKindV1 names the three V1 block queues an item can be quarantined
@@ -447,11 +572,11 @@ func (x V1QueueKindV1) String() string {
 }
 
 func (V1QueueKindV1) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_v1_v1_audit_proto_enumTypes[6].Descriptor()
+	return file_task_v1_v1_audit_proto_enumTypes[8].Descriptor()
 }
 
 func (V1QueueKindV1) Type() protoreflect.EnumType {
-	return &file_task_v1_v1_audit_proto_enumTypes[6]
+	return &file_task_v1_v1_audit_proto_enumTypes[8]
 }
 
 func (x V1QueueKindV1) Number() protoreflect.EnumNumber {
@@ -460,7 +585,65 @@ func (x V1QueueKindV1) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use V1QueueKindV1.Descriptor instead.
 func (V1QueueKindV1) EnumDescriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{6}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{8}
+}
+
+// GatewayLapseReasonV1 is why a gateway lost its standing. When several apply
+// at once the lowest number is recorded.
+type GatewayLapseReasonV1 int32
+
+const (
+	// Never written.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_UNSPECIFIED GatewayLapseReasonV1 = 0
+	// It is not in the BuilderSet in force, or its admission was revoked.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_NOT_IN_SET GatewayLapseReasonV1 = 1
+	// Its service key is not active.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_SERVICE_KEY GatewayLapseReasonV1 = 2
+	// Its compensation account is below builder_compensation_account_min_balance.
+	GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE GatewayLapseReasonV1 = 3
+)
+
+// Enum value maps for GatewayLapseReasonV1.
+var (
+	GatewayLapseReasonV1_name = map[int32]string{
+		0: "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
+		1: "GATEWAY_LAPSE_REASON_V1_NOT_IN_SET",
+		2: "GATEWAY_LAPSE_REASON_V1_SERVICE_KEY",
+		3: "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE",
+	}
+	GatewayLapseReasonV1_value = map[string]int32{
+		"GATEWAY_LAPSE_REASON_V1_UNSPECIFIED":          0,
+		"GATEWAY_LAPSE_REASON_V1_NOT_IN_SET":           1,
+		"GATEWAY_LAPSE_REASON_V1_SERVICE_KEY":          2,
+		"GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE": 3,
+	}
+)
+
+func (x GatewayLapseReasonV1) Enum() *GatewayLapseReasonV1 {
+	p := new(GatewayLapseReasonV1)
+	*p = x
+	return p
+}
+
+func (x GatewayLapseReasonV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (GatewayLapseReasonV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_v1_audit_proto_enumTypes[9].Descriptor()
+}
+
+func (GatewayLapseReasonV1) Type() protoreflect.EnumType {
+	return &file_task_v1_v1_audit_proto_enumTypes[9]
+}
+
+func (x GatewayLapseReasonV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use GatewayLapseReasonV1.Descriptor instead.
+func (GatewayLapseReasonV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{9}
 }
 
 // SettlementPeriodEpochV1 is one segment of the settlement period schedule:
@@ -1038,8 +1221,20 @@ type TaskAuditMetaState struct {
 	BillingAnomalyClass BillingAnomalyClassV1 `protobuf:"varint,40,opt,name=billing_anomaly_class,json=billingAnomalyClass,proto3,enum=task.v1.BillingAnomalyClassV1" json:"billing_anomaly_class,omitempty"`
 	// Set with conclusion MATERIAL_UNAVAILABLE only.
 	UnavailableReason V1MaterialUnavailableReasonV1 `protobuf:"varint,41,opt,name=unavailable_reason,json=unavailableReason,proto3,enum=task.v1.V1MaterialUnavailableReasonV1" json:"unavailable_reason,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Where the gateway share of this task goes: the frozen
+	// unsubmitted_gateway_share_rule when the Worker submitted the receipt after
+	// the Task Builders' window or recorded the order itself, otherwise 0. Written
+	// once, with that transaction; a later billing check does not change it.
+	GatewayShareRule uint32 `protobuf:"varint,42,opt,name=gateway_share_rule,json=gatewayShareRule,proto3" json:"gateway_share_rule,omitempty"`
+	// The dispatch record was submitted by the Worker (MsgRecordOwnDispatch).
+	DispatchRecordedByWorker bool `protobuf:"varint,43,opt,name=dispatch_recorded_by_worker,json=dispatchRecordedByWorker,proto3" json:"dispatch_recorded_by_worker,omitempty"`
+	// Set when the Worker submitted the receipt under receipt_pending_blocks.
+	ReceiptConfirmation ReceiptConfirmationV1 `protobuf:"varint,44,opt,name=receipt_confirmation,json=receiptConfirmation,proto3,enum=task.v1.ReceiptConfirmationV1" json:"receipt_confirmation,omitempty"`
+	// The receipt came with the recording Task Builder's valid confirmation that
+	// it stored the output.
+	OutputConfirmedByGateway bool `protobuf:"varint,45,opt,name=output_confirmed_by_gateway,json=outputConfirmedByGateway,proto3" json:"output_confirmed_by_gateway,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TaskAuditMetaState) Reset() {
@@ -1359,6 +1554,269 @@ func (x *TaskAuditMetaState) GetUnavailableReason() V1MaterialUnavailableReasonV
 	return V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED
 }
 
+func (x *TaskAuditMetaState) GetGatewayShareRule() uint32 {
+	if x != nil {
+		return x.GatewayShareRule
+	}
+	return 0
+}
+
+func (x *TaskAuditMetaState) GetDispatchRecordedByWorker() bool {
+	if x != nil {
+		return x.DispatchRecordedByWorker
+	}
+	return false
+}
+
+func (x *TaskAuditMetaState) GetReceiptConfirmation() ReceiptConfirmationV1 {
+	if x != nil {
+		return x.ReceiptConfirmation
+	}
+	return ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_UNSPECIFIED
+}
+
+func (x *TaskAuditMetaState) GetOutputConfirmedByGateway() bool {
+	if x != nil {
+		return x.OutputConfirmedByGateway
+	}
+	return false
+}
+
+// GatewayReceiptCountState counts, for one gateway and settlement period, the
+// orders it recorded by how their receipts reached the chain. A record for
+// queries: nothing is decided on it, and a Worker that withholds receipts
+// raises the numbers as well.
+type GatewayReceiptCountState struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	BuilderAddress string                 `protobuf:"bytes,1,opt,name=builder_address,json=builderAddress,proto3" json:"builder_address,omitempty"`
+	// Settlement period of the dispatch records.
+	Period uint64 `protobuf:"varint,2,opt,name=period,proto3" json:"period,omitempty"`
+	// Receipts accepted for its orders, whoever submitted them.
+	Receipts uint64 `protobuf:"varint,3,opt,name=receipts,proto3" json:"receipts,omitempty"`
+	// Of these, submitted by the Worker under receipt_pending_blocks.
+	WorkerSubmitted uint64 `protobuf:"varint,4,opt,name=worker_submitted,json=workerSubmitted,proto3" json:"worker_submitted,omitempty"`
+	// Of worker_submitted, how the wait ended; the rest still waits.
+	Confirmed     uint64 `protobuf:"varint,5,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
+	NotReceived   uint64 `protobuf:"varint,6,opt,name=not_received,json=notReceived,proto3" json:"not_received,omitempty"`
+	Lapsed        uint64 `protobuf:"varint,7,opt,name=lapsed,proto3" json:"lapsed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GatewayReceiptCountState) Reset() {
+	*x = GatewayReceiptCountState{}
+	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayReceiptCountState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayReceiptCountState) ProtoMessage() {}
+
+func (x *GatewayReceiptCountState) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayReceiptCountState.ProtoReflect.Descriptor instead.
+func (*GatewayReceiptCountState) Descriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GatewayReceiptCountState) GetBuilderAddress() string {
+	if x != nil {
+		return x.BuilderAddress
+	}
+	return ""
+}
+
+func (x *GatewayReceiptCountState) GetPeriod() uint64 {
+	if x != nil {
+		return x.Period
+	}
+	return 0
+}
+
+func (x *GatewayReceiptCountState) GetReceipts() uint64 {
+	if x != nil {
+		return x.Receipts
+	}
+	return 0
+}
+
+func (x *GatewayReceiptCountState) GetWorkerSubmitted() uint64 {
+	if x != nil {
+		return x.WorkerSubmitted
+	}
+	return 0
+}
+
+func (x *GatewayReceiptCountState) GetConfirmed() uint64 {
+	if x != nil {
+		return x.Confirmed
+	}
+	return 0
+}
+
+func (x *GatewayReceiptCountState) GetNotReceived() uint64 {
+	if x != nil {
+		return x.NotReceived
+	}
+	return 0
+}
+
+func (x *GatewayReceiptCountState) GetLapsed() uint64 {
+	if x != nil {
+		return x.Lapsed
+	}
+	return 0
+}
+
+// GatewayLapseV1 is one span of heights in which a gateway had no standing.
+type GatewayLapseV1 struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// First block at whose end the standing was missing.
+	FromHeight uint64 `protobuf:"varint,1,opt,name=from_height,json=fromHeight,proto3" json:"from_height,omitempty"`
+	// First block at whose end it was back; zero while the lapse is open.
+	UntilHeight uint64 `protobuf:"varint,2,opt,name=until_height,json=untilHeight,proto3" json:"until_height,omitempty"`
+	// Reason at from_height.
+	Reason        GatewayLapseReasonV1 `protobuf:"varint,3,opt,name=reason,proto3,enum=task.v1.GatewayLapseReasonV1" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GatewayLapseV1) Reset() {
+	*x = GatewayLapseV1{}
+	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayLapseV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayLapseV1) ProtoMessage() {}
+
+func (x *GatewayLapseV1) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayLapseV1.ProtoReflect.Descriptor instead.
+func (*GatewayLapseV1) Descriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GatewayLapseV1) GetFromHeight() uint64 {
+	if x != nil {
+		return x.FromHeight
+	}
+	return 0
+}
+
+func (x *GatewayLapseV1) GetUntilHeight() uint64 {
+	if x != nil {
+		return x.UntilHeight
+	}
+	return 0
+}
+
+func (x *GatewayLapseV1) GetReason() GatewayLapseReasonV1 {
+	if x != nil {
+		return x.Reason
+	}
+	return GatewayLapseReasonV1_GATEWAY_LAPSE_REASON_V1_UNSPECIFIED
+}
+
+// GatewayStandingState records the heights at which a gateway could not record
+// orders (key builder_address). It is kept at the end of each block, for the
+// members of the BuilderSet and for the gateways that already have a row. That
+// starts when worker_record_window_blocks is first set and does not stop when it
+// is cleared: a Session keeps the value it was created with. The balance is
+// compared with the parameters in force. An order recorded with
+// MsgRecordOwnDispatch needs an accept_height in no lapse, that is outside
+// from_height <= accept_height < until_height, and not below since_height.
+type GatewayStandingState struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	BuilderAddress string                 `protobuf:"bytes,1,opt,name=builder_address,json=builderAddress,proto3" json:"builder_address,omitempty"`
+	// First height this row covers.
+	SinceHeight uint64 `protobuf:"varint,2,opt,name=since_height,json=sinceHeight,proto3" json:"since_height,omitempty"`
+	// Ascending and disjoint; only the last can be open. A lapse that no order
+	// can still refer to is dropped, and so is the oldest above the limit of 16.
+	Lapses        []*GatewayLapseV1 `protobuf:"bytes,3,rep,name=lapses,proto3" json:"lapses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GatewayStandingState) Reset() {
+	*x = GatewayStandingState{}
+	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayStandingState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayStandingState) ProtoMessage() {}
+
+func (x *GatewayStandingState) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayStandingState.ProtoReflect.Descriptor instead.
+func (*GatewayStandingState) Descriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GatewayStandingState) GetBuilderAddress() string {
+	if x != nil {
+		return x.BuilderAddress
+	}
+	return ""
+}
+
+func (x *GatewayStandingState) GetSinceHeight() uint64 {
+	if x != nil {
+		return x.SinceHeight
+	}
+	return 0
+}
+
+func (x *GatewayStandingState) GetLapses() []*GatewayLapseV1 {
+	if x != nil {
+		return x.Lapses
+	}
+	return nil
+}
+
 // DrawHeightSeedState is the draw seed every receipt anchored at one height
 // shares. Queueing a task later never changes the seed.
 type DrawHeightSeedState struct {
@@ -1381,7 +1839,7 @@ type DrawHeightSeedState struct {
 
 func (x *DrawHeightSeedState) Reset() {
 	*x = DrawHeightSeedState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1851,7 @@ func (x *DrawHeightSeedState) String() string {
 func (*DrawHeightSeedState) ProtoMessage() {}
 
 func (x *DrawHeightSeedState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[7]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1864,7 @@ func (x *DrawHeightSeedState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrawHeightSeedState.ProtoReflect.Descriptor instead.
 func (*DrawHeightSeedState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{7}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DrawHeightSeedState) GetAnchorHeight() uint64 {
@@ -1506,7 +1964,7 @@ type WorkerPeriodDispatchSeqState struct {
 
 func (x *WorkerPeriodDispatchSeqState) Reset() {
 	*x = WorkerPeriodDispatchSeqState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1518,7 +1976,7 @@ func (x *WorkerPeriodDispatchSeqState) String() string {
 func (*WorkerPeriodDispatchSeqState) ProtoMessage() {}
 
 func (x *WorkerPeriodDispatchSeqState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[8]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1531,7 +1989,7 @@ func (x *WorkerPeriodDispatchSeqState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodDispatchSeqState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodDispatchSeqState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{8}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *WorkerPeriodDispatchSeqState) GetWorker() string {
@@ -1568,7 +2026,7 @@ type WorkerPeriodFloorState struct {
 
 func (x *WorkerPeriodFloorState) Reset() {
 	*x = WorkerPeriodFloorState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1580,7 +2038,7 @@ func (x *WorkerPeriodFloorState) String() string {
 func (*WorkerPeriodFloorState) ProtoMessage() {}
 
 func (x *WorkerPeriodFloorState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[9]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1593,7 +2051,7 @@ func (x *WorkerPeriodFloorState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodFloorState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodFloorState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{9}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WorkerPeriodFloorState) GetWorker() string {
@@ -1630,7 +2088,7 @@ type WorkerPeriodSlowUncheckedState struct {
 
 func (x *WorkerPeriodSlowUncheckedState) Reset() {
 	*x = WorkerPeriodSlowUncheckedState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1642,7 +2100,7 @@ func (x *WorkerPeriodSlowUncheckedState) String() string {
 func (*WorkerPeriodSlowUncheckedState) ProtoMessage() {}
 
 func (x *WorkerPeriodSlowUncheckedState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[10]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1655,7 +2113,7 @@ func (x *WorkerPeriodSlowUncheckedState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodSlowUncheckedState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodSlowUncheckedState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{10}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WorkerPeriodSlowUncheckedState) GetWorker() string {
@@ -1692,7 +2150,7 @@ type BuilderPeriodOpsForceState struct {
 
 func (x *BuilderPeriodOpsForceState) Reset() {
 	*x = BuilderPeriodOpsForceState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +2162,7 @@ func (x *BuilderPeriodOpsForceState) String() string {
 func (*BuilderPeriodOpsForceState) ProtoMessage() {}
 
 func (x *BuilderPeriodOpsForceState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[11]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1717,7 +2175,7 @@ func (x *BuilderPeriodOpsForceState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuilderPeriodOpsForceState.ProtoReflect.Descriptor instead.
 func (*BuilderPeriodOpsForceState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{11}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *BuilderPeriodOpsForceState) GetBuilder() string {
@@ -1756,7 +2214,7 @@ type WorkerPeriodFenwickNodeState struct {
 
 func (x *WorkerPeriodFenwickNodeState) Reset() {
 	*x = WorkerPeriodFenwickNodeState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1768,7 +2226,7 @@ func (x *WorkerPeriodFenwickNodeState) String() string {
 func (*WorkerPeriodFenwickNodeState) ProtoMessage() {}
 
 func (x *WorkerPeriodFenwickNodeState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[12]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1781,7 +2239,7 @@ func (x *WorkerPeriodFenwickNodeState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodFenwickNodeState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodFenwickNodeState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{12}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WorkerPeriodFenwickNodeState) GetWorker() string {
@@ -1835,7 +2293,7 @@ type WorkerPeriodPruneDueState struct {
 
 func (x *WorkerPeriodPruneDueState) Reset() {
 	*x = WorkerPeriodPruneDueState{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1847,7 +2305,7 @@ func (x *WorkerPeriodPruneDueState) String() string {
 func (*WorkerPeriodPruneDueState) ProtoMessage() {}
 
 func (x *WorkerPeriodPruneDueState) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[13]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1860,7 +2318,7 @@ func (x *WorkerPeriodPruneDueState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerPeriodPruneDueState.ProtoReflect.Descriptor instead.
 func (*WorkerPeriodPruneDueState) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{13}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WorkerPeriodPruneDueState) GetDueHeight() uint64 {
@@ -1902,7 +2360,7 @@ type QueryTaskBillingAttestationRequest struct {
 
 func (x *QueryTaskBillingAttestationRequest) Reset() {
 	*x = QueryTaskBillingAttestationRequest{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1914,7 +2372,7 @@ func (x *QueryTaskBillingAttestationRequest) String() string {
 func (*QueryTaskBillingAttestationRequest) ProtoMessage() {}
 
 func (x *QueryTaskBillingAttestationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[14]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1927,7 +2385,7 @@ func (x *QueryTaskBillingAttestationRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use QueryTaskBillingAttestationRequest.ProtoReflect.Descriptor instead.
 func (*QueryTaskBillingAttestationRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{14}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *QueryTaskBillingAttestationRequest) GetTaskId() []byte {
@@ -1949,13 +2407,18 @@ type QueryTaskBillingAttestationResponse struct {
 	BuilderAttestedBillingUnits  uint64                 `protobuf:"varint,4,opt,name=builder_attested_billing_units,json=builderAttestedBillingUnits,proto3" json:"builder_attested_billing_units,omitempty"`
 	AttestedBillingDigest        []byte                 `protobuf:"bytes,5,opt,name=attested_billing_digest,json=attestedBillingDigest,proto3" json:"attested_billing_digest,omitempty"`
 	BillingAnomalyClass          BillingAnomalyClassV1  `protobuf:"varint,6,opt,name=billing_anomaly_class,json=billingAnomalyClass,proto3,enum=task.v1.BillingAnomalyClassV1" json:"billing_anomaly_class,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// TaskAuditMetaState.receipt_confirmation.
+	ReceiptConfirmation ReceiptConfirmationV1 `protobuf:"varint,7,opt,name=receipt_confirmation,json=receiptConfirmation,proto3,enum=task.v1.ReceiptConfirmationV1" json:"receipt_confirmation,omitempty"`
+	// While the receipt waits for a Task Builder's check, the height at which the
+	// wait ends; it moves back while the chain counts an outage. 0 otherwise.
+	CheckDueHeight uint64 `protobuf:"varint,8,opt,name=check_due_height,json=checkDueHeight,proto3" json:"check_due_height,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *QueryTaskBillingAttestationResponse) Reset() {
 	*x = QueryTaskBillingAttestationResponse{}
-	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1967,7 +2430,7 @@ func (x *QueryTaskBillingAttestationResponse) String() string {
 func (*QueryTaskBillingAttestationResponse) ProtoMessage() {}
 
 func (x *QueryTaskBillingAttestationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_v1_audit_proto_msgTypes[15]
+	mi := &file_task_v1_v1_audit_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1980,7 +2443,7 @@ func (x *QueryTaskBillingAttestationResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use QueryTaskBillingAttestationResponse.ProtoReflect.Descriptor instead.
 func (*QueryTaskBillingAttestationResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{15}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *QueryTaskBillingAttestationResponse) GetTaskId() []byte {
@@ -2023,6 +2486,20 @@ func (x *QueryTaskBillingAttestationResponse) GetBillingAnomalyClass() BillingAn
 		return x.BillingAnomalyClass
 	}
 	return BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED
+}
+
+func (x *QueryTaskBillingAttestationResponse) GetReceiptConfirmation() ReceiptConfirmationV1 {
+	if x != nil {
+		return x.ReceiptConfirmation
+	}
+	return ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_UNSPECIFIED
+}
+
+func (x *QueryTaskBillingAttestationResponse) GetCheckDueHeight() uint64 {
+	if x != nil {
+		return x.CheckDueHeight
+	}
+	return 0
 }
 
 var File_task_v1_v1_audit_proto protoreflect.FileDescriptor
@@ -2070,7 +2547,7 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\bfailures\x18\t \x01(\rR\bfailures\x12)\n" +
 	"\x10quarantine_count\x18\n" +
 	" \x01(\rR\x0fquarantineCount\x126\n" +
-	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\x8b\x10\n" +
+	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\x8a\x12\n" +
 	"\x12TaskAuditMetaState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12'\n" +
 	"\x0fdispatch_period\x18\x02 \x01(\x04R\x0edispatchPeriod\x12!\n" +
@@ -2116,7 +2593,28 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x13force_closed_height\x18& \x01(\x04R\x11forceClosedHeight\x12<\n" +
 	"\x17attested_billing_digest\x18' \x01(\fB\x04\xc8\xf3\x18\x02R\x15attestedBillingDigest\x12R\n" +
 	"\x15billing_anomaly_class\x18( \x01(\x0e2\x1e.task.v1.BillingAnomalyClassV1R\x13billingAnomalyClass\x12U\n" +
-	"\x12unavailable_reason\x18) \x01(\x0e2&.task.v1.V1MaterialUnavailableReasonV1R\x11unavailableReason\"\xba\x03\n" +
+	"\x12unavailable_reason\x18) \x01(\x0e2&.task.v1.V1MaterialUnavailableReasonV1R\x11unavailableReason\x12,\n" +
+	"\x12gateway_share_rule\x18* \x01(\rR\x10gatewayShareRule\x12=\n" +
+	"\x1bdispatch_recorded_by_worker\x18+ \x01(\bR\x18dispatchRecordedByWorker\x12Q\n" +
+	"\x14receipt_confirmation\x18, \x01(\x0e2\x1e.task.v1.ReceiptConfirmationV1R\x13receiptConfirmation\x12=\n" +
+	"\x1boutput_confirmed_by_gateway\x18- \x01(\bR\x18outputConfirmedByGateway\"\x95\x02\n" +
+	"\x18GatewayReceiptCountState\x12A\n" +
+	"\x0fbuilder_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0ebuilderAddress\x12\x16\n" +
+	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1a\n" +
+	"\breceipts\x18\x03 \x01(\x04R\breceipts\x12)\n" +
+	"\x10worker_submitted\x18\x04 \x01(\x04R\x0fworkerSubmitted\x12\x1c\n" +
+	"\tconfirmed\x18\x05 \x01(\x04R\tconfirmed\x12!\n" +
+	"\fnot_received\x18\x06 \x01(\x04R\vnotReceived\x12\x16\n" +
+	"\x06lapsed\x18\a \x01(\x04R\x06lapsed\"\x8b\x01\n" +
+	"\x0eGatewayLapseV1\x12\x1f\n" +
+	"\vfrom_height\x18\x01 \x01(\x04R\n" +
+	"fromHeight\x12!\n" +
+	"\funtil_height\x18\x02 \x01(\x04R\vuntilHeight\x125\n" +
+	"\x06reason\x18\x03 \x01(\x0e2\x1d.task.v1.GatewayLapseReasonV1R\x06reason\"\xad\x01\n" +
+	"\x14GatewayStandingState\x12A\n" +
+	"\x0fbuilder_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0ebuilderAddress\x12!\n" +
+	"\fsince_height\x18\x02 \x01(\x04R\vsinceHeight\x12/\n" +
+	"\x06lapses\x18\x03 \x03(\v2\x17.task.v1.GatewayLapseV1R\x06lapses\"\xba\x03\n" +
 	"\x13DrawHeightSeedState\x12#\n" +
 	"\ranchor_height\x18\x01 \x01(\x04R\fanchorHeight\x121\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x19.task.v1.DrawSeedStatusV1R\x06status\x12\x0e\n" +
@@ -2162,14 +2660,16 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x06period\x18\x03 \x01(\x04R\x06period\x12\x18\n" +
 	"\abuilder\x18\x04 \x01(\bR\abuilder\"C\n" +
 	"\"QueryTaskBillingAttestationRequest\x12\x1d\n" +
-	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\xb3\x03\n" +
+	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\xb0\x04\n" +
 	"#QueryTaskBillingAttestationResponse\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12O\n" +
 	"\x14billing_check_status\x18\x02 \x01(\x0e2\x1d.task.v1.BillingCheckStatusV1R\x12billingCheckStatus\x12E\n" +
 	"\x1fhas_builder_billing_attestation\x18\x03 \x01(\bR\x1chasBuilderBillingAttestation\x12C\n" +
 	"\x1ebuilder_attested_billing_units\x18\x04 \x01(\x04R\x1bbuilderAttestedBillingUnits\x12<\n" +
 	"\x17attested_billing_digest\x18\x05 \x01(\fB\x04\xc8\xf3\x18\x02R\x15attestedBillingDigest\x12R\n" +
-	"\x15billing_anomaly_class\x18\x06 \x01(\x0e2\x1e.task.v1.BillingAnomalyClassV1R\x13billingAnomalyClass*\xb6\x01\n" +
+	"\x15billing_anomaly_class\x18\x06 \x01(\x0e2\x1e.task.v1.BillingAnomalyClassV1R\x13billingAnomalyClass\x12Q\n" +
+	"\x14receipt_confirmation\x18\a \x01(\x0e2\x1e.task.v1.ReceiptConfirmationV1R\x13receiptConfirmation\x12(\n" +
+	"\x10check_due_height\x18\b \x01(\x04R\x0echeckDueHeight*\xb6\x01\n" +
 	"\x14BillingCheckStatusV1\x12'\n" +
 	"#BILLING_CHECK_STATUS_V1_UNSPECIFIED\x10\x00\x12$\n" +
 	" BILLING_CHECK_STATUS_V1_VERIFIED\x10\x01\x12#\n" +
@@ -2184,7 +2684,7 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"!AUDIT_TRIGGER_KIND_V1_RANDOM_TIER\x10\x01\x12)\n" +
 	"%AUDIT_TRIGGER_KIND_V1_BILLING_PENDING\x10\x02\x12$\n" +
 	" AUDIT_TRIGGER_KIND_V1_ESCALATION\x10\x03\x12#\n" +
-	"\x1fAUDIT_TRIGGER_KIND_V1_OPS_FORCE\x10\x04*\xcd\x02\n" +
+	"\x1fAUDIT_TRIGGER_KIND_V1_OPS_FORCE\x10\x04*\xfa\x02\n" +
 	"\x11AuditConclusionV1\x12#\n" +
 	"\x1fAUDIT_CONCLUSION_V1_UNSPECIFIED\x10\x00\x12'\n" +
 	"#AUDIT_CONCLUSION_V1_UNSELECTED_PASS\x10\x01\x12\x1c\n" +
@@ -2193,7 +2693,18 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x1fAUDIT_CONCLUSION_V1_HARD_REJECT\x10\x04\x12/\n" +
 	"+AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED\x10\x05\x12*\n" +
 	"&AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT\x10\x06\x12,\n" +
-	"(AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE\x10\a*\xac\x02\n" +
+	"(AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE\x10\a\x12+\n" +
+	"'AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED\x10\b*\xda\x01\n" +
+	"\x15ReceiptConfirmationV1\x12'\n" +
+	"#RECEIPT_CONFIRMATION_V1_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fRECEIPT_CONFIRMATION_V1_PENDING\x10\x01\x12%\n" +
+	"!RECEIPT_CONFIRMATION_V1_CONFIRMED\x10\x02\x12(\n" +
+	"$RECEIPT_CONFIRMATION_V1_NOT_RECEIVED\x10\x03\x12\"\n" +
+	"\x1eRECEIPT_CONFIRMATION_V1_LAPSED\x10\x04*\xa1\x01\n" +
+	"\x16ReceiptDeliveryCheckV1\x12)\n" +
+	"%RECEIPT_DELIVERY_CHECK_V1_UNSPECIFIED\x10\x00\x12)\n" +
+	"%RECEIPT_DELIVERY_CHECK_V1_OUTPUT_HELD\x10\x01\x121\n" +
+	"-RECEIPT_DELIVERY_CHECK_V1_OUTPUT_NOT_RECEIVED\x10\x02*\xac\x02\n" +
 	"\x1dV1MaterialUnavailableReasonV1\x121\n" +
 	"-V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED\x10\x00\x124\n" +
 	"0V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED\x10\x01\x121\n" +
@@ -2209,7 +2720,12 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x15V1_QUEUE_KIND_V1_DRAW\x10\x01\x12!\n" +
 	"\x1dV1_QUEUE_KIND_V1_BILLING_HOLD\x10\x02\x12\x1c\n" +
 	"\x18V1_QUEUE_KIND_V1_ARREARS\x10\x03\x12!\n" +
-	"\x1dV1_QUEUE_KIND_V1_SLOW_RECEIPT\x10\x04B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"\x1dV1_QUEUE_KIND_V1_SLOW_RECEIPT\x10\x04*\xc2\x01\n" +
+	"\x14GatewayLapseReasonV1\x12'\n" +
+	"#GATEWAY_LAPSE_REASON_V1_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"GATEWAY_LAPSE_REASON_V1_NOT_IN_SET\x10\x01\x12'\n" +
+	"#GATEWAY_LAPSE_REASON_V1_SERVICE_KEY\x10\x02\x120\n" +
+	",GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE\x10\x03B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_v1_audit_proto_rawDescOnce sync.Once
@@ -2223,58 +2739,68 @@ func file_task_v1_v1_audit_proto_rawDescGZIP() []byte {
 	return file_task_v1_v1_audit_proto_rawDescData
 }
 
-var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_task_v1_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
+var file_task_v1_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_task_v1_v1_audit_proto_goTypes = []any{
 	(BillingCheckStatusV1)(0),                   // 0: task.v1.BillingCheckStatusV1
 	(BillingAnomalyClassV1)(0),                  // 1: task.v1.BillingAnomalyClassV1
 	(AuditTriggerKindV1)(0),                     // 2: task.v1.AuditTriggerKindV1
 	(AuditConclusionV1)(0),                      // 3: task.v1.AuditConclusionV1
-	(V1MaterialUnavailableReasonV1)(0),          // 4: task.v1.V1MaterialUnavailableReasonV1
-	(DrawSeedStatusV1)(0),                       // 5: task.v1.DrawSeedStatusV1
-	(V1QueueKindV1)(0),                          // 6: task.v1.V1QueueKindV1
-	(*SettlementPeriodEpochV1)(nil),             // 7: task.v1.SettlementPeriodEpochV1
-	(*SettlementPeriodBaseState)(nil),           // 8: task.v1.SettlementPeriodBaseState
-	(*OutagePauseClockState)(nil),               // 9: task.v1.OutagePauseClockState
-	(*BuilderHeartbeatState)(nil),               // 10: task.v1.BuilderHeartbeatState
-	(*AuditPoolLedgerState)(nil),                // 11: task.v1.AuditPoolLedgerState
-	(*VerifierArrearsState)(nil),                // 12: task.v1.VerifierArrearsState
-	(*TaskAuditMetaState)(nil),                  // 13: task.v1.TaskAuditMetaState
-	(*DrawHeightSeedState)(nil),                 // 14: task.v1.DrawHeightSeedState
-	(*WorkerPeriodDispatchSeqState)(nil),        // 15: task.v1.WorkerPeriodDispatchSeqState
-	(*WorkerPeriodFloorState)(nil),              // 16: task.v1.WorkerPeriodFloorState
-	(*WorkerPeriodSlowUncheckedState)(nil),      // 17: task.v1.WorkerPeriodSlowUncheckedState
-	(*BuilderPeriodOpsForceState)(nil),          // 18: task.v1.BuilderPeriodOpsForceState
-	(*WorkerPeriodFenwickNodeState)(nil),        // 19: task.v1.WorkerPeriodFenwickNodeState
-	(*WorkerPeriodPruneDueState)(nil),           // 20: task.v1.WorkerPeriodPruneDueState
-	(*QueryTaskBillingAttestationRequest)(nil),  // 21: task.v1.QueryTaskBillingAttestationRequest
-	(*QueryTaskBillingAttestationResponse)(nil), // 22: task.v1.QueryTaskBillingAttestationResponse
-	(*v1.Amount)(nil),                           // 23: shared.v1.Amount
+	(ReceiptConfirmationV1)(0),                  // 4: task.v1.ReceiptConfirmationV1
+	(ReceiptDeliveryCheckV1)(0),                 // 5: task.v1.ReceiptDeliveryCheckV1
+	(V1MaterialUnavailableReasonV1)(0),          // 6: task.v1.V1MaterialUnavailableReasonV1
+	(DrawSeedStatusV1)(0),                       // 7: task.v1.DrawSeedStatusV1
+	(V1QueueKindV1)(0),                          // 8: task.v1.V1QueueKindV1
+	(GatewayLapseReasonV1)(0),                   // 9: task.v1.GatewayLapseReasonV1
+	(*SettlementPeriodEpochV1)(nil),             // 10: task.v1.SettlementPeriodEpochV1
+	(*SettlementPeriodBaseState)(nil),           // 11: task.v1.SettlementPeriodBaseState
+	(*OutagePauseClockState)(nil),               // 12: task.v1.OutagePauseClockState
+	(*BuilderHeartbeatState)(nil),               // 13: task.v1.BuilderHeartbeatState
+	(*AuditPoolLedgerState)(nil),                // 14: task.v1.AuditPoolLedgerState
+	(*VerifierArrearsState)(nil),                // 15: task.v1.VerifierArrearsState
+	(*TaskAuditMetaState)(nil),                  // 16: task.v1.TaskAuditMetaState
+	(*GatewayReceiptCountState)(nil),            // 17: task.v1.GatewayReceiptCountState
+	(*GatewayLapseV1)(nil),                      // 18: task.v1.GatewayLapseV1
+	(*GatewayStandingState)(nil),                // 19: task.v1.GatewayStandingState
+	(*DrawHeightSeedState)(nil),                 // 20: task.v1.DrawHeightSeedState
+	(*WorkerPeriodDispatchSeqState)(nil),        // 21: task.v1.WorkerPeriodDispatchSeqState
+	(*WorkerPeriodFloorState)(nil),              // 22: task.v1.WorkerPeriodFloorState
+	(*WorkerPeriodSlowUncheckedState)(nil),      // 23: task.v1.WorkerPeriodSlowUncheckedState
+	(*BuilderPeriodOpsForceState)(nil),          // 24: task.v1.BuilderPeriodOpsForceState
+	(*WorkerPeriodFenwickNodeState)(nil),        // 25: task.v1.WorkerPeriodFenwickNodeState
+	(*WorkerPeriodPruneDueState)(nil),           // 26: task.v1.WorkerPeriodPruneDueState
+	(*QueryTaskBillingAttestationRequest)(nil),  // 27: task.v1.QueryTaskBillingAttestationRequest
+	(*QueryTaskBillingAttestationResponse)(nil), // 28: task.v1.QueryTaskBillingAttestationResponse
+	(*v1.Amount)(nil),                           // 29: shared.v1.Amount
 }
 var file_task_v1_v1_audit_proto_depIdxs = []int32{
-	7,  // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
-	23, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
-	23, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
-	23, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
-	23, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
-	23, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
-	23, // 6: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
+	10, // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
+	29, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
+	29, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
+	29, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
+	29, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
+	29, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
+	29, // 6: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
 	0,  // 7: task.v1.TaskAuditMetaState.billing_status:type_name -> task.v1.BillingCheckStatusV1
 	2,  // 8: task.v1.TaskAuditMetaState.trigger_kind:type_name -> task.v1.AuditTriggerKindV1
 	3,  // 9: task.v1.TaskAuditMetaState.conclusion:type_name -> task.v1.AuditConclusionV1
-	23, // 10: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
-	6,  // 11: task.v1.TaskAuditMetaState.quarantined_queue:type_name -> task.v1.V1QueueKindV1
+	29, // 10: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
+	8,  // 11: task.v1.TaskAuditMetaState.quarantined_queue:type_name -> task.v1.V1QueueKindV1
 	1,  // 12: task.v1.TaskAuditMetaState.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
-	4,  // 13: task.v1.TaskAuditMetaState.unavailable_reason:type_name -> task.v1.V1MaterialUnavailableReasonV1
-	5,  // 14: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
-	23, // 15: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
-	0,  // 16: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
-	1,  // 17: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	6,  // 13: task.v1.TaskAuditMetaState.unavailable_reason:type_name -> task.v1.V1MaterialUnavailableReasonV1
+	4,  // 14: task.v1.TaskAuditMetaState.receipt_confirmation:type_name -> task.v1.ReceiptConfirmationV1
+	9,  // 15: task.v1.GatewayLapseV1.reason:type_name -> task.v1.GatewayLapseReasonV1
+	18, // 16: task.v1.GatewayStandingState.lapses:type_name -> task.v1.GatewayLapseV1
+	7,  // 17: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
+	29, // 18: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
+	0,  // 19: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
+	1,  // 20: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
+	4,  // 21: task.v1.QueryTaskBillingAttestationResponse.receipt_confirmation:type_name -> task.v1.ReceiptConfirmationV1
+	22, // [22:22] is the sub-list for method output_type
+	22, // [22:22] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_v1_audit_proto_init() }
@@ -2287,8 +2813,8 @@ func file_task_v1_v1_audit_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_v1_audit_proto_rawDesc), len(file_task_v1_v1_audit_proto_rawDesc)),
-			NumEnums:      7,
-			NumMessages:   16,
+			NumEnums:      10,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
