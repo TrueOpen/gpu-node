@@ -42,6 +42,10 @@ func (l *LayoutStoreIndex) ListEvidenceChallenges(ctx context.Context, taskHash 
 	return layout.ListChallenges(ctx, l.Store, layout.StoredHash(taskHash))
 }
 
+func (l *LayoutStoreIndex) WithSharedArtifactLock(fn func() error) error {
+	return l.Store.WithSharedArtifactLock(fn)
+}
+
 func (l *LayoutStoreIndex) WithArtifactLock(fn func() error) error {
 	return l.Store.WithArtifactLock(fn)
 }

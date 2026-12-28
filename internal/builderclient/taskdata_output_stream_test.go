@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -331,12 +332,22 @@ func TestOutputStreamLiveSendingUsesPinnedTLSHTTP2(t *testing.T) {
 	}
 }
 
+// dropPooledChannels empties the sync.Pools of net/http, whose HTTP/2 server
+// keeps channels there. A channel may not cross the border of a synctest bubble.
+// A pool gives up what it holds at the second collection.
+func dropPooledChannels() {
+	runtime.GC()
+	runtime.GC()
+}
+
 // On the fake clock the 50 ms limit covers only the silence of the peer: the TLS
 // handshake, the signatures and the 8 MiB write take none of it, however slow
 // the machine is.
 func TestOutputStreamTimesOutSilentAcknowledgementsAndBlockedWrites(t *testing.T) {
 	for _, stage := range []string{"Header acknowledgement", "Fin acknowledgement", "send frame", "caller cancellation"} {
 		t.Run(stage, func(t *testing.T) {
+			dropPooledChannels()
+			defer dropPooledChannels()
 			synctest.Test(t, func(t *testing.T) {
 				text := "output"
 				if stage == "send frame" || stage == "caller cancellation" {

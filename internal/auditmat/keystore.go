@@ -681,6 +681,13 @@ func (s *KeyStore) toDisk(taskID [32]byte) {
 	}
 }
 
+// RetryDisk tries again to copy to disk, or to remove from it, what failed.
+func (s *KeyStore) RetryDisk() {
+	if s.disk != nil {
+		s.disk.retry()
+	}
+}
+
 func (s *KeyStore) preparePhase(chainID string, taskID [32]byte, phase string, key auditmaterial.Key, envelope []byte) ([32]byte, error) {
 	fp := auditmaterial.Fingerprint(chainID, taskID, key)
 	s.mu.Lock()

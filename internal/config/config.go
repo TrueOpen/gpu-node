@@ -752,6 +752,21 @@ type DispatchConfig struct {
 	// bound an order is still accepted and generated, and its output is sent
 	// once the chain has recorded it.
 	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
+	// IssueHeightToleranceBlocks is how many blocks the issue_height of a
+	// dispatch ticket may be from this node's own height (wire PHASE1_CONTRACT
+	// "Input attestation"). 0 means the default, 50.
+	IssueHeightToleranceBlocks uint64 `yaml:"issue_height_tolerance_blocks"`
+	// InputStoreBeforeAccept stores the order input before an accept that says
+	// input_held (wire PHASE1_CONTRACT "Input attestation"). Off by default:
+	// the accept goes once the input has arrived and matches the order, and the
+	// input is stored behind it, before the inference starts. On, a restart in
+	// between never needs the input from the Builder again, and the accept
+	// waits for the disk.
+	InputStoreBeforeAccept bool `yaml:"input_store_before_accept"`
+	// AttestationAnswerMarginMS is how long before a ticket's answer_by_ms an
+	// accept under input attestation is answered: the time to sign, store and
+	// send it. 0 means the default, 400.
+	AttestationAnswerMarginMS uint64 `yaml:"attestation_answer_margin_ms"`
 	// InlineInputMaxBytes is the largest order input this node takes inline
 	// in a dispatch offer (wire DispatchOfferV1.inline_input), so that a text
 	// order starts without a separate input read. 0, the default, takes

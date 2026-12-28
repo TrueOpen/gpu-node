@@ -623,6 +623,23 @@ type fakeDispatchEnqueuer struct {
 	noFlush bool
 	onFlush func()
 	flushes []uint64
+	// attests: the Builder declared input attestation; pending lists what
+	// SendInputPending sent.
+	attests bool
+	pending []*nexusv1.DispatchInputPendingV1
+}
+
+func (q *fakeDispatchEnqueuer) AttestsInput() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.attests
+}
+
+func (q *fakeDispatchEnqueuer) SendInputPending(m *nexusv1.DispatchInputPendingV1) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.pending = append(q.pending, m)
+	return nil
 }
 
 func (q *fakeDispatchEnqueuer) Enqueue(_ context.Context, p dispatchstream.Outgoing) (uint64, error) {
