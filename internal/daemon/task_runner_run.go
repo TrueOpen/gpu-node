@@ -1291,6 +1291,10 @@ func (r *TaskRunner) dropUnrecordedAssignment(ctx context.Context, taskHash layo
 	if held.WorkerAddress == "" || held.WorkerAddress == recordedWorker {
 		return nil
 	}
+	infer, err := layout.GetInferRecord(ctx, r.cfg.Store, taskHash)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
 	if err := layout.DeleteInferAssignment(ctx, r.cfg.Store, taskHash); err != nil {
 		return err
 	}
@@ -1298,6 +1302,9 @@ func (r *TaskRunner) dropUnrecordedAssignment(ctx context.Context, taskHash layo
 	delete(r.infer, key)
 	delete(r.recordWaits, key)
 	r.cancelInflight(responsibilityKey{role: "infer", hash: key})
+	r.cfg.Trace.Event("infer_records_replaced",
+		tasktrace.Str("task", infer.TaskID), tasktrace.Hash("task_hash", key),
+		tasktrace.Hash("ticket", codec.Hash(infer.DispatchTicketHash)), tasktrace.Str("recorded_worker", recordedWorker))
 	return nil
 }
 

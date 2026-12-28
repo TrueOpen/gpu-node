@@ -98,6 +98,34 @@ func TestCommitSweepKeepsTheVerifyRecord(t *testing.T) {
 	}
 }
 
+// TestSettlementEndsTheVerifyRecord applies a commit sweep that no reveal phase follows, then the settlement.
+func TestSettlementEndsTheVerifyRecord(t *testing.T) {
+	ctx := context.Background()
+	runner, db, hash := revealPhaseRunner(t, layout.StageCommitted, 0, TaskRunnerConfig{ChainStatus: fixedChainStatus{height: 640}})
+	apply := func(event chainclient.KeeperEvent) {
+		t.Helper()
+		event.TaskID, event.SessionID, event.Height = revealPhaseTaskID, "session-1", 633
+		effects, err := NewReconciler(ReconcilerOptions{
+			TaskReader:    staticKeeperTaskReader{snapshot: revealPhaseSnapshot(hash, 0)},
+			LocalTaskHash: func(context.Context, string) (codec.Hash, bool) { return hash, true },
+		}).Apply(ctx, []chainclient.KeeperEvent{event})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runner.ApplyReconcilerEffects(ctx, effects); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(chainclient.KeeperEvent{Type: chainclient.KeeperEventDeadlineSwept, Attributes: map[string]string{"deadline_kind": txclient.DeadlineKindVerifyCommit}})
+	if _, err := layout.GetVerifyRecord(ctx, db, layout.StoredHash(hash)); err != nil {
+		t.Fatalf("after the sweep: %v", err)
+	}
+	apply(chainclient.KeeperEvent{Type: chainclient.KeeperEventSettleAccepted, RawType: eventTaskSettled})
+	if _, err := layout.GetVerifyRecord(ctx, db, layout.StoredHash(hash)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("after the settlement: %v", err)
+	}
+}
+
 // TestAssignmentReplacesHeldRecords applies a verifier assignment to a store that holds records of the same task.
 func TestAssignmentReplacesHeldRecords(t *testing.T) {
 	ctx := context.Background()
