@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/TrueOpen/wire/dispatch"
@@ -77,18 +79,67 @@ func (c TextComputer) billingCheck(ctx context.Context, in ComputeInput, f Facts
 // service teacher-forces media input.
 var ErrMediaInputUnsupported = errors.New("teacher forcing of an audio or image input is not supported by this node's model service")
 
-// mediaInputMarkers are the OpenAI chat content part types that carry media.
-var mediaInputMarkers = [][]byte{[]byte(`"image_url"`), []byte(`"input_audio"`), []byte(`"audio_url"`), []byte(`"video_url"`),
-	[]byte(`"input_image"`), []byte(`"input_file"`)}
+// textContentParts are the types of the chat content parts that are text.
+var textContentParts = map[string]bool{"text": true, "input_text": true, "output_text": true, "refusal": true, "thinking": true}
 
-// HasMediaInput reports whether a chat order input names media content parts.
+// mediaContentKeys are the keys that make vLLM read a content part as media,
+// whatever its type says (_MEDIA_CONTENT_PART_KEYS).
+var mediaContentKeys = []string{"image_url", "input_image", "image_embeds", "image_pil", "audio_url", "input_audio", "audio_embeds",
+	"video_url", "video_embeds", "prompt_embeds"}
+
+// HasMediaInput reports whether a chat order input has a content part that is
+// not text: an image, audio, a video, a file, embeddings, or a type this node
+// does not know. It looks at the messages the inference path sends to the
+// engine, and only at them: a tool whose parameter is called image_url is no
+// image. Input that is not a chat request has none.
 func HasMediaInput(input []byte) bool {
-	for _, m := range mediaInputMarkers {
-		if bytes.Contains(input, m) {
+	raw, isChat := modelservice.ChatOrderMessages(input)
+	if !isChat {
+		return false
+	}
+	var messages []map[string]json.RawMessage
+	if json.Unmarshal(raw, &messages) != nil {
+		return false
+	}
+	for _, message := range messages {
+		for _, field := range []string{"reasoning", "reasoning_content"} {
+			// Reasoning is a string; as an object it may carry embeddings.
+			if value := bytes.TrimSpace(message[field]); len(value) > 0 && value[0] == '{' {
+				return true
+			}
+		}
+		var parts []json.RawMessage
+		if json.Unmarshal(message["content"], &parts) != nil {
+			continue // a string, null or absent
+		}
+		if slices.ContainsFunc(parts, isMediaPart) {
 			return true
 		}
 	}
 	return false
+}
+
+func isMediaPart(raw json.RawMessage) bool {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return false
+	}
+	var part map[string]json.RawMessage
+	if json.Unmarshal(raw, &part) != nil {
+		return true
+	}
+	for _, key := range mediaContentKeys {
+		if _, found := part[key]; found {
+			return true
+		}
+	}
+	kind, typed := part["type"]
+	if !typed {
+		_, isText := part["text"]
+		return !isText
+	}
+	var name string
+	return json.Unmarshal(kind, &name) != nil || !textContentParts[name]
 }
 
 // Compute implements Computer for text tasks; a step-sampled task is handed

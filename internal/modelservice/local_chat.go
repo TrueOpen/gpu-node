@@ -425,6 +425,14 @@ func renameReasoningContent(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
+// ChatOrderMessages returns the messages the inference path sends to the engine
+// for a chat order input. isChat is false for an input it does not serve as a
+// chat request.
+func ChatOrderMessages(input []byte) (messages json.RawMessage, isChat bool) {
+	chat, isChat, err := parseChatInferInput(input)
+	return chat.Messages, isChat && err == nil
+}
+
 // messagesEmpty reports whether the raw messages value is absent or an empty
 // array.
 func messagesEmpty(raw json.RawMessage) bool {
