@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -227,6 +228,79 @@ func TestARecordedRefusalOfAFileIsNotSentAgain(t *testing.T) {
 			t.Fatalf("height %d: %d sent, record %+v", c.height, tx.sent, got)
 		}
 	}
+}
+
+// refusingNode takes every transaction into the block of the chain's height, with
+// code 0, and never accepts the receipt.
+type refusingNode struct {
+	x      *dispatchHarness
+	blocks map[string]txclient.InclusionResult
+}
+
+func (n *refusingNode) Address(context.Context, txclient.Kind) (string, error) { return hrCortex, nil }
+
+func (n *refusingNode) Sign(_ context.Context, r txclient.SignRequest) ([]byte, error) {
+	return []byte(fmt.Sprintf("%s-%d", r.TaskID, r.AccountSequence)), nil
+}
+
+func (n *refusingNode) Account(context.Context, string) (txclient.Account, error) {
+	return txclient.Account{AccountNumber: 1, Sequence: uint64(len(n.blocks)) + 1}, nil
+}
+
+func (n *refusingNode) BroadcastTx(_ context.Context, tx []byte) (txclient.BroadcastResult, error) {
+	hash := codec.HashBytes(tx).String()
+	n.x.chain.with(func(c *fakeDispatchChain) {
+		c.assignment.Height = c.height
+		n.blocks[hash] = txclient.InclusionResult{Height: c.height, TxHash: hash}
+	})
+	return txclient.BroadcastResult{TxHash: hash}, nil
+}
+
+func (n *refusingNode) Tx(_ context.Context, hash string) (txclient.InclusionResult, error) {
+	if r, ok := n.blocks[hash]; ok {
+		return r, nil
+	}
+	return txclient.InclusionResult{}, txclient.ErrTxNotFound
+}
+
+// With the node's own Broadcaster and confirmer a recorded refusal is seen at once:
+// a text receipt goes out in a new transaction after 10 blocks, a file's does not.
+func TestARecordedRefusalThroughTheBroadcaster(t *testing.T) {
+	for name, want := range map[string]int{"text": 2, "file": 1} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			node := &refusingNode{blocks: map[string]txclient.InclusionResult{}}
+			tx := txclient.DefaultFeeCap(txclient.NewBroadcaster(txclient.BroadcasterConfig{ChainID: dpChainID, GasPayer: hrCortex, MaxFeeAmount: 10, FeeDenom: "uusdc",
+				GasLimit: 200000, MaxAttempts: 3, PollAttempts: 3, PollInterval: time.Nanosecond, Signer: node, RPC: node,
+				Confirmer: txclient.NewKeeperConfirmer(noTaskReader{})}), txclient.Coin{Amount: 10, Denom: "uusdc"})
+			x, _, _ := seedDispatchedInferWith(t, func(c *DispatcherConfig) { c.Tx, c.ServiceAddress, c.ReceiptRescueMarginBlocks = tx, hrCortex, 40 })
+			node.x = x
+			rec := x.record(t)
+			receipt := dpSignedReceipt(t, rec)
+			if name == "file" {
+				receipt.RequiredEvidenceCommitments = []builderclient.EvidenceCommitment{
+					{EvidenceKind: nodewire.EvidenceKindWorkerAnchorOpening, EvidenceHashOrRoot: codec.HashBytes([]byte("a")), EncodedSizeBytes: 9},
+				}
+			}
+			if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(rec.TicketHash), receipt); err != nil {
+				t.Fatal(err)
+			}
+			for _, height := range []uint64{121, 130, 131} {
+				x.chain.with(func(f *fakeDispatchChain) { f.height = height })
+				if err := x.d.Sweep(ctx); err != nil {
+					t.Fatalf("height %d: %v", height, err)
+				}
+			}
+			if got := x.record(t); len(node.blocks) != want || got.ReceiptAccepted || (got.RescueTxHash != "") != (name == "file") {
+				t.Fatalf("%d transactions, want %d; record %+v", len(node.blocks), want, got)
+			}
+		})
+	}
+}
+
+// noTaskReader fails the test's submission if the confirmer reads anything.
+type noTaskReader struct {
+	txclient.KeeperConfirmationReader
 }
 
 // payloadCarriesHex reports whether the base64 ProtoJSON payload carries the
