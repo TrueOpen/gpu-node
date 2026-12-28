@@ -174,7 +174,7 @@ def node_config(cfg: Dict[str, Any], pin: str) -> Dict[str, Any]:
         "dispatch": {
             "builders": cfg["builders"], "retiring_builders": [], "evidence_retention_blocks": 201600,
             "handraise": {"heartbeat_ms": 10000, "ttl_ms": 30000, "min_change_interval_ms": 500}, "min_price_bid": {x: r["min_price_bid"] for x, r in zip(ref, rows)},
-            "stream": {"keepalive_ms": 15000, "max_missed": 3}, "receipt_rescue_margin_blocks": 5, "omission": {"roster_grace_blocks": 20, "challenge_margin_blocks": 5},
+            "stream": {"keepalive_ms": 15000, "max_missed": 3}, "receipt_rescue_margin_blocks": 20, "omission": {"roster_grace_blocks": 20, "challenge_margin_blocks": 5},
             "honour_chain_pause": True, "intake_gate": {"file": f"{root}/run/intake.json", "max_age_s": 15}},
         "diffusion": diffusion,
         "audit_material": {"enabled": True, "key_dir": f"{root}/ram/audit-keys", "key_service_listen": f"0.0.0.0:{port['keys']}",

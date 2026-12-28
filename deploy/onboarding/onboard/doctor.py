@@ -29,6 +29,8 @@ CLOCK_WARN_S, CLOCK_FAIL_S = 2.0, 10.0
 BLOCK_AGE_WARN_S, BLOCK_AGE_FAIL_S = 10.0, 60.0
 NODE_LAG_BLOCKS = 20
 MIN_CPUS = 4
+# cortexd takes no new orders when less than 20 GiB would stay free (audit_material.min_free_disk_bytes).
+RUNNING_DISK_GB = 25
 
 
 @dataclass
@@ -171,7 +173,7 @@ def check_resources(t: Target) -> List[Row]:
     out.append(Row(PASS if ok else FAIL, "ram", f"内存 {ram:.0f} GB，需要 {need['ram_gb']} GB", f"{ram:.0f} GB of memory, needs {need['ram_gb']} GB",
                    "" if ok else "换内存更大的机器。", "" if ok else "Use a machine with more memory."))
     free = hostinfo.disk_free_gb(t.root)
-    want = 10 if t.installed else need["disk_gb"]
+    want = RUNNING_DISK_GB if t.installed else need["disk_gb"]
     ok = free >= want
     out.append(Row(PASS if ok else FAIL, "disk", f"{t.root} 所在磁盘空闲 {free:.0f} GB，需要 {want} GB", f"{free:.0f} GB free for {t.root}, needs {want} GB",
                    "" if ok else "清理磁盘，或用 --root 换到更大的盘。", "" if ok else "Free some space, or choose a larger disk with --root."))
