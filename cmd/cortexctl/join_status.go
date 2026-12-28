@@ -81,7 +81,7 @@ func (j *joinRun) declared(ctx context.Context, id string, model []byte) (joinMo
 	if err != nil && !errors.Is(err, chainclient.ErrNotFound) {
 		return m, err
 	}
-	live, err := j.chain.InferenceSupportLive(ctx, j.account.OperatorAddress, id)
+	live, err := j.chain.ModelSupportLive(ctx, j.account.OperatorAddress, id, !j.cfg.DiffusionOnly())
 	if err != nil {
 		return m, err
 	}

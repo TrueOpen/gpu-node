@@ -82,7 +82,7 @@ func (c *joinFakeChain) OperatorEnvClass(context.Context, string, []byte) (*task
 	return &taskv1.QueryOperatorEnvClassResponse{Declared: true, AllowedForModel: !c.notAllowed, State: &taskv1.OperatorEnvClassState{EnvClassId: c.envClass}}, nil
 }
 
-func (c *joinFakeChain) InferenceSupportLive(context.Context, string, string) (bool, error) {
+func (c *joinFakeChain) ModelSupportLive(context.Context, string, string, bool) (bool, error) {
 	return c.live, c.readErr
 }
 
@@ -396,12 +396,26 @@ func TestJoinDeclare(t *testing.T) {
 	if res.EnvClassID != joinTestEnv || !slices.Equal(chain.sent, []txclient.Kind{txclient.MsgDeclareOperatorEnvClass, txclient.MsgDeclareModelSupport}) {
 		t.Fatalf("%+v sent %v", res, chain.sent)
 	}
+	// A text node declares verification too, a node of image or audio models does not.
+	wantVerification := func(want bool) {
+		t.Helper()
+		var msg txclient.DeclareModelSupportMessage
+		if err := json.Unmarshal(chain.payloads[txclient.MsgDeclareModelSupport], &msg); err != nil {
+			t.Fatal(err)
+		}
+		if !msg.InferenceCapability || msg.VerificationCapability != want {
+			t.Fatalf("declared %+v", msg)
+		}
+	}
+	wantVerification(true)
 	chain.sent, chain.envClass, chain.live = nil, joinTestEnv, true
 	if res = declare(); res.State != stateDone || res.Changed || len(chain.sent) != 0 {
 		t.Fatalf("%+v sent %v", res, chain.sent)
 	}
 	chain.live = false // expired
+	j.cfg.Diffusion.ServiceURL = "http://127.0.0.1:8090"
 	declare()
+	wantVerification(false)
 	if !slices.Equal(chain.sent, []txclient.Kind{txclient.MsgDeclareModelSupport}) {
 		t.Fatalf("sent %v", chain.sent)
 	}

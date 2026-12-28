@@ -31,7 +31,7 @@ type joinReader interface {
 	ServiceBond(ctx context.Context, operator string) (chainclient.ServiceBondSnapshot, error)
 	ServiceRoleLock(ctx context.Context, operator string) (hubv1.ServiceRoleLockV1, error)
 	OperatorEnvClass(ctx context.Context, operator string, modelID []byte) (*taskv1.QueryOperatorEnvClassResponse, error)
-	InferenceSupportLive(ctx context.Context, operator, modelID string) (bool, error)
+	ModelSupportLive(ctx context.Context, operator, modelID string, verification bool) (bool, error)
 	ServiceDescriptor(ctx context.Context, participantType, operator string, height uint64) (chainclient.ServiceDescriptorSnapshot, error)
 	AdmissionCheck(ctx context.Context, operator string, modelID []byte) (chainclient.AdmissionCheckView, error)
 	payoutReader
@@ -248,13 +248,17 @@ func (j *joinRun) declare(ctx context.Context, modelID, registry string) error {
 	case !declared.GetAllowedForModel():
 		return refused("ENV_CLASS_NOT_ALLOWED", "模型不允许这个环境类", "The model does not allow this environment class")
 	}
-	live, err := j.chain.InferenceSupportLive(ctx, op, modelID)
+	// What cortexd declares and waits for: a node with a text model service has
+	// both capabilities (newModelRegistry). The role lock keeps a Worker out of
+	// the Verifier draw.
+	verification := !j.cfg.DiffusionOnly()
+	live, err := j.chain.ModelSupportLive(ctx, op, modelID, verification)
 	if err != nil {
 		return chainErr(err)
 	}
 	if !live {
 		payload, err := txclient.MarshalMessage(txclient.MsgDeclareModelSupport,
-			txclient.DeclareModelSupportMessage{OperatorAddress: op, ModelID: txclient.ProtoBytes32(modelID), InferenceCapability: true})
+			txclient.DeclareModelSupportMessage{OperatorAddress: op, ModelID: txclient.ProtoBytes32(modelID), InferenceCapability: true, VerificationCapability: verification})
 		if err != nil {
 			return err
 		}
