@@ -317,6 +317,19 @@ func TestNoDrawChallengeOnDoubt(t *testing.T) {
 	})
 }
 
+// A node that did not take the challenge may be behind: its opinion of the evidence stops nothing.
+func TestDrawChallengeTurnedAwayByANodeBehindIsSentAgain(t *testing.T) {
+	x := newDraw(t, []uint32{2})
+	x.draw.window = 2000
+	x.tx.code, x.tx.first = txclient.CodeInsufficientFee, 1
+	x.tx.setReject("insufficient fee: DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID: committed draw follows the frozen pool order")
+	x.see()
+	_ = x.sweeps(201, 400)
+	if len(x.tx.requests()) != 2 {
+		t.Fatalf("%d challenges", len(x.tx.requests()))
+	}
+}
+
 // A refusal of the evidence means the chain judges draws by other rules. The
 // stop outlives a restart and ends after a day.
 func TestARefusedDrawChallengeStopsTheWatcher(t *testing.T) {
