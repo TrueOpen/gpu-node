@@ -120,8 +120,28 @@ def licence_mark(data: Dict[str, Any]) -> str:
 
 
 def manifest_hash(raw: bytes) -> str:
-    """The hash of a manifest as the chain keeps it."""
-    domain = b"TRUEOPEN_MODEL_MANIFEST_V4"
+    """The hash of a manifest as the chain keeps it. Fail-closed on unknown version or mismatched runtime_class."""
+    try:
+        doc = json.loads(raw)
+    except (UnicodeDecodeError, ValueError) as err:
+        raise ValueError(f"manifest is not valid JSON: {err}") from None
+    if not isinstance(doc, dict):
+        raise ValueError("manifest must be a JSON object")
+    version = doc.get("manifest_version")
+    reqs = doc.get("runtime_requirements")
+    if reqs is not None and not isinstance(reqs, dict):
+        raise ValueError("manifest runtime_requirements must be an object")
+    runtime_class = reqs.get("runtime_class") if isinstance(reqs, dict) else None
+    if type(version) is int and version == 1:
+        if runtime_class not in (None, "DIFFUSION_STEP_SAMPLE_V1"):
+            raise ValueError(f"unsupported runtime_class {runtime_class!r} for manifest_version 1")
+        domain = b"TRUEOPEN_DIFFUSION_MODEL_MANIFEST_V1"
+    elif type(version) is int and version == 4:
+        if runtime_class not in (None, "CAUSAL_LM_PREFILL_LOGPROBS_V1"):
+            raise ValueError(f"unsupported runtime_class {runtime_class!r} for manifest_version 4")
+        domain = b"TRUEOPEN_MODEL_MANIFEST_V4"
+    else:
+        raise ValueError(f"unsupported manifest_version: {version!r}")
     return hashlib.sha256(b"TRUEOPEN_FRAME_V1" + struct.pack(">I", len(domain)) + domain + struct.pack(">Q", len(raw)) + raw).hexdigest()
 
 

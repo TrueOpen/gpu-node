@@ -35,7 +35,7 @@ def parser() -> argparse.ArgumentParser:
 
     for name, help_text in (("install", "check the machine, then install"), ("doctor", "check the machine only")):
         s = add(name, help_text)
-        s.add_argument("--network", help="network file (see networks/testnet.example.json)")
+        s.add_argument("--network", help="network file (see networks/trueopen-testnet-2.json)")
         s.add_argument("--models", default="", help="comma separated model ids; see the models command")
         s.add_argument("--gpu", type=int, default=0, help="GPU index")
         s.add_argument("--packages", default="", help="folder with model packages, only ever from a checkout of the official registry: a folder has no hash that vouches for it")

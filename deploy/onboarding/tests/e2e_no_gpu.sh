@@ -69,6 +69,13 @@ chmod +x "$work/fake/nvidia-smi"
 export PATH="$work/fake:$PATH"
 "$here/node.sh" models --network "$work/net.json" > "$work/models" 2>&1
 ok "models are read by address and hash" sh -c "grep -q ember-small '$work/models' && grep -q 'this machine' '$work/models'"
+ok "bundled trueopen-testnet-2 network file loads cleanly" python3 - "$here" <<'P'
+import sys
+sys.path[:0] = [sys.argv[1]]
+from onboard import table as tables
+net = tables.load_network(sys.argv[1] + "/networks/trueopen-testnet-2.json")
+assert net["chain_id"] == "trueopen-testnet-2" and net["rpc_endpoint"] == "https://testnet-rpc.trueopen.ai" and net["rest_endpoint"] == "https://testnet-rest.trueopen.ai", net
+P
 refuses() { # <what> <word> <arguments...>
 	"$here/install.sh" "${@:3}" > "$work/refused" 2>&1; rc=$?
 	if [ "$rc" = 2 ] && has "$work/refused" "$2" && [ ! -e "$root" ]; then echo "PASS install refuses $1"; else echo "FAIL install refuses $1"; bad=1; tail -40 "$work/refused"; fi

@@ -37,7 +37,7 @@ Where the chain admits nodes without a bond, or a model asks for no stake, there
 
 ## What you must supply
 
-- a network file: obtain it only from TrueOpen's official repository or release (or fill in a copy of `networks/testnet.example.json` using official endpoints and hashes). **The network file is the root of trust**: it names the node binaries, model packages and chain endpoints installed as root, so never use one from an untrusted source. Gateways are read from the chain;
+- a network file: use the bundled `networks/trueopen-testnet-2.json` for `trueopen-testnet-2` (endpoints `https://testnet-rpc.trueopen.ai` and `https://testnet-rest.trueopen.ai` with pinned `node_tls_pubkey_hash`; update the pin if the `*.trueopen.ai` TLS certificate rotates, and pair with `--bin-dir` and an official `--packages` checkout until release binaries and package hashes are pinned), or fill in a copy of `networks/testnet.example.json` using official endpoints and hashes. **The network file is the root of trust**: it names the node binaries, model packages and chain endpoints installed as root, so never use one from an untrusted source. Gateways are read from the chain;
 - `cortexd` and `cortexctl`: a URL and SHA-256 in the network file, or `--bin-dir` with your own build (`make build`);
 - model packages: a list of `url` and `sha256` under `packages` in the network file, or `--packages <folder>`. **Only pass `--packages` with a checkout of the official registry (`github.com/TrueOpen/public-model-registry`)**: a local folder has no hash vouching for it, and its contents decide what is installed as root.
 
