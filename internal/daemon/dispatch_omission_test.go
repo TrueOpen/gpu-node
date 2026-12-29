@@ -631,28 +631,40 @@ func TestRefusedChallengeIsAbandonedButADuplicateIsOurs(t *testing.T) {
 }
 
 // A challenge that does not land, as from a service address that cannot pay, is sent less and
-// less often until just before the window ends.
+// less often, and again at the usual pace at the end of the window. Sweeps skip heights.
 func TestUnsentChallengeBacksOff(t *testing.T) {
 	x := newOmission(t, omLeaf(2, 250, "m"))
 	x.chain.params.ChallengeWindowBlocks = 1_000
 	x.tx.reject, x.tx.code = "spendable balance 0uusdc is smaller than 1250uusdc: insufficient funds", txclient.CodeInsufficientFunds
 	x.observe()
+	const step = 4
 	var sent []uint64
-	for h := uint64(201); h <= 1_210; h++ {
+	for h := uint64(201); h <= 1_210; h += step {
 		before := len(x.tx.requests())
 		x.sweepAt(h)
 		if len(x.tx.requests()) != before {
 			sent = append(sent, h)
 		}
 	}
-	recheck, end := x.w.cfg.RecheckBlocks, 200+uint64(1_000)-x.w.cfg.ChallengeMarginBlocks-1
-	for i := 1; i < len(sent); i++ {
-		if want := min(sent[i-1]+recheck<<min(i-1, 7), end); sent[i] != want {
+	recheck, closing := x.w.cfg.RecheckBlocks, 200+uint64(1_000)-x.w.cfg.ChallengeMarginBlocks
+	last, tail := closing-lastTriesBlocks, 0
+	for i, h := range sent {
+		if h >= last {
+			tail++
+		}
+		if i == 0 {
+			continue
+		}
+		want := sent[i-1] + recheck
+		if sent[i-1] < last {
+			want = min(sent[i-1]+recheck<<min(i-1, 7), last)
+		}
+		if h < want || h >= want+step {
 			t.Fatalf("submissions at %v: number %d, want at %d", sent, i, want)
 		}
 	}
-	if len(sent) < 6 || sent[len(sent)-1] != end {
-		t.Fatalf("submissions at %v, want the last at %d", sent, end)
+	if len(sent) > 12 || tail < 2 {
+		t.Fatalf("submissions at %v, %d of them from %d on", sent, tail, last)
 	}
 }
 
@@ -696,6 +708,22 @@ func TestNextRootIsTriedAfterARefusedProof(t *testing.T) {
 	}
 	if omChallenge(t, reqs[0]).GetHandraiseRoot().GetRootHeight() != 180 || omChallenge(t, reqs[1]).GetHandraiseRoot().GetRootHeight() != 182 {
 		t.Fatal("the bound root comes first, then the newest one")
+	}
+
+	// The same when the chain takes no message without a fee and the proof is judged before it is paid for.
+	v := with(2, good)
+	v.tx.reject, v.tx.code, v.tx.first = refused, txclient.CodeInsufficientFee, 1
+	v.observe()
+	v.sweepAt(201)
+	if c := v.state(); c.State != layout.OmissionResolved || len(v.tx.requests()) != 2 {
+		t.Fatalf("%d challenges, case %+v", len(v.tx.requests()), c)
+	}
+	u := with(8, good)
+	u.tx.reject, u.tx.code = refused, txclient.CodeInsufficientFee
+	u.observe()
+	u.sweepAt(201)
+	if c := u.state(); !c.State.Open() || c.Unsent != 1 || len(u.tx.requests()) != maxRefusedOmissionProofs {
+		t.Fatalf("%d challenges, case %+v", len(u.tx.requests()), c)
 	}
 
 	y := with(8, good)

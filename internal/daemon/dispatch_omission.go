@@ -362,7 +362,7 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 		w.cfg.Logger.Warn("no roster for a candidate omission", "task", c.TaskID.String(), "err", miss)
 		return w.rosterMissing(ctx, c, cands[0].round, height, closeAt, p)
 	}
-	refused := ""
+	refused, notRun := "", ""
 	refusals := 0
 	for _, cand := range cands { // rounds in record order: the earliest omitted round wins (S8 Q2)
 		bound := rounds[cand.round].GetHandraiseRoot()
@@ -405,15 +405,24 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 				// bound it to the record's digest).
 				msg.BoundHandraiseRoot = proto.Clone(bound).(*taskv1.SignedHandraiseRootV1)
 			}
-			reason, err := w.challenge(ctx, c, cand.round, msg, height, closeAt, p)
+			reason, ran, err := w.challenge(ctx, c, cand.round, msg, height, closeAt, p)
 			if err != nil || reason == "" {
 				return err
 			}
 			// The chain refused this proof. Another root may still prove it.
-			if refused, refusals = reason, refusals+1; refusals == maxRefusedOmissionProofs {
+			if refused, refusals = reason, refusals+1; !ran {
+				notRun = reason
+			}
+			if refusals == maxRefusedOmissionProofs {
+				if notRun != "" {
+					return w.unsent(ctx, c, "omission challenge", notRun, height, closeAt)
+				}
 				return w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+refused, 0, p)
 			}
 		}
+	}
+	if notRun != "" {
+		return w.unsent(ctx, c, "omission challenge", notRun, height, closeAt)
 	}
 	if refused != "" {
 		return w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+refused, 0, p)
@@ -543,48 +552,55 @@ func (w *OmissionWatcher) ownChallenge(ctx context.Context, c layout.OmissionCas
 	return s.Challenger == w.addrOr() && bytes.Equal(s.TaskID, c.TaskID[:]), nil
 }
 
-// challenge submits one proof of an omission. proofRefused is the chain's reason
-// when it refused this proof; the case is then still open.
-func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, round uint32, msg *taskv1.MsgChallengeDispatchOmission, height, closeAt uint64, p chainclient.DispatchParamsSnapshot) (proofRefused string, err error) {
+// challenge submits one proof of an omission. proofRefused is the reason when this proof
+// was refused; the case is then still open. ran is false when the refusal is that of a node
+// which did not take the message: it may be behind the chain, so it is no final answer.
+func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, round uint32, msg *taskv1.MsgChallengeDispatchOmission, height, closeAt uint64, p chainclient.DispatchParamsSnapshot) (proofRefused string, ran bool, err error) {
 	id, err := dispatchwire.OmissionChallengeID(w.cfg.ChainID, c.TaskID, round, w.cfg.Operator, w.addrOr())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	obs, err := w.submit(ctx, c, txclient.MsgChallengeDispatchOmission, msg, closeAt, id)
 	if err != nil {
-		return "", builderclient.Retryable(err)
+		return "", false, builderclient.Retryable(err)
 	}
 	if obs.Rejected {
 		if own, err := w.ownChallenge(ctx, c, id); err != nil {
-			return "", err
+			return "", false, err
 		} else if !own {
-			// A node that would not take the message may be behind the chain, so only an
-			// executed challenge is a final answer.
-			if obs.Code != txclient.CodeInsufficientFee && challengeRefused(obs.RejectReason) {
+			ran := obs.Code != txclient.CodeInsufficientFee
+			if !ran && strings.Contains(obs.RejectReason, challengeProofInvalid) {
+				return obs.RejectReason, false, nil
+			}
+			if ran && challengeRefused(obs.RejectReason) {
 				w.cfg.Logger.Error("omission challenge refused", "alert", AlertDispatchOmissionRefused, "task", c.TaskID.String(), "reason", obs.RejectReason)
 				if strings.Contains(obs.RejectReason, challengeProofInvalid) {
-					return obs.RejectReason, nil
+					return obs.RejectReason, true, nil
 				}
-				return "", w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+obs.RejectReason, 0, p)
+				return "", false, w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+obs.RejectReason, 0, p)
 			}
-			return "", w.unsent(ctx, c, "omission challenge", obs.RejectReason, height, closeAt)
+			return "", false, w.unsent(ctx, c, "omission challenge", obs.RejectReason, height, closeAt)
 		}
 	}
 	c, err = layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) {
 		x.State, x.Round, x.ChallengeID, x.ChallengeTx, x.NextCheckHeight = layout.OmissionChallenged, round, layout.StoredHash(id), obs.TxHash, height+w.cfg.RecheckBlocks
 	})
 	if err != nil {
-		return "", builderclient.Retryable(err)
+		return "", false, builderclient.Retryable(err)
 	}
-	return "", w.syncChallenge(ctx, c, c.ChallengeID, height, p)
+	return "", false, w.syncChallenge(ctx, c, c.ChallengeID, height, p)
 }
 
-// unsent backs the case off after a transaction that did not land: the wait doubles, and the
-// last try is just before the window is too close to its end.
+// lastTriesBlocks is how long before the challenge window is too close to its end a
+// transaction that does not land is tried at the usual pace again.
+const lastTriesBlocks = 30
+
+// unsent backs the case off after a transaction that did not land: the wait doubles until
+// lastTriesBlocks before the last height a challenge is sent at.
 func (w *OmissionWatcher) unsent(ctx context.Context, c layout.OmissionCase, what, reason string, height, closeAt uint64) error {
-	next := hrAddSat(height, w.cfg.RecheckBlocks<<min(c.Unsent, 7))
-	if margin := w.cfg.ChallengeMarginBlocks + 1; closeAt > margin {
-		next = min(next, max(height+1, closeAt-margin))
+	next := hrAddSat(height, w.cfg.RecheckBlocks)
+	if last := closeAt - min(closeAt, w.cfg.ChallengeMarginBlocks+lastTriesBlocks); height < last {
+		next = min(hrAddSat(height, w.cfg.RecheckBlocks<<min(c.Unsent, 7)), last)
 	}
 	w.cfg.Logger.Error(what+" not accepted; it is sent again later", "alert", AlertDispatchOmissionUnsent, "task", c.TaskID.String(),
 		"service_address", w.addrOr(), "attempt", c.Unsent+1, "next_at_height", next, "window_closes", closeAt, "reason", reason)
