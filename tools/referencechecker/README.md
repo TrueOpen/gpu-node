@@ -81,3 +81,15 @@ Required before use:
 3. Let it send the `beat` lines (one a minute) to another host that raises the alarm when they stop. If the watching host dies,
    nothing on it can say so.
 4. Run `close_intake.py --config gateways.json --check`, and again after each change of the gateways.
+
+## Before the first use
+
+Until all four are done, `shared_checker.py` must not give a FAIL and the intake must not be closed by itself. Set
+`--fresh /bin/false` (a failed order then gets no vote) and do not start `close_intake.py`.
+
+- [ ] On the real video server, make one text encoding wrong once: the log says `DISAGREE` and there is no FAIL.
+- [ ] Take all references down with the real gateways behind it: every gateway closes, the API stops offering the models, and
+      opening by hand works.
+- [ ] The notification and the alarm for missing beats have each reached a person once.
+- [ ] Load test: many failing orders in a row together with good ones. Each failing order takes two runs and a restart of the
+      server; the good ones must still be judged in time. Set `--run-s` from it.

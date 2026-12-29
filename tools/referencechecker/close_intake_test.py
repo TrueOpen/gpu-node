@@ -45,10 +45,10 @@ with tempfile.TemporaryDirectory() as d:
     class Run:
         n = 0
 
-        def __init__(self, gateways, *args, rest=None):
+        def __init__(self, gateways, *args, rest=None, slow=0):
             Run.n += 1; self.got = f"{d}/got{Run.n}"; cfg = f"{d}/config{Run.n}"; hook = f"{d}/hook{Run.n}"
             json.dump(dict(gateways=gateways, rest=rest or chain(*[(g["address"], "ACTIVE") for g in gateways])), open(cfg, "w")); open(self.got, "w").close()
-            open(hook, "w").write(f"#!/bin/sh\ncat >> {self.got}\n"); os.chmod(hook, 0o700)
+            open(hook, "w").write(f"#!/bin/sh\nsleep {slow}\ncat >> {self.got}\n"); os.chmod(hook, 0o700)
             self.p = subprocess.Popen([sys.executable, HERE + "/close_intake.py", "--config", cfg, "--exec", hook, "--confirm-s", "1", "--retry-s", "0.2", "--remind-s", "2", *args],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
@@ -100,6 +100,12 @@ with tempfile.TemporaryDirectory() as d:
     r.end()
     r = Run([gateway("j", "deaf")]); r.alert("down"); r.wait("close_failed"); threading.Timer(1, lambda: open(d + "/j.heard", "w").close()).start(); r.end()
     check("at the end of the watch the closing is finished", closed("j") and bool(r.rows("closed")))
+    r = Run([gateway("l")], slow=4)
+    for kind in ("health", "offline", "down"):
+        r.alert(kind)
+    time.sleep(2)
+    check("a notifier that hangs does not hold up the closing", closed("l") and not r.rows("health"))
+    r.end(); check("and still gets every line", [len(r.rows(k)) for k in ("health", "offline", "down", "closed", "watch_ended")] == [1] * 5, open(r.got).read())
     r = Run([gateway("k")]); r.p.stdin.write('{"alert": "beat", "health": 0}\n'); r.p.stdin.flush()
     check("a watch without --health is refused", bool(r.wait("no_health")) and r.p.wait(10) == 1)
 

@@ -43,6 +43,7 @@ if len({g["address"] for g in G}) < len(G) or len({g["stats"] for g in G}) < len
     sys.exit("two gateways have the same address or the same stats")
 out = threading.Lock()
 down, outage, ended = False, 0, False
+notes = queue.Queue()
 
 
 def say(kind, **more):
@@ -54,10 +55,22 @@ def say(kind, **more):
 
 def hook(line):
     if O.exec:
+        notes.put(line)
+
+
+def notify():
+    """In a thread of its own: a notifier that hangs must not hold up the closing."""
+    while (line := notes.get()) is not None:
         try:
             subprocess.run([O.exec], input=line + "\n", text=True, timeout=30, stdout=subprocess.DEVNULL)
         except Exception as e:
             print("exec failed:", e, file=sys.stderr, flush=True)
+
+
+def leave(code):
+    notes.put(None); notifier.join(60)               # the last notes, but not for ever
+    sys.stdout.flush()
+    os._exit(code)
 
 
 def accepting(g):
@@ -144,6 +157,8 @@ def close_all(mine):
     more = unlisted()
     for t in each:
         t.join()
+    if mine != outage:
+        return
     if len(done) < len(G):
         say("given_up", gateways=sorted({g["address"] for g in G} - set(done)), note="the references answer again; these gateways were not seen closed, look at them")
         return
@@ -161,6 +176,7 @@ def close_all(mine):
         time.sleep(min(O.confirm_s, 30))
 
 
+notifier = threading.Thread(target=notify, daemon=True); notifier.start()
 if O.check:
     bad = False
     for g in G:
@@ -168,7 +184,7 @@ if O.check:
             say("check", gateway=g["address"], accepting_orders=accepting(g))
         except Exception as e:
             bad = True; say("check", gateway=g["address"], error=f"{type(e).__name__} {e}"[:200])
-    sys.exit(unlisted() != [] or bad)
+    leave(int(unlisted() != [] or bad))
 lines = queue.Queue()
 threading.Thread(target=lambda: ([lines.put(x) for x in sys.stdin], lines.put(None)), daemon=True).start()
 running, looked = None, 0
@@ -190,7 +206,7 @@ while True:
     if kind:
         hook(line.strip())
     if kind == "beat" and not row.get("health"):
-        say("no_health", note="ref_watch.py runs without --health, so nothing would ever be closed"); sys.exit(1)
+        say("no_health", note="ref_watch.py runs without --health, so nothing would ever be closed"); leave(1)
     if kind == "down":
         was, down = down, row.get("open") is True
         if down and not was:
@@ -200,5 +216,4 @@ say("watch_ended", note="nothing watches the references")
 ended = True                                     # what is being closed is finished first
 if running:
     running.join(120)
-sys.stdout.flush()
-os._exit(1)
+leave(1)
