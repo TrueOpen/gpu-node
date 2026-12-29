@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/TrueOpen/wire/auditmaterial"
 )
@@ -70,7 +70,7 @@ func (d *DiskCopy) parkedTasks() [][32]byte {
 // park seals packed under a key of its own. The files are written aside and moved
 // into place together.
 func (d *DiskCopy) park(p Parked, packed []byte) error {
-	if err := d.room(len(packed)); err != nil {
+	if err := d.room(uint64(len(packed))); err != nil {
 		return err
 	}
 	key, err := auditmaterial.NewKey()
@@ -116,19 +116,54 @@ func (d *DiskCopy) park(p Parked, packed []byte) error {
 }
 
 // room fails when size more bytes would leave less than MinFreeBytes free.
-func (d *DiskCopy) room(size int) error {
+func (d *DiskCopy) room(size uint64) error {
 	least := d.cfg.MinFreeBytes
 	if least == 0 {
 		return nil
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(d.cfg.Dir, &st); err != nil {
+	free, err := d.freeBytes()
+	if err != nil {
 		return err
 	}
-	if free := uint64(st.Bavail) * uint64(st.Bsize); free < least+uint64(size) {
+	if size > math.MaxUint64-least || free < least+size {
 		return fmt.Errorf("%d bytes are free and %d must stay free", free, least)
 	}
 	return nil
+}
+
+// orderRoom fails unless free disk space strictly exceeds MinFreeBytes plus
+// reserved bytes.
+func (d *DiskCopy) orderRoom(reserved uint64) error {
+	least := d.cfg.MinFreeBytes
+	if least == 0 {
+		return nil
+	}
+	free, err := d.freeBytes()
+	if err != nil {
+		return err
+	}
+	if reserved > math.MaxUint64-least {
+		return fmt.Errorf("%d bytes are free, floor %d plus reserved %d overflows", free, least, reserved)
+	}
+	if need := least + reserved; free <= need {
+		return fmt.Errorf("%d bytes are free, more than %d (%d floor + %d reserved) must be free", free, need, least, reserved)
+	}
+	return nil
+}
+
+// DiskLow reports whether the disk copy is open with a free-space floor and
+// free disk space does not exceed MinFreeBytes plus reserved bytes.
+func (s *KeyStore) DiskLow() bool {
+	if s == nil || !s.CanPark() || s.disk.cfg.MinFreeBytes == 0 {
+		return false
+	}
+	s.mu.Lock()
+	reserved := s.reserved
+	s.mu.Unlock()
+	if reserved < 0 {
+		reserved = 0
+	}
+	return s.disk.orderRoom(uint64(reserved)) != nil
 }
 
 // CanPark reports whether this node keeps material on disk.
@@ -185,6 +220,38 @@ func (s *KeyStore) ParkedBundle(taskID [32]byte) ([]byte, bool, error) {
 	return packed, err == nil, err
 }
 
+// NoteParkedHeight raises the height stored with a parked bundle to at least
+// height, so a chain node behind height cannot make a sweep treat the task as
+// unknown. A task that is not parked is left as it is.
+func (s *KeyStore) NoteParkedHeight(taskID [32]byte, height uint64) error {
+	if s.disk == nil || height == 0 {
+		return nil
+	}
+	s.parkMu.Lock()
+	defer s.parkMu.Unlock()
+	path := filepath.Join(s.disk.parkedPath(taskID), parkedMeta)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var p Parked
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	if height <= p.Height {
+		return nil
+	}
+	p.Height = height
+	updated, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return writeReplace(path, updated)
+}
+
 // DropParked removes a parked bundle; its sealed key is overwritten first.
 func (s *KeyStore) DropParked(taskID [32]byte) error {
 	if s.disk == nil {
@@ -230,6 +297,9 @@ func (s *Service) Park(ctx context.Context, task TaskRef) error {
 	}
 	keys.parkMu.Lock()
 	defer keys.parkMu.Unlock()
+	if _, ok := keys.ParkedTask(task.TaskID); ok {
+		return nil
+	}
 	if err := keys.disk.park(Parked{TaskID: task.TaskID, Builder: task.Builder, Height: height}, packed); err != nil {
 		return fmt.Errorf("%w: task %s: %w", ErrNotParked, hex.EncodeToString(task.TaskID[:]), err)
 	}

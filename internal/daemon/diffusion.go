@@ -74,6 +74,10 @@ type DiffusionWorker struct {
 	// protocols keeps which protocol each recorded task runs under, as far as
 	// the chain has said. Only Step's goroutine touches it.
 	protocols map[string]taskProtocol
+	// v1NextPoll paces V1AuditMaterial polls for ivc-service video tasks so
+	// they do not query the chain on every Step pass. Only Step's goroutine
+	// touches it.
+	v1NextPoll map[string]videoV1Poll
 	// clock measures the block interval from the heights the audit pass
 	// reads, to turn the time left to an inference deadline into wall-clock
 	// time when BlockInterval is not configured. Guarded by mu.
@@ -105,6 +109,14 @@ type DiffusionWorker struct {
 	// keepMaterial, when that plane is on, keeps the material of an order that was
 	// not sampled for an audit that can still come (AuditMaterialPlane.keepUnsampled).
 	keepMaterial atomic.Pointer[func(context.Context, [32]byte) error]
+	// videoKeeper, when the V1 audit material plane is on, parks video orders on
+	// disk at delivery and raises their parked height at the lottery draw.
+	videoKeeper atomic.Pointer[videoMaterialKeeper]
+
+	// serviceHealthProbed and serviceDeleteOrder record whether the ivc worker
+	// service's /v1/health advertised "delete_order": true.
+	serviceHealthProbed atomic.Bool
+	serviceDeleteOrder  atomic.Bool
 
 	// mm7Mu guards mm7Cache (bounded single-copy RAM cache), mm7KnownTasks
 	// (on-disk task record index rebuilt on restart), and mm7Ready (latest
@@ -353,15 +365,15 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 		cfg.Logger = slog.Default()
 	}
 	w := &DiffusionWorker{
-		cfg:             cfg,
-		tasks:           diffusionTaskStore{dir: filepath.Join(cfg.StateDir, "tasks")},
-		files:           files,
-		log:             cfg.Logger.With("component", "diffusion"),
-		warned:          map[string]bool{},
-		prefetch:        map[string]*loraPrefetch{},
-		clock:           blockClock{maxAge: diffusionClockMaxAge},
-		loraStageLocks:  map[string]*sync.Mutex{},
-		activeLoRARefs:  map[string]int{},
+		cfg:               cfg,
+		tasks:             diffusionTaskStore{dir: filepath.Join(cfg.StateDir, "tasks")},
+		files:             files,
+		log:               cfg.Logger.With("component", "diffusion"),
+		warned:            map[string]bool{},
+		prefetch:          map[string]*loraPrefetch{},
+		clock:             blockClock{maxAge: diffusionClockMaxAge},
+		loraStageLocks:    map[string]*sync.Mutex{},
+		activeLoRARefs:    map[string]int{},
 		privateCASLoRAs:   map[string]privateCASLoRAState{},
 		mm7Cache:          map[string]*mm7TaskArtifacts{},
 		mm7KnownTasks:     map[string]string{},
@@ -957,6 +969,7 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 			room.Resize(id, auditMaterialEnvelopeBound(uint64(len(task.Input))+uint64(len(file))+generated.OpeningSizeBytes))
 		}
 	}
+	g.d.parkVideoAtDelivery(ctx, record)
 	return worker.DiffusionDelivery{
 		File: generated.File, MediaType: generated.MediaType, AnchorRoot: generated.AnchorRoot, FilePath: generated.FilePath,
 		OpeningHash: generated.OpeningHash, OpeningSizeBytes: generated.OpeningSizeBytes,
@@ -1720,6 +1733,16 @@ type diffusionTaskRecord struct {
 	// MM7Loopback marks a task executed via local llm-multimodal-worker loopback
 	// whose commitment is staged under /internal/ivc/stage/{order_id}.
 	MM7Loopback bool `json:"mm7_loopback,omitempty"`
+	// MaterialLost marks a video task whose source in the ivc service was
+	// reported missing before it could be parked on disk, so Step does not
+	// repeat alarms on every pass. Regenerating the task after a restart clears
+	// it so the regenerated material is parked.
+	MaterialLost bool `json:"material_lost,omitempty"`
+	// PendingDelete marks a settled ivc-service order whose DELETE /v1/order/<id>
+	// has not yet been confirmed by the engine; the task record is retained as a
+	// durable retry queue until confirmed.
+	PendingDelete bool   `json:"pending_delete,omitempty"`
+	DeleteWhy     string `json:"delete_why,omitempty"`
 }
 
 // diffusionTaskStore keeps one JSON file per task, written atomically.
@@ -1749,6 +1772,10 @@ func (s *diffusionTaskStore) putIfAbsent(record diffusionTaskRecord) error {
 	if existing, err := readDiffusionRecord(path); err == nil {
 		if existing.Root != record.Root || existing.OpeningSHA256 != record.OpeningSHA256 || existing.OutputHash != record.OutputHash {
 			return fmt.Errorf("task %s is recorded with another commitment", record.TaskID)
+		}
+		if existing.MaterialLost && !record.MaterialLost {
+			existing.MaterialLost = false
+			return writeDiffusionRecord(path, existing)
 		}
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -2095,7 +2122,7 @@ func (d *DiffusionWorker) learnProtocol(ctx context.Context, taskID string) {
 
 // forgetProtocols drops the tasks that no longer have a record.
 func (d *DiffusionWorker) forgetProtocols(records []diffusionTaskRecord) {
-	if len(d.protocols) == 0 {
+	if len(d.protocols) == 0 && len(d.v1NextPoll) == 0 {
 		return
 	}
 	held := make(map[string]bool, len(records))
@@ -2107,9 +2134,17 @@ func (d *DiffusionWorker) forgetProtocols(records []diffusionTaskRecord) {
 			delete(d.protocols, taskID)
 		}
 	}
+	for taskID := range d.v1NextPoll {
+		if !held[taskID] {
+			delete(d.v1NextPoll, taskID)
+		}
+	}
 }
 
 func (d *DiffusionWorker) stepTask(ctx context.Context, record diffusionTaskRecord) error {
+	if record.PendingDelete {
+		return d.forgetWithContext(ctx, record, nonEmpty(record.DeleteWhy, "pending delete retry"))
+	}
 	// The chain draws anchor audits only for tasks outside the V1 protocol. A
 	// task is asked about after a read found no audit, and skips the read only
 	// once the chain has said it is V1; every other task is read on each pass,
@@ -2140,12 +2175,12 @@ func (d *DiffusionWorker) stepTask(ctx context.Context, record diffusionTaskReco
 	}
 	switch {
 	case audit.GetWinnerWorker() != "" && audit.GetWinnerWorker() != d.cfg.Operator:
-		return d.forget(record, "the audit names another Worker")
+		return d.forgetWithContext(ctx, record, "the audit names another Worker")
 	case audit.GetFinalHeight() != 0:
-		return d.forget(record, "the audit is final")
+		return d.forgetWithContext(ctx, record, "the audit is final")
 	case !audit.GetSelected():
 		if audit.GetSampleHeight() != 0 {
-			return d.forget(record, "the task was not selected for an audit")
+			return d.forgetWithContext(ctx, record, "the task was not selected for an audit")
 		}
 		return nil
 	}
@@ -2330,6 +2365,10 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	if record.MM7Loopback || d.isMM7Loopback() {
 		d.DestroyMM7Stage(ctx, record.TaskID, why)
 		d.evictMM7Cache(record.TaskID)
+	} else if d.cfg.Service != nil {
+		if err := d.deleteServiceOrderForForget(ctx, &record, why); err != nil {
+			return err
+		}
 	}
 	d.files.Forget(record.TaskID)
 	if err := os.Remove(filepath.Join(d.cfg.StateDir, "openings", record.TaskID+".ivo")); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -2342,6 +2381,65 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	d.SweepExpiredPrivateCASLoRAs(0)
 	d.log.Info("diffusion task record dropped", "task_id", record.TaskID, "why", why)
 	return nil
+}
+
+func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, record *diffusionTaskRecord, why string) error {
+	if !d.serviceHealthProbed.Load() {
+		if !record.PendingDelete && !(d.keepsVideo(*record) && d.videoAuditMaterialEnabled()) {
+			return nil
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
+		health, err := d.cfg.Service.Health(probeCtx)
+		cancel()
+		if err == nil {
+			d.serviceDeleteOrder.Store(health.DeleteOrder)
+			d.serviceHealthProbed.Store(true)
+		} else {
+			var svcErr *imgvid.ServiceError
+			if errors.As(err, &svcErr) && svcErr.Status == http.StatusNotFound {
+				d.serviceDeleteOrder.Store(false)
+				d.serviceHealthProbed.Store(true)
+			} else {
+				_ = d.markPendingDelete(record, why)
+				d.log.Warn("ivc service health unread before order delete; keeping record to retry", "task_id", record.TaskID, "why", why, "error", err)
+				return err
+			}
+		}
+	}
+	if !d.serviceDeleteOrder.Load() {
+		return nil
+	}
+	if err := d.markPendingDelete(record, why); err != nil {
+		return err
+	}
+	deleted, err := d.cfg.Service.DeleteOrder(ctx, record.TaskID)
+	if err != nil {
+		var svcErr *imgvid.ServiceError
+		if errors.As(err, &svcErr) && (svcErr.Status == http.StatusNotFound || svcErr.Status == http.StatusMethodNotAllowed) {
+			probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
+			health, hErr := d.cfg.Service.Health(probeCtx)
+			cancel()
+			if hErr == nil && !health.DeleteOrder {
+				d.serviceDeleteOrder.Store(false)
+				return nil
+			}
+		}
+		d.log.Warn("ivc service order delete failed; keeping record to retry", "task_id", record.TaskID, "why", why, "error", err)
+		return err
+	}
+	d.log.Info("ivc service order deleted", "task_id", record.TaskID, "deleted", deleted, "why", why)
+	return nil
+}
+
+func (d *DiffusionWorker) markPendingDelete(record *diffusionTaskRecord, why string) error {
+	if record.PendingDelete && record.DeleteWhy != "" {
+		return nil
+	}
+	record.PendingDelete = true
+	if record.DeleteWhy == "" {
+		record.DeleteWhy = why
+	}
+	return d.tasks.update(*record)
 }
 
 func (d *DiffusionWorker) warnOnce(taskID, reason, message string, args ...any) {

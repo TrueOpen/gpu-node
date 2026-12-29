@@ -400,7 +400,10 @@ type AuditMaterialPlane struct {
 	unreachable atomic.Bool
 	// notKeptAt is when the material of an order that was not sampled could last
 	// not be kept on disk, 0 once one was (keepUnsampled).
-	notKeptAt    atomic.Int64
+	notKeptAt atomic.Int64
+	// diskLow tracks whether free disk space for parked audit material is at or
+	// below MinFreeDisk plus reserved bytes, for transition logging.
+	diskLow      atomic.Bool
 	noDiskMu     sync.Mutex
 	noDiskWarned time.Time
 	// parked is when the chain is asked next about each parked bundle; only
@@ -485,6 +488,7 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 	room.Bind(keys)
 	cfg.Diffusion.setMaterialRoom(room)
 	cfg.Diffusion.setMaterialKeeper(p.keepUnsampled)
+	cfg.Diffusion.setVideoMaterialKeeper(p)
 	// The sampling and material events of the Keeper poller drive the plane.
 	cfg.Runtime.SetAuditMaterialObserver(p.ObserveEvent)
 	return p, nil
@@ -501,7 +505,21 @@ func (p *AuditMaterialPlane) AdmissionBrake() interface{ AdmissionBrakeActive() 
 type planeBrake struct{ p *AuditMaterialPlane }
 
 func (b planeBrake) AdmissionBrakeActive() bool {
-	return b.p.unreachable.Load() || b.p.materialNotKept(b.p.notKeptAt.Load()) || b.p.keys.AdmissionBrakeActive()
+	return b.p.unreachable.Load() || b.p.materialNotKept(b.p.notKeptAt.Load()) || b.p.keys.AdmissionBrakeActive() || b.p.diskLowActive()
+}
+
+func (p *AuditMaterialPlane) diskLowActive() bool {
+	low := p.keys.DiskLow()
+	if prev := p.diskLow.Swap(low); prev != low {
+		if low {
+			p.log.Error("ALARM: no new orders are taken: free disk space for audit material does not exceed min_free_disk_bytes plus reserved bytes",
+				"disk_dir", p.cfg.DiskDir, "min_free_bytes", p.cfg.MinFreeDisk, "reserved_bytes", p.keys.Usage().Reserved)
+		} else {
+			p.log.Info("audit material disk space is above the floor again: new orders are taken",
+				"disk_dir", p.cfg.DiskDir, "min_free_bytes", p.cfg.MinFreeDisk)
+		}
+	}
+	return low
 }
 
 func nonEmpty(a, b string) string {

@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +87,28 @@ type DiskCopy struct {
 	// failed are the tasks whose last job did not succeed, and whether that
 	// job was a removal.
 	failed map[[32]byte]bool
+	// freeSpace, when non-nil (tests), replaces syscall.Statfs when checking
+	// available bytes on cfg.Dir.
+	freeSpace func(string) (uint64, error)
+}
+
+func (d *DiskCopy) freeBytes() (uint64, error) {
+	if d.freeSpace != nil {
+		return d.freeSpace(d.cfg.Dir)
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(d.cfg.Dir, &st); err != nil {
+		return 0, err
+	}
+	if st.Bsize <= 0 {
+		return 0, fmt.Errorf("statfs %s: non-positive block size %d", d.cfg.Dir, st.Bsize)
+	}
+	bsize := uint64(st.Bsize)
+	if bavail := uint64(st.Bavail); bavail > math.MaxUint64/bsize {
+		return math.MaxUint64, nil
+	} else {
+		return bavail * bsize, nil
+	}
 }
 
 type diskJob struct {

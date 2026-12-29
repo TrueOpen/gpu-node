@@ -105,6 +105,11 @@ func (d *DiffusionWorker) Probe(ctx context.Context) error {
 	if d.cfg.Service == nil {
 		return errors.New("diffusion needs the ivc worker service")
 	}
-	_, err := d.cfg.Service.Health(ctx)
-	return err
+	health, err := d.cfg.Service.Health(ctx)
+	if err != nil {
+		return err
+	}
+	d.serviceDeleteOrder.Store(health.DeleteOrder)
+	d.serviceHealthProbed.Store(true)
+	return nil
 }
