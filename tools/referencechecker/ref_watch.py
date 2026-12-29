@@ -21,6 +21,7 @@ EVENT alerts are counted per poll; what happened while this program was down is 
   disagree    two runs of one order differed on the card (from the log of shared_checker.py, a local file: run
               a second copy with --checker-log on the host of the Checkers)
   fresh_failed  a failed order had no second run because --fresh failed: no FAIL can be given until that is repaired
+  fail_withheld  an order failed twice and got no vote, because shared_checker.py runs without --fail on
 `beat` comes every --beat-s, on standard output only: a reader that misses it knows that this program is gone.
 --exec gets each line on stdin, e.g. a script that posts it to a chat. close_intake.py reads the output through a pipe."""
 import argparse, base64, collections, json, subprocess, sys, time, urllib.request
@@ -159,7 +160,7 @@ def poll():
                 end = f.seek(0, 2)
                 f.seek(end if log_at is None else log_at if log_at <= end else 0)     # shorter than before: a new file
                 for line in iter(f.readline, ""):
-                    for word, kind in (('"DISAGREE"', "disagree"), ('"FRESH_FAILED"', "fresh_failed")):
+                    for word, kind in (('"DISAGREE"', "disagree"), ('"FRESH_FAILED"', "fresh_failed"), ('"FAIL_WITHHELD"', "fail_withheld")):
                         if word in line:
                             count[kind].append(json.loads(line).get("request"))
                 log_at = f.tell()

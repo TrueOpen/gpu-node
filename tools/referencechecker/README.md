@@ -11,16 +11,17 @@ several independent ones**. Use it only for identities of one operator, never to
     # cortexd configuration, the same for every identity
     program: python3
     args: [".../shared_checker.py", "--dir", "/var/lib/refcheck", "--fresh", "/opt/refcheck/fresh.sh",
-           "--log", "/var/log/refcheck.jsonl", "--", PROGRAM, ARGS...]
+           "--fail", "on", "--log", "/var/log/refcheck.jsonl", "--", PROGRAM, ARGS...]
 
 What an identity votes:
 
 | runs of one order | vote |
 |---|---|
 | first run passes | PASS |
-| first run fails, the second fails with the same kind and the same steps | FAIL |
+| first run fails, the second fails with the same kind and the same steps | FAIL, or none without `--fail on` |
 | the two differ | none; `DISAGREE` in the log; the next try goes on until two runs in a row agree |
 | the checker abstains, reports a failure of its host or a wrong environment | passed through, for this identity only |
+| the output is not understood | none |
 
 **`--fresh` decides what the second run is worth.** A checker that uses a resident server (ComfyUI, a speech service) may get
 the first run's text encoding or weights back from its memory, and an error kept there would confirm itself. The program must
@@ -84,8 +85,10 @@ Required before use:
 
 ## Before the first use
 
-Until all four are done, `shared_checker.py` must not give a FAIL and the intake must not be closed by itself. Set
-`--fresh /bin/false` (a failed order then gets no vote) and do not start `close_intake.py`.
+Until all four are done no FAIL may be given and the intake must not be closed by itself: leave out `--fail on` for **every**
+identity (an order that fails then gets no vote) and do not start `close_intake.py`. Keep that time short: such an order ends
+as one nobody could check, and its GPU node is paid. The switch covers what goes through this wrapper; it does not cover
+verdicts that cortexd gives without a checker.
 
 - [ ] On the real video server, make one text encoding wrong once: the log says `DISAGREE` and there is no FAIL.
 - [ ] Take all references down with the real gateways behind it: every gateway closes, the API stops offering the models, and
@@ -93,3 +96,5 @@ Until all four are done, `shared_checker.py` must not give a FAIL and the intake
 - [ ] The notification and the alarm for missing beats have each reached a person once.
 - [ ] Load test: many failing orders in a row together with good ones. Each failing order takes two runs and a restart of the
       server; the good ones must still be judged in time. Set `--run-s` from it.
+
+The first and the last need `--fail on` and the real `--fresh`: do them away from the chain in use, and empty `--dir` after.

@@ -15,13 +15,14 @@ if k and os.path.exists(k): v = open(k).read()
 elif k: open(k, "w").write(v)
 if v == "ENV": sys.exit(2)
 if v == "HANG": time.sleep(60)
+odd, v = v.startswith("ODD"), v.removeprefix("ODD")     # exits 0 whatever it says
 vote, _, kind = v.partition(":")
 r = dict(label=t.get("label", ""), request_id=t["request"]["request_id"], vote=vote, kind=kind or None, reason="", sampled=[1], replay={"1": vote == "PASS"})
-print(json.dumps(r)); sys.exit(0 if vote == "PASS" else 1)
+print(json.dumps(r)); sys.exit(0 if vote == "PASS" or odd else 1)
 '''
 
 
-def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", deadline=60, code=None, kill=None, kept=False, fresh=0, prepare=None, limit=600):
+def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", deadline=60, code=None, kill=None, kept=False, fresh=0, prepare=None, limit=600, fail="on"):
     with tempfile.TemporaryDirectory() as d:
         open(d + "/fake.py", "w").write(FAKE); os.mkdir(d + "/reg"); open(d + "/reg/registry.json", "w").write("{}")
         open(d + "/fresh", "w").write(f"#!/bin/sh\nrm -f {d}/kept\necho x >> {d}/fresh.log\nexit {fresh}\n"); os.chmod(d + "/fresh", 0o600 if fresh == "no program" else 0o700)
@@ -39,7 +40,7 @@ def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", dea
             if prepare == "voices" and i:
                 while not glob.glob(d + "/shared/*.json"): time.sleep(0.05)
                 open(d + "/voices/v", "w").write("other")
-            p = subprocess.Popen([sys.executable, W, "--dir", d + "/shared", "--fresh", d + "/fresh", "--log", d + ("/no/log" if prepare == "no log" else "/log"), "--run-s", str(limit), "--env", f"COUNT={d}/count", "--env", f"SCRIPT={script}", "--env", f"SLOW={slow}", "--env", f"KEPT={d + '/kept' if kept else ''}", "--",
+            p = subprocess.Popen([sys.executable, W, "--dir", d + "/shared", "--fresh", d + "/fresh", "--log", d + ("/no/log" if prepare == "no log" else "/log"), "--run-s", str(limit), "--fail", "off" if fail == "off after 1" and i else "on" if fail == "off after 1" else fail, "--env", f"COUNT={d}/count", "--env", f"SCRIPT={script}", "--env", f"SLOW={slow}", "--env", f"KEPT={d + '/kept' if kept else ''}", "--",
                                   sys.executable, d + "/fake.py", "verify", "--reg", d + "/reg", "--model", "m", "--tasks", w + "/tasks", "--out", w + "/out"],
                                  stdout=subprocess.PIPE, text=True, start_new_session=True, env=dict(os.environ, TRUEOPEN_VOICE_REF_DIR=d + "/voices", CORTEX_CHECKER_DEADLINE_UNIX=str(time.time() + deadline)))
             try:
@@ -55,6 +56,8 @@ def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", dea
         ok = (want is None or votes == sorted(want)) and (runs is None or n == runs) and all(g[2] in (None, f"id{g[3]}") for g in got) and (code is None or all(g[1] == code for g in got))
         if name.startswith("disagree"):
             ok = ok and "DISAGREE" in log
+        if fail != "on":
+            ok = ok and "FAIL_WITHHELD" in log
         if fresh:
             ok = ok and "FRESH_FAILED" in log
         print("ok  " if ok else "BAD ", name, votes, "runs", n); return ok
@@ -89,6 +92,9 @@ R = [case("one run for four identities", "PASS", want=["PASS"] * 4, runs=1, code
      case("disagree: an error kept in the server's memory does not confirm itself", "FAIL:steps,PASS", ids=1, want=["VERIFIER_FAIL"], runs=2, kept=True),
      case("no second run when the server cannot be made fresh", "FAIL:steps", ids=1, want=["VERIFIER_FAIL"], runs=1, fresh=1),
      case("nor when that program cannot be run", "FAIL:steps", ids=1, want=["VERIFIER_FAIL"], runs=1, fresh="no program"),
+     case("no FAIL without --fail on", "FAIL:steps", want=["VERIFIER_FAIL"] * 4, runs=2, fail="off"),
+     case("not even one that is kept from before", "FAIL:steps", ids=2, want=["FAIL", "VERIFIER_FAIL"], runs=2, fail="off after 1"),
+     case("a FAIL with another exit status is no vote", "ODDFAIL:steps", ids=1, want=["VERIFIER_FAIL"], runs=1),
      case("a log that cannot be written costs no vote", "PASS", want=["PASS"] * 4, runs=1, prepare="no log"),
      case("disagree: an unreadable kept run still counts as a failure", "FAIL:steps,ABSTAIN:x,PASS", ids=2, want=["VERIFIER_FAIL"] * 2, runs=3, prepare="spoil"),
      case("other preset voices are another order", "PASS", ids=2, runs=2, prepare="voices"),

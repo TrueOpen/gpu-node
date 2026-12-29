@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as d:
         ready[0] = 200
         expect("ready again", alert="health", open=False)
         expect("no longer down", alert="down", open=False)
-        for event_, kind in (("DISAGREE", "disagree"), ("FRESH_FAILED", "fresh_failed")):
+        for event_, kind in (("DISAGREE", "disagree"), ("FRESH_FAILED", "fresh_failed"), ("FAIL_WITHHELD", "fail_withheld")):
             open(log, "a").write(json.dumps({"event": event_, "request": "new"}) + "\n")
             expect(event_ + " in the log, old lines are not repeated", alert=kind, count=1, items=["new"])
         open(log, "w").write('{"event": "DISAGREE", "request": "r"}\n')
