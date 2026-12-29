@@ -284,6 +284,8 @@ const (
 	ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_JAIL_MIGRATED ProtocolEventCodeV1 = 149
 	// A node with no bond was exited after a long inactivity.
 	ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED ProtocolEventCodeV1 = 150
+	// The admission check of a Worker and a model changed.
+	ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_ADMISSION_CHECK_CHANGED ProtocolEventCodeV1 = 151
 	// Shield-domain payload: a new Shield params version took effect.
 	ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SHIELD_PARAMS_UPDATED ProtocolEventCodeV1 = 200
 	// Shield-domain payload: a fixed-denomination shielded pool deposit committed.
@@ -395,6 +397,7 @@ var (
 		148: "PROTOCOL_EVENT_CODE_V1_CANDIDATE_SLOT_EVICTED",
 		149: "PROTOCOL_EVENT_CODE_V1_JAIL_MIGRATED",
 		150: "PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED",
+		151: "PROTOCOL_EVENT_CODE_V1_ADMISSION_CHECK_CHANGED",
 		200: "PROTOCOL_EVENT_CODE_V1_SHIELD_PARAMS_UPDATED",
 		201: "PROTOCOL_EVENT_CODE_V1_SHIELD_DEPOSITED",
 		202: "PROTOCOL_EVENT_CODE_V1_SHIELD_SESSION_CREATED",
@@ -495,6 +498,7 @@ var (
 		"PROTOCOL_EVENT_CODE_V1_CANDIDATE_SLOT_EVICTED":           148,
 		"PROTOCOL_EVENT_CODE_V1_JAIL_MIGRATED":                    149,
 		"PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED":              150,
+		"PROTOCOL_EVENT_CODE_V1_ADMISSION_CHECK_CHANGED":          151,
 		"PROTOCOL_EVENT_CODE_V1_SHIELD_PARAMS_UPDATED":            200,
 		"PROTOCOL_EVENT_CODE_V1_SHIELD_DEPOSITED":                 201,
 		"PROTOCOL_EVENT_CODE_V1_SHIELD_SESSION_CREATED":           202,
@@ -791,7 +795,7 @@ const file_shared_v1_event_proto_rawDesc = "" +
 	"\fchain_height\x18\x02 \x01(\x04R\vchainHeight\"k\n" +
 	"\vEventTarget\x12(\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x14.shared.v1.EventRoleR\x04role\x122\n" +
-	"\aaddress\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\aaddress*\xd4(\n" +
+	"\aaddress\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\aaddress*\x89)\n" +
 	"\x13ProtocolEventCodeV1\x12&\n" +
 	"\"PROTOCOL_EVENT_CODE_V1_UNSPECIFIED\x10\x00\x12*\n" +
 	"&PROTOCOL_EVENT_CODE_V1_SESSION_CREATED\x10\x01\x12*\n" +
@@ -882,7 +886,8 @@ const file_shared_v1_event_proto_rawDesc = "" +
 	"0PROTOCOL_EVENT_CODE_V1_CANDIDATE_SLOT_WAITLISTED\x10\x93\x01\x122\n" +
 	"-PROTOCOL_EVENT_CODE_V1_CANDIDATE_SLOT_EVICTED\x10\x94\x01\x12)\n" +
 	"$PROTOCOL_EVENT_CODE_V1_JAIL_MIGRATED\x10\x95\x01\x12/\n" +
-	"*PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED\x10\x96\x01\x121\n" +
+	"*PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED\x10\x96\x01\x123\n" +
+	".PROTOCOL_EVENT_CODE_V1_ADMISSION_CHECK_CHANGED\x10\x97\x01\x121\n" +
 	",PROTOCOL_EVENT_CODE_V1_SHIELD_PARAMS_UPDATED\x10\xc8\x01\x12,\n" +
 	"'PROTOCOL_EVENT_CODE_V1_SHIELD_DEPOSITED\x10\xc9\x01\x122\n" +
 	"-PROTOCOL_EVENT_CODE_V1_SHIELD_SESSION_CREATED\x10\xca\x01\x124\n" +

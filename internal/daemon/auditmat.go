@@ -321,7 +321,9 @@ func (r auditMaterialRescuer) RegisterAuditMaterial(ctx context.Context, taskID 
 		return err
 	}
 	digest := codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REGISTRATION_V1", append(append([]byte(nil), taskID[:]...), m.GetMaterialBundleHash()...))
-	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgRegisterAuditMaterial, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest})
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgRegisterAuditMaterial, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest,
+		// The plane sends it again itself; waiting here would hold up the other tasks.
+		CallerRetries: true})
 	if err != nil {
 		return err
 	}

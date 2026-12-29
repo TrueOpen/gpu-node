@@ -132,6 +132,20 @@ func LoadKeyServiceTLS(keyDir, endpoint, certFile, keyFile string) (KeyServiceTL
 	return keyServiceTLS(cert)
 }
 
+// ReadKeyServiceTLS returns the identity LoadKeyServiceTLS serves, without
+// creating or changing anything. No certificate yet is os.ErrNotExist.
+func ReadKeyServiceTLS(keyDir, certFile, keyFile string) (KeyServiceTLS, error) {
+	if certFile == "" {
+		certFile = filepath.Join(keyDir, keyServiceTLSDir, "cert.pem")
+		keyFile = filepath.Join(keyDir, keyServiceTLSDir, "key.pem")
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return KeyServiceTLS{}, fmt.Errorf("key service TLS: %w", err)
+	}
+	return keyServiceTLS(cert)
+}
+
 func keyServiceTLS(cert tls.Certificate) (KeyServiceTLS, error) {
 	if len(cert.Certificate) == 0 {
 		return KeyServiceTLS{}, errors.New("key service TLS certificate is empty")

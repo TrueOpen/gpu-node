@@ -2,7 +2,9 @@ package txclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -58,7 +60,7 @@ func (b *Broadcaster) mayWait(req Request, waits int) bool {
 
 // executionFails reports that the node, asked to simulate signed, ran its message and failed.
 // Any other answer, or none, is false.
-func (b *Broadcaster) executionFails(ctx context.Context, signed []byte) bool {
+func (b *Broadcaster) executionFails(ctx context.Context, req Request, signed []byte) bool {
 	sim, ok := b.cfg.RPC.(GasSimulator)
 	if !ok {
 		return false
@@ -66,7 +68,21 @@ func (b *Broadcaster) executionFails(ctx context.Context, signed []byte) bool {
 	simCtx, cancel := context.WithTimeout(ctx, simulateGasTimeout)
 	defer cancel()
 	_, err := sim.Simulate(simCtx, signed)
-	return err != nil && strings.Contains(err.Error(), executionFailedLog)
+	reason, failed := SimulatedFailure(err)
+	if failed {
+		slog.Warn("the node does not run the message now; it is not paid for", "kind", string(req.Kind), "task_id", req.TaskID, "log", reason)
+	}
+	return failed
+}
+
+// SimulatedFailure returns the chain's text when err, from Simulate, says that a
+// message ran and failed. The node's words are only in HTTPStatusError.Message.
+func SimulatedFailure(err error) (string, bool) {
+	var status *HTTPStatusError
+	if errors.As(err, &status) && strings.Contains(status.Message, executionFailedLog) {
+		return status.Message, true
+	}
+	return "", false
 }
 
 // gasPriceExpirer is a ChainGasPricer that can be told its price is out of date.

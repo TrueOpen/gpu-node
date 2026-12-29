@@ -70,12 +70,14 @@ func workerMaterialEndpointVersion(ctx context.Context, r ServiceDescriptorReade
 	return u, [32]byte(hash), ep.ProtocolVersion, nil
 }
 
+var errWrongPin = errors.New("the server's public key is not the published tls_pubkey_hash")
+
 // pinnedTLS accepts exactly the server certificate with the public key pin.
 func pinnedTLS(pin [32]byte) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, // replaced by the pin
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 || sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo) != pin {
-				return errors.New("the server's public key is not the published tls_pubkey_hash")
+				return errWrongPin
 			}
 			return nil
 		}}

@@ -390,6 +390,7 @@ type ProtocolEventPayloadV1 struct {
 	//	*ProtocolEventPayloadV1_CandidateSlotEvicted
 	//	*ProtocolEventPayloadV1_JailMigrated
 	//	*ProtocolEventPayloadV1_ServiceAutoExited
+	//	*ProtocolEventPayloadV1_AdmissionCheckChanged
 	TypedEvent    isProtocolEventPayloadV1_TypedEvent `protobuf_oneof:"typed_event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -891,6 +892,15 @@ func (x *ProtocolEventPayloadV1) GetServiceAutoExited() *EventServiceAutoExited 
 	return nil
 }
 
+func (x *ProtocolEventPayloadV1) GetAdmissionCheckChanged() *EventAdmissionCheckChanged {
+	if x != nil {
+		if x, ok := x.TypedEvent.(*ProtocolEventPayloadV1_AdmissionCheckChanged); ok {
+			return x.AdmissionCheckChanged
+		}
+	}
+	return nil
+}
+
 type isProtocolEventPayloadV1_TypedEvent interface {
 	isProtocolEventPayloadV1_TypedEvent()
 }
@@ -1099,6 +1109,10 @@ type ProtocolEventPayloadV1_ServiceAutoExited struct {
 	ServiceAutoExited *EventServiceAutoExited `protobuf:"bytes,150,opt,name=service_auto_exited,json=serviceAutoExited,proto3,oneof"`
 }
 
+type ProtocolEventPayloadV1_AdmissionCheckChanged struct {
+	AdmissionCheckChanged *EventAdmissionCheckChanged `protobuf:"bytes,151,opt,name=admission_check_changed,json=admissionCheckChanged,proto3,oneof"`
+}
+
 func (*ProtocolEventPayloadV1_ModelProfileRegistered) isProtocolEventPayloadV1_TypedEvent() {}
 
 func (*ProtocolEventPayloadV1_ModelProfileStateChanged) isProtocolEventPayloadV1_TypedEvent() {}
@@ -1200,6 +1214,8 @@ func (*ProtocolEventPayloadV1_CandidateSlotEvicted) isProtocolEventPayloadV1_Typ
 func (*ProtocolEventPayloadV1_JailMigrated) isProtocolEventPayloadV1_TypedEvent() {}
 
 func (*ProtocolEventPayloadV1_ServiceAutoExited) isProtocolEventPayloadV1_TypedEvent() {}
+
+func (*ProtocolEventPayloadV1_AdmissionCheckChanged) isProtocolEventPayloadV1_TypedEvent() {}
 
 // ProtocolEventPrimaryLocatorV1 anchors one event to the Query that returns its
 // authoritative state.
@@ -3879,6 +3895,100 @@ func (x *EventServiceAutoExited) GetLastActiveHeight() uint64 {
 	return 0
 }
 
+// EventAdmissionCheckChanged is event code 151. new_status UNSPECIFIED: the check
+// was deleted.
+type EventAdmissionCheckChanged struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Operator      string                 `protobuf:"bytes,1,opt,name=operator,proto3" json:"operator,omitempty"`
+	ModelId       []byte                 `protobuf:"bytes,2,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	OldStatus     AdmissionCheckStatus   `protobuf:"varint,3,opt,name=old_status,json=oldStatus,proto3,enum=hub.v1.AdmissionCheckStatus" json:"old_status,omitempty"`
+	NewStatus     AdmissionCheckStatus   `protobuf:"varint,4,opt,name=new_status,json=newStatus,proto3,enum=hub.v1.AdmissionCheckStatus" json:"new_status,omitempty"`
+	Reason        AdmissionCheckReason   `protobuf:"varint,5,opt,name=reason,proto3,enum=hub.v1.AdmissionCheckReason" json:"reason,omitempty"`
+	ProbeTaskId   []byte                 `protobuf:"bytes,6,opt,name=probe_task_id,json=probeTaskId,proto3" json:"probe_task_id,omitempty"`
+	RetryHeight   uint64                 `protobuf:"varint,7,opt,name=retry_height,json=retryHeight,proto3" json:"retry_height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventAdmissionCheckChanged) Reset() {
+	*x = EventAdmissionCheckChanged{}
+	mi := &file_hub_v1_event_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventAdmissionCheckChanged) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventAdmissionCheckChanged) ProtoMessage() {}
+
+func (x *EventAdmissionCheckChanged) ProtoReflect() protoreflect.Message {
+	mi := &file_hub_v1_event_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventAdmissionCheckChanged.ProtoReflect.Descriptor instead.
+func (*EventAdmissionCheckChanged) Descriptor() ([]byte, []int) {
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *EventAdmissionCheckChanged) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
+func (x *EventAdmissionCheckChanged) GetModelId() []byte {
+	if x != nil {
+		return x.ModelId
+	}
+	return nil
+}
+
+func (x *EventAdmissionCheckChanged) GetOldStatus() AdmissionCheckStatus {
+	if x != nil {
+		return x.OldStatus
+	}
+	return AdmissionCheckStatus_ADMISSION_CHECK_STATUS_UNSPECIFIED
+}
+
+func (x *EventAdmissionCheckChanged) GetNewStatus() AdmissionCheckStatus {
+	if x != nil {
+		return x.NewStatus
+	}
+	return AdmissionCheckStatus_ADMISSION_CHECK_STATUS_UNSPECIFIED
+}
+
+func (x *EventAdmissionCheckChanged) GetReason() AdmissionCheckReason {
+	if x != nil {
+		return x.Reason
+	}
+	return AdmissionCheckReason_ADMISSION_CHECK_REASON_UNSPECIFIED
+}
+
+func (x *EventAdmissionCheckChanged) GetProbeTaskId() []byte {
+	if x != nil {
+		return x.ProbeTaskId
+	}
+	return nil
+}
+
+func (x *EventAdmissionCheckChanged) GetRetryHeight() uint64 {
+	if x != nil {
+		return x.RetryHeight
+	}
+	return 0
+}
+
 // EventServiceKeyRotated is event code 101, emitted only at actual epoch activation.
 type EventServiceKeyRotated struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -3894,7 +4004,7 @@ type EventServiceKeyRotated struct {
 
 func (x *EventServiceKeyRotated) Reset() {
 	*x = EventServiceKeyRotated{}
-	mi := &file_hub_v1_event_proto_msgTypes[39]
+	mi := &file_hub_v1_event_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3906,7 +4016,7 @@ func (x *EventServiceKeyRotated) String() string {
 func (*EventServiceKeyRotated) ProtoMessage() {}
 
 func (x *EventServiceKeyRotated) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[39]
+	mi := &file_hub_v1_event_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3919,7 +4029,7 @@ func (x *EventServiceKeyRotated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventServiceKeyRotated.ProtoReflect.Descriptor instead.
 func (*EventServiceKeyRotated) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{39}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *EventServiceKeyRotated) GetParticipantType() v1.ParticipantType {
@@ -3972,7 +4082,7 @@ type EventServiceKeyRevoked struct {
 
 func (x *EventServiceKeyRevoked) Reset() {
 	*x = EventServiceKeyRevoked{}
-	mi := &file_hub_v1_event_proto_msgTypes[40]
+	mi := &file_hub_v1_event_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3984,7 +4094,7 @@ func (x *EventServiceKeyRevoked) String() string {
 func (*EventServiceKeyRevoked) ProtoMessage() {}
 
 func (x *EventServiceKeyRevoked) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[40]
+	mi := &file_hub_v1_event_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3997,7 +4107,7 @@ func (x *EventServiceKeyRevoked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventServiceKeyRevoked.ProtoReflect.Descriptor instead.
 func (*EventServiceKeyRevoked) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{40}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *EventServiceKeyRevoked) GetParticipantType() v1.ParticipantType {
@@ -4048,7 +4158,7 @@ type EventServiceUnbondingWithdrawn struct {
 
 func (x *EventServiceUnbondingWithdrawn) Reset() {
 	*x = EventServiceUnbondingWithdrawn{}
-	mi := &file_hub_v1_event_proto_msgTypes[41]
+	mi := &file_hub_v1_event_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4060,7 +4170,7 @@ func (x *EventServiceUnbondingWithdrawn) String() string {
 func (*EventServiceUnbondingWithdrawn) ProtoMessage() {}
 
 func (x *EventServiceUnbondingWithdrawn) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[41]
+	mi := &file_hub_v1_event_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4073,7 +4183,7 @@ func (x *EventServiceUnbondingWithdrawn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventServiceUnbondingWithdrawn.ProtoReflect.Descriptor instead.
 func (*EventServiceUnbondingWithdrawn) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{41}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *EventServiceUnbondingWithdrawn) GetOperator() string {
@@ -4117,7 +4227,7 @@ type EventServiceDescriptorUpdated struct {
 
 func (x *EventServiceDescriptorUpdated) Reset() {
 	*x = EventServiceDescriptorUpdated{}
-	mi := &file_hub_v1_event_proto_msgTypes[42]
+	mi := &file_hub_v1_event_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4129,7 +4239,7 @@ func (x *EventServiceDescriptorUpdated) String() string {
 func (*EventServiceDescriptorUpdated) ProtoMessage() {}
 
 func (x *EventServiceDescriptorUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[42]
+	mi := &file_hub_v1_event_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4142,7 +4252,7 @@ func (x *EventServiceDescriptorUpdated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventServiceDescriptorUpdated.ProtoReflect.Descriptor instead.
 func (*EventServiceDescriptorUpdated) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{42}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *EventServiceDescriptorUpdated) GetParticipantType() v1.ParticipantType {
@@ -4191,7 +4301,7 @@ type EventBuilderRegistered struct {
 
 func (x *EventBuilderRegistered) Reset() {
 	*x = EventBuilderRegistered{}
-	mi := &file_hub_v1_event_proto_msgTypes[43]
+	mi := &file_hub_v1_event_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4203,7 +4313,7 @@ func (x *EventBuilderRegistered) String() string {
 func (*EventBuilderRegistered) ProtoMessage() {}
 
 func (x *EventBuilderRegistered) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[43]
+	mi := &file_hub_v1_event_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4216,7 +4326,7 @@ func (x *EventBuilderRegistered) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBuilderRegistered.ProtoReflect.Descriptor instead.
 func (*EventBuilderRegistered) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{43}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *EventBuilderRegistered) GetBuilderOperator() string {
@@ -4269,7 +4379,7 @@ type EventBuilderEvidenceAccepted struct {
 
 func (x *EventBuilderEvidenceAccepted) Reset() {
 	*x = EventBuilderEvidenceAccepted{}
-	mi := &file_hub_v1_event_proto_msgTypes[44]
+	mi := &file_hub_v1_event_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4281,7 +4391,7 @@ func (x *EventBuilderEvidenceAccepted) String() string {
 func (*EventBuilderEvidenceAccepted) ProtoMessage() {}
 
 func (x *EventBuilderEvidenceAccepted) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[44]
+	mi := &file_hub_v1_event_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4294,7 +4404,7 @@ func (x *EventBuilderEvidenceAccepted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBuilderEvidenceAccepted.ProtoReflect.Descriptor instead.
 func (*EventBuilderEvidenceAccepted) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{44}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *EventBuilderEvidenceAccepted) GetEvidenceId() []byte {
@@ -4340,7 +4450,7 @@ type EventHubParamsUpdated struct {
 
 func (x *EventHubParamsUpdated) Reset() {
 	*x = EventHubParamsUpdated{}
-	mi := &file_hub_v1_event_proto_msgTypes[45]
+	mi := &file_hub_v1_event_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4352,7 +4462,7 @@ func (x *EventHubParamsUpdated) String() string {
 func (*EventHubParamsUpdated) ProtoMessage() {}
 
 func (x *EventHubParamsUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[45]
+	mi := &file_hub_v1_event_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4365,7 +4475,7 @@ func (x *EventHubParamsUpdated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventHubParamsUpdated.ProtoReflect.Descriptor instead.
 func (*EventHubParamsUpdated) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{45}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *EventHubParamsUpdated) GetOldVersion() uint64 {
@@ -4408,7 +4518,7 @@ type EventServiceRegistered struct {
 
 func (x *EventServiceRegistered) Reset() {
 	*x = EventServiceRegistered{}
-	mi := &file_hub_v1_event_proto_msgTypes[46]
+	mi := &file_hub_v1_event_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4420,7 +4530,7 @@ func (x *EventServiceRegistered) String() string {
 func (*EventServiceRegistered) ProtoMessage() {}
 
 func (x *EventServiceRegistered) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[46]
+	mi := &file_hub_v1_event_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4433,7 +4543,7 @@ func (x *EventServiceRegistered) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventServiceRegistered.ProtoReflect.Descriptor instead.
 func (*EventServiceRegistered) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{46}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *EventServiceRegistered) GetOperator() string {
@@ -4496,7 +4606,7 @@ type EventProfileReferencePriceUpdated struct {
 
 func (x *EventProfileReferencePriceUpdated) Reset() {
 	*x = EventProfileReferencePriceUpdated{}
-	mi := &file_hub_v1_event_proto_msgTypes[47]
+	mi := &file_hub_v1_event_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4508,7 +4618,7 @@ func (x *EventProfileReferencePriceUpdated) String() string {
 func (*EventProfileReferencePriceUpdated) ProtoMessage() {}
 
 func (x *EventProfileReferencePriceUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[47]
+	mi := &file_hub_v1_event_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4521,7 +4631,7 @@ func (x *EventProfileReferencePriceUpdated) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use EventProfileReferencePriceUpdated.ProtoReflect.Descriptor instead.
 func (*EventProfileReferencePriceUpdated) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{47}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *EventProfileReferencePriceUpdated) GetModelId() []byte {
@@ -4593,7 +4703,7 @@ type EventParameterBucketUpdated struct {
 
 func (x *EventParameterBucketUpdated) Reset() {
 	*x = EventParameterBucketUpdated{}
-	mi := &file_hub_v1_event_proto_msgTypes[48]
+	mi := &file_hub_v1_event_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4605,7 +4715,7 @@ func (x *EventParameterBucketUpdated) String() string {
 func (*EventParameterBucketUpdated) ProtoMessage() {}
 
 func (x *EventParameterBucketUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[48]
+	mi := &file_hub_v1_event_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4618,7 +4728,7 @@ func (x *EventParameterBucketUpdated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventParameterBucketUpdated.ProtoReflect.Descriptor instead.
 func (*EventParameterBucketUpdated) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{48}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *EventParameterBucketUpdated) GetBucketKind() v1.BucketKind {
@@ -4681,7 +4791,7 @@ type EventEarningsAccrued struct {
 
 func (x *EventEarningsAccrued) Reset() {
 	*x = EventEarningsAccrued{}
-	mi := &file_hub_v1_event_proto_msgTypes[49]
+	mi := &file_hub_v1_event_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4693,7 +4803,7 @@ func (x *EventEarningsAccrued) String() string {
 func (*EventEarningsAccrued) ProtoMessage() {}
 
 func (x *EventEarningsAccrued) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[49]
+	mi := &file_hub_v1_event_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4706,7 +4816,7 @@ func (x *EventEarningsAccrued) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventEarningsAccrued.ProtoReflect.Descriptor instead.
 func (*EventEarningsAccrued) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{49}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *EventEarningsAccrued) GetBeneficiary() string {
@@ -4766,7 +4876,7 @@ type EventEarningsClaimed struct {
 
 func (x *EventEarningsClaimed) Reset() {
 	*x = EventEarningsClaimed{}
-	mi := &file_hub_v1_event_proto_msgTypes[50]
+	mi := &file_hub_v1_event_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4778,7 +4888,7 @@ func (x *EventEarningsClaimed) String() string {
 func (*EventEarningsClaimed) ProtoMessage() {}
 
 func (x *EventEarningsClaimed) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[50]
+	mi := &file_hub_v1_event_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4791,7 +4901,7 @@ func (x *EventEarningsClaimed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventEarningsClaimed.ProtoReflect.Descriptor instead.
 func (*EventEarningsClaimed) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{50}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *EventEarningsClaimed) GetBeneficiary() string {
@@ -4839,7 +4949,7 @@ type EventTreasuryCollected struct {
 
 func (x *EventTreasuryCollected) Reset() {
 	*x = EventTreasuryCollected{}
-	mi := &file_hub_v1_event_proto_msgTypes[51]
+	mi := &file_hub_v1_event_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4851,7 +4961,7 @@ func (x *EventTreasuryCollected) String() string {
 func (*EventTreasuryCollected) ProtoMessage() {}
 
 func (x *EventTreasuryCollected) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[51]
+	mi := &file_hub_v1_event_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4864,7 +4974,7 @@ func (x *EventTreasuryCollected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventTreasuryCollected.ProtoReflect.Descriptor instead.
 func (*EventTreasuryCollected) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{51}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *EventTreasuryCollected) GetAmount() *v1.Amount {
@@ -4913,7 +5023,7 @@ type EventTreasuryAdjusted struct {
 
 func (x *EventTreasuryAdjusted) Reset() {
 	*x = EventTreasuryAdjusted{}
-	mi := &file_hub_v1_event_proto_msgTypes[52]
+	mi := &file_hub_v1_event_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4925,7 +5035,7 @@ func (x *EventTreasuryAdjusted) String() string {
 func (*EventTreasuryAdjusted) ProtoMessage() {}
 
 func (x *EventTreasuryAdjusted) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[52]
+	mi := &file_hub_v1_event_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4938,7 +5048,7 @@ func (x *EventTreasuryAdjusted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventTreasuryAdjusted.ProtoReflect.Descriptor instead.
 func (*EventTreasuryAdjusted) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{52}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *EventTreasuryAdjusted) GetProposalId() uint64 {
@@ -5004,7 +5114,7 @@ type EventFreezeSignalSubmitted struct {
 
 func (x *EventFreezeSignalSubmitted) Reset() {
 	*x = EventFreezeSignalSubmitted{}
-	mi := &file_hub_v1_event_proto_msgTypes[53]
+	mi := &file_hub_v1_event_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5016,7 +5126,7 @@ func (x *EventFreezeSignalSubmitted) String() string {
 func (*EventFreezeSignalSubmitted) ProtoMessage() {}
 
 func (x *EventFreezeSignalSubmitted) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[53]
+	mi := &file_hub_v1_event_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5029,7 +5139,7 @@ func (x *EventFreezeSignalSubmitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventFreezeSignalSubmitted.ProtoReflect.Descriptor instead.
 func (*EventFreezeSignalSubmitted) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{53}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *EventFreezeSignalSubmitted) GetFreezeSignalId() []byte {
@@ -5113,7 +5223,7 @@ type EventEmergencyFreezeVoteRecorded struct {
 
 func (x *EventEmergencyFreezeVoteRecorded) Reset() {
 	*x = EventEmergencyFreezeVoteRecorded{}
-	mi := &file_hub_v1_event_proto_msgTypes[54]
+	mi := &file_hub_v1_event_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5125,7 +5235,7 @@ func (x *EventEmergencyFreezeVoteRecorded) String() string {
 func (*EventEmergencyFreezeVoteRecorded) ProtoMessage() {}
 
 func (x *EventEmergencyFreezeVoteRecorded) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[54]
+	mi := &file_hub_v1_event_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5138,7 +5248,7 @@ func (x *EventEmergencyFreezeVoteRecorded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventEmergencyFreezeVoteRecorded.ProtoReflect.Descriptor instead.
 func (*EventEmergencyFreezeVoteRecorded) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{54}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *EventEmergencyFreezeVoteRecorded) GetFreezeSignalId() []byte {
@@ -5200,7 +5310,7 @@ type EventEmergencyFreezeAccepted struct {
 
 func (x *EventEmergencyFreezeAccepted) Reset() {
 	*x = EventEmergencyFreezeAccepted{}
-	mi := &file_hub_v1_event_proto_msgTypes[55]
+	mi := &file_hub_v1_event_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5212,7 +5322,7 @@ func (x *EventEmergencyFreezeAccepted) String() string {
 func (*EventEmergencyFreezeAccepted) ProtoMessage() {}
 
 func (x *EventEmergencyFreezeAccepted) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[55]
+	mi := &file_hub_v1_event_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5225,7 +5335,7 @@ func (x *EventEmergencyFreezeAccepted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventEmergencyFreezeAccepted.ProtoReflect.Descriptor instead.
 func (*EventEmergencyFreezeAccepted) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{55}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *EventEmergencyFreezeAccepted) GetFreezeSignalId() []byte {
@@ -5286,7 +5396,7 @@ type EventEmergencyFreezeRejected struct {
 
 func (x *EventEmergencyFreezeRejected) Reset() {
 	*x = EventEmergencyFreezeRejected{}
-	mi := &file_hub_v1_event_proto_msgTypes[56]
+	mi := &file_hub_v1_event_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5298,7 +5408,7 @@ func (x *EventEmergencyFreezeRejected) String() string {
 func (*EventEmergencyFreezeRejected) ProtoMessage() {}
 
 func (x *EventEmergencyFreezeRejected) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[56]
+	mi := &file_hub_v1_event_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5311,7 +5421,7 @@ func (x *EventEmergencyFreezeRejected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventEmergencyFreezeRejected.ProtoReflect.Descriptor instead.
 func (*EventEmergencyFreezeRejected) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{56}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *EventEmergencyFreezeRejected) GetFreezeSignalId() []byte {
@@ -5364,7 +5474,7 @@ type EventFreezeSignalExpired struct {
 
 func (x *EventFreezeSignalExpired) Reset() {
 	*x = EventFreezeSignalExpired{}
-	mi := &file_hub_v1_event_proto_msgTypes[57]
+	mi := &file_hub_v1_event_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5376,7 +5486,7 @@ func (x *EventFreezeSignalExpired) String() string {
 func (*EventFreezeSignalExpired) ProtoMessage() {}
 
 func (x *EventFreezeSignalExpired) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[57]
+	mi := &file_hub_v1_event_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5389,7 +5499,7 @@ func (x *EventFreezeSignalExpired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventFreezeSignalExpired.ProtoReflect.Descriptor instead.
 func (*EventFreezeSignalExpired) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{57}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *EventFreezeSignalExpired) GetFreezeSignalId() []byte {
@@ -5436,7 +5546,7 @@ type EventBridgeInboundProcessed struct {
 
 func (x *EventBridgeInboundProcessed) Reset() {
 	*x = EventBridgeInboundProcessed{}
-	mi := &file_hub_v1_event_proto_msgTypes[58]
+	mi := &file_hub_v1_event_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5448,7 +5558,7 @@ func (x *EventBridgeInboundProcessed) String() string {
 func (*EventBridgeInboundProcessed) ProtoMessage() {}
 
 func (x *EventBridgeInboundProcessed) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[58]
+	mi := &file_hub_v1_event_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5461,7 +5571,7 @@ func (x *EventBridgeInboundProcessed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeInboundProcessed.ProtoReflect.Descriptor instead.
 func (*EventBridgeInboundProcessed) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{58}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *EventBridgeInboundProcessed) GetMessageId() []byte {
@@ -5529,7 +5639,7 @@ type EventBridgeOutboundDispatched struct {
 
 func (x *EventBridgeOutboundDispatched) Reset() {
 	*x = EventBridgeOutboundDispatched{}
-	mi := &file_hub_v1_event_proto_msgTypes[59]
+	mi := &file_hub_v1_event_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5541,7 +5651,7 @@ func (x *EventBridgeOutboundDispatched) String() string {
 func (*EventBridgeOutboundDispatched) ProtoMessage() {}
 
 func (x *EventBridgeOutboundDispatched) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[59]
+	mi := &file_hub_v1_event_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5554,7 +5664,7 @@ func (x *EventBridgeOutboundDispatched) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeOutboundDispatched.ProtoReflect.Descriptor instead.
 func (*EventBridgeOutboundDispatched) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{59}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *EventBridgeOutboundDispatched) GetMessageId() []byte {
@@ -5619,7 +5729,7 @@ type EventBridgeFreezeChanged struct {
 
 func (x *EventBridgeFreezeChanged) Reset() {
 	*x = EventBridgeFreezeChanged{}
-	mi := &file_hub_v1_event_proto_msgTypes[60]
+	mi := &file_hub_v1_event_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5631,7 +5741,7 @@ func (x *EventBridgeFreezeChanged) String() string {
 func (*EventBridgeFreezeChanged) ProtoMessage() {}
 
 func (x *EventBridgeFreezeChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[60]
+	mi := &file_hub_v1_event_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5644,7 +5754,7 @@ func (x *EventBridgeFreezeChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeFreezeChanged.ProtoReflect.Descriptor instead.
 func (*EventBridgeFreezeChanged) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{60}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *EventBridgeFreezeChanged) GetProposalId() uint64 {
@@ -5691,7 +5801,7 @@ type EventBridgeCutoverBegun struct {
 
 func (x *EventBridgeCutoverBegun) Reset() {
 	*x = EventBridgeCutoverBegun{}
-	mi := &file_hub_v1_event_proto_msgTypes[61]
+	mi := &file_hub_v1_event_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5703,7 +5813,7 @@ func (x *EventBridgeCutoverBegun) String() string {
 func (*EventBridgeCutoverBegun) ProtoMessage() {}
 
 func (x *EventBridgeCutoverBegun) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[61]
+	mi := &file_hub_v1_event_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5716,7 +5826,7 @@ func (x *EventBridgeCutoverBegun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeCutoverBegun.ProtoReflect.Descriptor instead.
 func (*EventBridgeCutoverBegun) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{61}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *EventBridgeCutoverBegun) GetProposalId() uint64 {
@@ -5785,7 +5895,7 @@ type EventBridgeCutoverConfirmed struct {
 
 func (x *EventBridgeCutoverConfirmed) Reset() {
 	*x = EventBridgeCutoverConfirmed{}
-	mi := &file_hub_v1_event_proto_msgTypes[62]
+	mi := &file_hub_v1_event_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5797,7 +5907,7 @@ func (x *EventBridgeCutoverConfirmed) String() string {
 func (*EventBridgeCutoverConfirmed) ProtoMessage() {}
 
 func (x *EventBridgeCutoverConfirmed) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[62]
+	mi := &file_hub_v1_event_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5810,7 +5920,7 @@ func (x *EventBridgeCutoverConfirmed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeCutoverConfirmed.ProtoReflect.Descriptor instead.
 func (*EventBridgeCutoverConfirmed) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{62}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *EventBridgeCutoverConfirmed) GetProposalId() uint64 {
@@ -5882,7 +5992,7 @@ type EventBridgeLimitsScheduled struct {
 
 func (x *EventBridgeLimitsScheduled) Reset() {
 	*x = EventBridgeLimitsScheduled{}
-	mi := &file_hub_v1_event_proto_msgTypes[63]
+	mi := &file_hub_v1_event_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5894,7 +6004,7 @@ func (x *EventBridgeLimitsScheduled) String() string {
 func (*EventBridgeLimitsScheduled) ProtoMessage() {}
 
 func (x *EventBridgeLimitsScheduled) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[63]
+	mi := &file_hub_v1_event_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5907,7 +6017,7 @@ func (x *EventBridgeLimitsScheduled) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeLimitsScheduled.ProtoReflect.Descriptor instead.
 func (*EventBridgeLimitsScheduled) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{63}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *EventBridgeLimitsScheduled) GetProposalId() uint64 {
@@ -5950,7 +6060,7 @@ type EventBridgeLimitsActivated struct {
 
 func (x *EventBridgeLimitsActivated) Reset() {
 	*x = EventBridgeLimitsActivated{}
-	mi := &file_hub_v1_event_proto_msgTypes[64]
+	mi := &file_hub_v1_event_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5962,7 +6072,7 @@ func (x *EventBridgeLimitsActivated) String() string {
 func (*EventBridgeLimitsActivated) ProtoMessage() {}
 
 func (x *EventBridgeLimitsActivated) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[64]
+	mi := &file_hub_v1_event_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5975,7 +6085,7 @@ func (x *EventBridgeLimitsActivated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeLimitsActivated.ProtoReflect.Descriptor instead.
 func (*EventBridgeLimitsActivated) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{64}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *EventBridgeLimitsActivated) GetInboundLimit() *v1.Amount {
@@ -6013,7 +6123,7 @@ type EventBridgeSignerRotated struct {
 
 func (x *EventBridgeSignerRotated) Reset() {
 	*x = EventBridgeSignerRotated{}
-	mi := &file_hub_v1_event_proto_msgTypes[65]
+	mi := &file_hub_v1_event_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6025,7 +6135,7 @@ func (x *EventBridgeSignerRotated) String() string {
 func (*EventBridgeSignerRotated) ProtoMessage() {}
 
 func (x *EventBridgeSignerRotated) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_event_proto_msgTypes[65]
+	mi := &file_hub_v1_event_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6038,7 +6148,7 @@ func (x *EventBridgeSignerRotated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBridgeSignerRotated.ProtoReflect.Descriptor instead.
 func (*EventBridgeSignerRotated) Descriptor() ([]byte, []int) {
-	return file_hub_v1_event_proto_rawDescGZIP(), []int{65}
+	return file_hub_v1_event_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *EventBridgeSignerRotated) GetOperator() string {
@@ -6080,7 +6190,7 @@ var File_hub_v1_event_proto protoreflect.FileDescriptor
 
 const file_hub_v1_event_proto_rawDesc = "" +
 	"\n" +
-	"\x12hub/v1/event.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x13hub/v1/bridge.proto\x1a\x13hub/v1/common.proto\x1a\x15hub/v1/dispatch.proto\x1a\x1dhub/v1/emergency_freeze.proto\x1a hub/v1/model_profile_state.proto\x1a!hub/v1/participant_identity.proto\x1a\x13hub/v1/reward.proto\x1a\x15hub/v1/treasury.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x15shared/v1/event.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xa6\x03\n" +
+	"\x12hub/v1/event.proto\x12\x06hub.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16hub/v1/admission.proto\x1a\x13hub/v1/bridge.proto\x1a\x13hub/v1/common.proto\x1a\x15hub/v1/dispatch.proto\x1a\x1dhub/v1/emergency_freeze.proto\x1a hub/v1/model_profile_state.proto\x1a!hub/v1/participant_identity.proto\x1a\x13hub/v1/reward.proto\x1a\x15hub/v1/treasury.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x15shared/v1/event.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xa6\x03\n" +
 	"\x17ProtocolEventEnvelopeV1\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12=\n" +
 	"\n" +
@@ -6093,7 +6203,7 @@ const file_hub_v1_event_proto_rawDesc = "" +
 	"\x0fprimary_locator\x18\a \x01(\v2%.hub.v1.ProtocolEventPrimaryLocatorV1B\x04\xc8\xde\x1f\x00R\x0eprimaryLocator\x12>\n" +
 	"\apayload\x18\b \x01(\v2\x1e.hub.v1.ProtocolEventPayloadV1B\x04\xc8\xde\x1f\x00R\apayloadB\n" +
 	"\n" +
-	"\b_tx_hash\"\x9a$\n" +
+	"\b_tx_hash\"\xf9$\n" +
 	"\x16ProtocolEventPayloadV1\x12_\n" +
 	"\x18model_profile_registered\x18\x03 \x01(\v2#.hub.v1.EventModelProfileRegisteredH\x00R\x16modelProfileRegistered\x12f\n" +
 	"\x1bmodel_profile_state_changed\x18\x04 \x01(\v2%.hub.v1.EventModelProfileStateChangedH\x00R\x18modelProfileStateChanged\x12_\n" +
@@ -6146,7 +6256,8 @@ const file_hub_v1_event_proto_rawDesc = "" +
 	"\x19candidate_slot_waitlisted\x18\x93\x01 \x01(\v2$.hub.v1.EventCandidateSlotWaitlistedH\x00R\x17candidateSlotWaitlisted\x12Z\n" +
 	"\x16candidate_slot_evicted\x18\x94\x01 \x01(\v2!.hub.v1.EventCandidateSlotEvictedH\x00R\x14candidateSlotEvicted\x12A\n" +
 	"\rjail_migrated\x18\x95\x01 \x01(\v2\x19.hub.v1.EventJailMigratedH\x00R\fjailMigrated\x12Q\n" +
-	"\x13service_auto_exited\x18\x96\x01 \x01(\v2\x1e.hub.v1.EventServiceAutoExitedH\x00R\x11serviceAutoExitedB\r\n" +
+	"\x13service_auto_exited\x18\x96\x01 \x01(\v2\x1e.hub.v1.EventServiceAutoExitedH\x00R\x11serviceAutoExited\x12]\n" +
+	"\x17admission_check_changed\x18\x97\x01 \x01(\v2\".hub.v1.EventAdmissionCheckChangedH\x00R\x15admissionCheckChangedB\r\n" +
 	"\vtyped_event\"\xbc\x06\n" +
 	"\x1dProtocolEventPrimaryLocatorV1\x124\n" +
 	"\asession\x18\x01 \x01(\v2\x18.hub.v1.SessionLocatorV1H\x00R\asession\x12+\n" +
@@ -6353,7 +6464,17 @@ const file_hub_v1_event_proto_rawDesc = "" +
 	"\x0eold_jail_count\x18\x02 \x01(\rR\foldJailCount\"|\n" +
 	"\x16EventServiceAutoExited\x124\n" +
 	"\boperator\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\boperator\x12,\n" +
-	"\x12last_active_height\x18\x02 \x01(\x04R\x10lastActiveHeight\"\xda\x02\n" +
+	"\x12last_active_height\x18\x02 \x01(\x04R\x10lastActiveHeight\"\xf0\x02\n" +
+	"\x1aEventAdmissionCheckChanged\x124\n" +
+	"\boperator\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\boperator\x12\x1f\n" +
+	"\bmodel_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12;\n" +
+	"\n" +
+	"old_status\x18\x03 \x01(\x0e2\x1c.hub.v1.AdmissionCheckStatusR\toldStatus\x12;\n" +
+	"\n" +
+	"new_status\x18\x04 \x01(\x0e2\x1c.hub.v1.AdmissionCheckStatusR\tnewStatus\x124\n" +
+	"\x06reason\x18\x05 \x01(\x0e2\x1c.hub.v1.AdmissionCheckReasonR\x06reason\x12(\n" +
+	"\rprobe_task_id\x18\x06 \x01(\fB\x04\xc8\xf3\x18\x02R\vprobeTaskId\x12!\n" +
+	"\fretry_height\x18\a \x01(\x04R\vretryHeight\"\xda\x02\n" +
 	"\x16EventServiceKeyRotated\x12E\n" +
 	"\x10participant_type\x18\x01 \x01(\x0e2\x1a.shared.v1.ParticipantTypeR\x0fparticipantType\x124\n" +
 	"\boperator\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\boperator\x12H\n" +
@@ -6594,7 +6715,7 @@ func file_hub_v1_event_proto_rawDescGZIP() []byte {
 }
 
 var file_hub_v1_event_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_hub_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
+var file_hub_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
 var file_hub_v1_event_proto_goTypes = []any{
 	(PenaltyTriggerV1)(0),                     // 0: hub.v1.PenaltyTriggerV1
 	(CandidateSlotWaitReason)(0),              // 1: hub.v1.CandidateSlotWaitReason
@@ -6638,196 +6759,203 @@ var file_hub_v1_event_proto_goTypes = []any{
 	(*EventCandidateSlotEvicted)(nil),         // 39: hub.v1.EventCandidateSlotEvicted
 	(*EventJailMigrated)(nil),                 // 40: hub.v1.EventJailMigrated
 	(*EventServiceAutoExited)(nil),            // 41: hub.v1.EventServiceAutoExited
-	(*EventServiceKeyRotated)(nil),            // 42: hub.v1.EventServiceKeyRotated
-	(*EventServiceKeyRevoked)(nil),            // 43: hub.v1.EventServiceKeyRevoked
-	(*EventServiceUnbondingWithdrawn)(nil),    // 44: hub.v1.EventServiceUnbondingWithdrawn
-	(*EventServiceDescriptorUpdated)(nil),     // 45: hub.v1.EventServiceDescriptorUpdated
-	(*EventBuilderRegistered)(nil),            // 46: hub.v1.EventBuilderRegistered
-	(*EventBuilderEvidenceAccepted)(nil),      // 47: hub.v1.EventBuilderEvidenceAccepted
-	(*EventHubParamsUpdated)(nil),             // 48: hub.v1.EventHubParamsUpdated
-	(*EventServiceRegistered)(nil),            // 49: hub.v1.EventServiceRegistered
-	(*EventProfileReferencePriceUpdated)(nil), // 50: hub.v1.EventProfileReferencePriceUpdated
-	(*EventParameterBucketUpdated)(nil),       // 51: hub.v1.EventParameterBucketUpdated
-	(*EventEarningsAccrued)(nil),              // 52: hub.v1.EventEarningsAccrued
-	(*EventEarningsClaimed)(nil),              // 53: hub.v1.EventEarningsClaimed
-	(*EventTreasuryCollected)(nil),            // 54: hub.v1.EventTreasuryCollected
-	(*EventTreasuryAdjusted)(nil),             // 55: hub.v1.EventTreasuryAdjusted
-	(*EventFreezeSignalSubmitted)(nil),        // 56: hub.v1.EventFreezeSignalSubmitted
-	(*EventEmergencyFreezeVoteRecorded)(nil),  // 57: hub.v1.EventEmergencyFreezeVoteRecorded
-	(*EventEmergencyFreezeAccepted)(nil),      // 58: hub.v1.EventEmergencyFreezeAccepted
-	(*EventEmergencyFreezeRejected)(nil),      // 59: hub.v1.EventEmergencyFreezeRejected
-	(*EventFreezeSignalExpired)(nil),          // 60: hub.v1.EventFreezeSignalExpired
-	(*EventBridgeInboundProcessed)(nil),       // 61: hub.v1.EventBridgeInboundProcessed
-	(*EventBridgeOutboundDispatched)(nil),     // 62: hub.v1.EventBridgeOutboundDispatched
-	(*EventBridgeFreezeChanged)(nil),          // 63: hub.v1.EventBridgeFreezeChanged
-	(*EventBridgeCutoverBegun)(nil),           // 64: hub.v1.EventBridgeCutoverBegun
-	(*EventBridgeCutoverConfirmed)(nil),       // 65: hub.v1.EventBridgeCutoverConfirmed
-	(*EventBridgeLimitsScheduled)(nil),        // 66: hub.v1.EventBridgeLimitsScheduled
-	(*EventBridgeLimitsActivated)(nil),        // 67: hub.v1.EventBridgeLimitsActivated
-	(*EventBridgeSignerRotated)(nil),          // 68: hub.v1.EventBridgeSignerRotated
-	(v1.ProtocolEventCodeV1)(0),               // 69: shared.v1.ProtocolEventCodeV1
-	(*EventBuilderCompensationFunded)(nil),    // 70: hub.v1.EventBuilderCompensationFunded
-	(*EventBuilderVrfKeyRegistered)(nil),      // 71: hub.v1.EventBuilderVrfKeyRegistered
-	(v1.ParticipantType)(0),                   // 72: shared.v1.ParticipantType
-	(RewardClass)(0),                          // 73: hub.v1.RewardClass
-	(v1.BucketKind)(0),                        // 74: shared.v1.BucketKind
-	(RewardBucket)(0),                         // 75: hub.v1.RewardBucket
-	(ParamsModuleV1)(0),                       // 76: hub.v1.ParamsModuleV1
-	(*v1.Amount)(nil),                         // 77: shared.v1.Amount
-	(ModelProfileStatus)(0),                   // 78: hub.v1.ModelProfileStatus
-	(ProfileStatusSource)(0),                  // 79: hub.v1.ProfileStatusSource
-	(v1.Duty)(0),                              // 80: shared.v1.Duty
-	(v1.FaultKind)(0),                         // 81: shared.v1.FaultKind
-	(EventLifecycleReason)(0),                 // 82: hub.v1.EventLifecycleReason
-	(ServiceBondStatus)(0),                    // 83: hub.v1.ServiceBondStatus
-	(ModelSupportStatus)(0),                   // 84: hub.v1.ModelSupportStatus
-	(ModelSupportSuspendReason)(0),            // 85: hub.v1.ModelSupportSuspendReason
-	(ModelStatusSource)(0),                    // 86: hub.v1.ModelStatusSource
-	(GovernanceReason)(0),                     // 87: hub.v1.GovernanceReason
-	(*PendingServiceKeyRotationState)(nil),    // 88: hub.v1.PendingServiceKeyRotationState
-	(ServiceKeyRevocationReason)(0),           // 89: hub.v1.ServiceKeyRevocationReason
-	(v1.BuilderEvidenceKind)(0),               // 90: shared.v1.BuilderEvidenceKind
-	(TreasurySourceKind)(0),                   // 91: hub.v1.TreasurySourceKind
-	(TreasuryPurposeCode)(0),                  // 92: hub.v1.TreasuryPurposeCode
-	(EmergencyFreezeVote)(0),                  // 93: hub.v1.EmergencyFreezeVote
-	(BridgeLifecycleV1)(0),                    // 94: hub.v1.BridgeLifecycleV1
+	(*EventAdmissionCheckChanged)(nil),        // 42: hub.v1.EventAdmissionCheckChanged
+	(*EventServiceKeyRotated)(nil),            // 43: hub.v1.EventServiceKeyRotated
+	(*EventServiceKeyRevoked)(nil),            // 44: hub.v1.EventServiceKeyRevoked
+	(*EventServiceUnbondingWithdrawn)(nil),    // 45: hub.v1.EventServiceUnbondingWithdrawn
+	(*EventServiceDescriptorUpdated)(nil),     // 46: hub.v1.EventServiceDescriptorUpdated
+	(*EventBuilderRegistered)(nil),            // 47: hub.v1.EventBuilderRegistered
+	(*EventBuilderEvidenceAccepted)(nil),      // 48: hub.v1.EventBuilderEvidenceAccepted
+	(*EventHubParamsUpdated)(nil),             // 49: hub.v1.EventHubParamsUpdated
+	(*EventServiceRegistered)(nil),            // 50: hub.v1.EventServiceRegistered
+	(*EventProfileReferencePriceUpdated)(nil), // 51: hub.v1.EventProfileReferencePriceUpdated
+	(*EventParameterBucketUpdated)(nil),       // 52: hub.v1.EventParameterBucketUpdated
+	(*EventEarningsAccrued)(nil),              // 53: hub.v1.EventEarningsAccrued
+	(*EventEarningsClaimed)(nil),              // 54: hub.v1.EventEarningsClaimed
+	(*EventTreasuryCollected)(nil),            // 55: hub.v1.EventTreasuryCollected
+	(*EventTreasuryAdjusted)(nil),             // 56: hub.v1.EventTreasuryAdjusted
+	(*EventFreezeSignalSubmitted)(nil),        // 57: hub.v1.EventFreezeSignalSubmitted
+	(*EventEmergencyFreezeVoteRecorded)(nil),  // 58: hub.v1.EventEmergencyFreezeVoteRecorded
+	(*EventEmergencyFreezeAccepted)(nil),      // 59: hub.v1.EventEmergencyFreezeAccepted
+	(*EventEmergencyFreezeRejected)(nil),      // 60: hub.v1.EventEmergencyFreezeRejected
+	(*EventFreezeSignalExpired)(nil),          // 61: hub.v1.EventFreezeSignalExpired
+	(*EventBridgeInboundProcessed)(nil),       // 62: hub.v1.EventBridgeInboundProcessed
+	(*EventBridgeOutboundDispatched)(nil),     // 63: hub.v1.EventBridgeOutboundDispatched
+	(*EventBridgeFreezeChanged)(nil),          // 64: hub.v1.EventBridgeFreezeChanged
+	(*EventBridgeCutoverBegun)(nil),           // 65: hub.v1.EventBridgeCutoverBegun
+	(*EventBridgeCutoverConfirmed)(nil),       // 66: hub.v1.EventBridgeCutoverConfirmed
+	(*EventBridgeLimitsScheduled)(nil),        // 67: hub.v1.EventBridgeLimitsScheduled
+	(*EventBridgeLimitsActivated)(nil),        // 68: hub.v1.EventBridgeLimitsActivated
+	(*EventBridgeSignerRotated)(nil),          // 69: hub.v1.EventBridgeSignerRotated
+	(v1.ProtocolEventCodeV1)(0),               // 70: shared.v1.ProtocolEventCodeV1
+	(*EventBuilderCompensationFunded)(nil),    // 71: hub.v1.EventBuilderCompensationFunded
+	(*EventBuilderVrfKeyRegistered)(nil),      // 72: hub.v1.EventBuilderVrfKeyRegistered
+	(v1.ParticipantType)(0),                   // 73: shared.v1.ParticipantType
+	(RewardClass)(0),                          // 74: hub.v1.RewardClass
+	(v1.BucketKind)(0),                        // 75: shared.v1.BucketKind
+	(RewardBucket)(0),                         // 76: hub.v1.RewardBucket
+	(ParamsModuleV1)(0),                       // 77: hub.v1.ParamsModuleV1
+	(*v1.Amount)(nil),                         // 78: shared.v1.Amount
+	(ModelProfileStatus)(0),                   // 79: hub.v1.ModelProfileStatus
+	(ProfileStatusSource)(0),                  // 80: hub.v1.ProfileStatusSource
+	(v1.Duty)(0),                              // 81: shared.v1.Duty
+	(v1.FaultKind)(0),                         // 82: shared.v1.FaultKind
+	(EventLifecycleReason)(0),                 // 83: hub.v1.EventLifecycleReason
+	(ServiceBondStatus)(0),                    // 84: hub.v1.ServiceBondStatus
+	(ModelSupportStatus)(0),                   // 85: hub.v1.ModelSupportStatus
+	(ModelSupportSuspendReason)(0),            // 86: hub.v1.ModelSupportSuspendReason
+	(ModelStatusSource)(0),                    // 87: hub.v1.ModelStatusSource
+	(GovernanceReason)(0),                     // 88: hub.v1.GovernanceReason
+	(*PendingServiceKeyRotationState)(nil),    // 89: hub.v1.PendingServiceKeyRotationState
+	(AdmissionCheckStatus)(0),                 // 90: hub.v1.AdmissionCheckStatus
+	(AdmissionCheckReason)(0),                 // 91: hub.v1.AdmissionCheckReason
+	(ServiceKeyRevocationReason)(0),           // 92: hub.v1.ServiceKeyRevocationReason
+	(v1.BuilderEvidenceKind)(0),               // 93: shared.v1.BuilderEvidenceKind
+	(TreasurySourceKind)(0),                   // 94: hub.v1.TreasurySourceKind
+	(TreasuryPurposeCode)(0),                  // 95: hub.v1.TreasuryPurposeCode
+	(EmergencyFreezeVote)(0),                  // 96: hub.v1.EmergencyFreezeVote
+	(BridgeLifecycleV1)(0),                    // 97: hub.v1.BridgeLifecycleV1
 }
 var file_hub_v1_event_proto_depIdxs = []int32{
-	69,  // 0: hub.v1.ProtocolEventEnvelopeV1.event_code:type_name -> shared.v1.ProtocolEventCodeV1
+	70,  // 0: hub.v1.ProtocolEventEnvelopeV1.event_code:type_name -> shared.v1.ProtocolEventCodeV1
 	5,   // 1: hub.v1.ProtocolEventEnvelopeV1.primary_locator:type_name -> hub.v1.ProtocolEventPrimaryLocatorV1
 	4,   // 2: hub.v1.ProtocolEventEnvelopeV1.payload:type_name -> hub.v1.ProtocolEventPayloadV1
 	20,  // 3: hub.v1.ProtocolEventPayloadV1.model_profile_registered:type_name -> hub.v1.EventModelProfileRegistered
 	21,  // 4: hub.v1.ProtocolEventPayloadV1.model_profile_state_changed:type_name -> hub.v1.EventModelProfileStateChanged
-	51,  // 5: hub.v1.ProtocolEventPayloadV1.parameter_bucket_updated:type_name -> hub.v1.EventParameterBucketUpdated
+	52,  // 5: hub.v1.ProtocolEventPayloadV1.parameter_bucket_updated:type_name -> hub.v1.EventParameterBucketUpdated
 	22,  // 6: hub.v1.ProtocolEventPayloadV1.service_stake_changed:type_name -> hub.v1.EventServiceStakeChanged
 	23,  // 7: hub.v1.ProtocolEventPayloadV1.service_unbonding_started:type_name -> hub.v1.EventServiceUnbondingStarted
 	24,  // 8: hub.v1.ProtocolEventPayloadV1.reward_epoch_closed:type_name -> hub.v1.EventRewardEpochClosed
-	52,  // 9: hub.v1.ProtocolEventPayloadV1.earnings_accrued:type_name -> hub.v1.EventEarningsAccrued
-	53,  // 10: hub.v1.ProtocolEventPayloadV1.earnings_claimed:type_name -> hub.v1.EventEarningsClaimed
+	53,  // 9: hub.v1.ProtocolEventPayloadV1.earnings_accrued:type_name -> hub.v1.EventEarningsAccrued
+	54,  // 10: hub.v1.ProtocolEventPayloadV1.earnings_claimed:type_name -> hub.v1.EventEarningsClaimed
 	25,  // 11: hub.v1.ProtocolEventPayloadV1.fault_recorded:type_name -> hub.v1.EventFaultRecorded
 	26,  // 12: hub.v1.ProtocolEventPayloadV1.role_jailed:type_name -> hub.v1.EventRoleJailed
 	27,  // 13: hub.v1.ProtocolEventPayloadV1.role_slashed:type_name -> hub.v1.EventRoleSlashed
 	28,  // 14: hub.v1.ProtocolEventPayloadV1.service_jail_recovered:type_name -> hub.v1.EventServiceJailRecovered
 	29,  // 15: hub.v1.ProtocolEventPayloadV1.builder_set_updated:type_name -> hub.v1.EventBuilderSetUpdated
-	54,  // 16: hub.v1.ProtocolEventPayloadV1.treasury_collected:type_name -> hub.v1.EventTreasuryCollected
-	55,  // 17: hub.v1.ProtocolEventPayloadV1.treasury_adjusted:type_name -> hub.v1.EventTreasuryAdjusted
+	55,  // 16: hub.v1.ProtocolEventPayloadV1.treasury_collected:type_name -> hub.v1.EventTreasuryCollected
+	56,  // 17: hub.v1.ProtocolEventPayloadV1.treasury_adjusted:type_name -> hub.v1.EventTreasuryAdjusted
 	30,  // 18: hub.v1.ProtocolEventPayloadV1.candidate_pool_published:type_name -> hub.v1.EventCandidatePoolPublished
 	31,  // 19: hub.v1.ProtocolEventPayloadV1.candidate_pool_expired:type_name -> hub.v1.EventCandidatePoolExpired
 	32,  // 20: hub.v1.ProtocolEventPayloadV1.candidate_pool_pruned:type_name -> hub.v1.EventCandidatePoolPruned
 	33,  // 21: hub.v1.ProtocolEventPayloadV1.model_support_updated:type_name -> hub.v1.EventModelSupportUpdated
 	34,  // 22: hub.v1.ProtocolEventPayloadV1.model_support_activated:type_name -> hub.v1.EventModelSupportActivated
-	56,  // 23: hub.v1.ProtocolEventPayloadV1.freeze_signal_submitted:type_name -> hub.v1.EventFreezeSignalSubmitted
-	57,  // 24: hub.v1.ProtocolEventPayloadV1.emergency_freeze_vote_recorded:type_name -> hub.v1.EventEmergencyFreezeVoteRecorded
-	58,  // 25: hub.v1.ProtocolEventPayloadV1.emergency_freeze_accepted:type_name -> hub.v1.EventEmergencyFreezeAccepted
-	59,  // 26: hub.v1.ProtocolEventPayloadV1.emergency_freeze_rejected:type_name -> hub.v1.EventEmergencyFreezeRejected
-	60,  // 27: hub.v1.ProtocolEventPayloadV1.freeze_signal_expired:type_name -> hub.v1.EventFreezeSignalExpired
+	57,  // 23: hub.v1.ProtocolEventPayloadV1.freeze_signal_submitted:type_name -> hub.v1.EventFreezeSignalSubmitted
+	58,  // 24: hub.v1.ProtocolEventPayloadV1.emergency_freeze_vote_recorded:type_name -> hub.v1.EventEmergencyFreezeVoteRecorded
+	59,  // 25: hub.v1.ProtocolEventPayloadV1.emergency_freeze_accepted:type_name -> hub.v1.EventEmergencyFreezeAccepted
+	60,  // 26: hub.v1.ProtocolEventPayloadV1.emergency_freeze_rejected:type_name -> hub.v1.EventEmergencyFreezeRejected
+	61,  // 27: hub.v1.ProtocolEventPayloadV1.freeze_signal_expired:type_name -> hub.v1.EventFreezeSignalExpired
 	35,  // 28: hub.v1.ProtocolEventPayloadV1.model_state_changed:type_name -> hub.v1.EventModelStateChanged
-	42,  // 29: hub.v1.ProtocolEventPayloadV1.service_key_rotated:type_name -> hub.v1.EventServiceKeyRotated
-	43,  // 30: hub.v1.ProtocolEventPayloadV1.service_key_revoked:type_name -> hub.v1.EventServiceKeyRevoked
-	44,  // 31: hub.v1.ProtocolEventPayloadV1.service_unbonding_withdrawn:type_name -> hub.v1.EventServiceUnbondingWithdrawn
-	45,  // 32: hub.v1.ProtocolEventPayloadV1.service_descriptor_updated:type_name -> hub.v1.EventServiceDescriptorUpdated
-	46,  // 33: hub.v1.ProtocolEventPayloadV1.builder_registered:type_name -> hub.v1.EventBuilderRegistered
-	47,  // 34: hub.v1.ProtocolEventPayloadV1.builder_evidence_accepted:type_name -> hub.v1.EventBuilderEvidenceAccepted
-	48,  // 35: hub.v1.ProtocolEventPayloadV1.hub_params_updated:type_name -> hub.v1.EventHubParamsUpdated
-	49,  // 36: hub.v1.ProtocolEventPayloadV1.service_registered:type_name -> hub.v1.EventServiceRegistered
-	50,  // 37: hub.v1.ProtocolEventPayloadV1.profile_reference_price_updated:type_name -> hub.v1.EventProfileReferencePriceUpdated
-	61,  // 38: hub.v1.ProtocolEventPayloadV1.bridge_inbound_processed:type_name -> hub.v1.EventBridgeInboundProcessed
-	62,  // 39: hub.v1.ProtocolEventPayloadV1.bridge_outbound_dispatched:type_name -> hub.v1.EventBridgeOutboundDispatched
-	63,  // 40: hub.v1.ProtocolEventPayloadV1.bridge_freeze_changed:type_name -> hub.v1.EventBridgeFreezeChanged
-	64,  // 41: hub.v1.ProtocolEventPayloadV1.bridge_cutover_begun:type_name -> hub.v1.EventBridgeCutoverBegun
-	65,  // 42: hub.v1.ProtocolEventPayloadV1.bridge_cutover_confirmed:type_name -> hub.v1.EventBridgeCutoverConfirmed
-	66,  // 43: hub.v1.ProtocolEventPayloadV1.bridge_limits_scheduled:type_name -> hub.v1.EventBridgeLimitsScheduled
-	67,  // 44: hub.v1.ProtocolEventPayloadV1.bridge_limits_activated:type_name -> hub.v1.EventBridgeLimitsActivated
-	68,  // 45: hub.v1.ProtocolEventPayloadV1.bridge_signer_rotated:type_name -> hub.v1.EventBridgeSignerRotated
-	70,  // 46: hub.v1.ProtocolEventPayloadV1.builder_compensation_funded:type_name -> hub.v1.EventBuilderCompensationFunded
-	71,  // 47: hub.v1.ProtocolEventPayloadV1.builder_vrf_key_registered:type_name -> hub.v1.EventBuilderVrfKeyRegistered
+	43,  // 29: hub.v1.ProtocolEventPayloadV1.service_key_rotated:type_name -> hub.v1.EventServiceKeyRotated
+	44,  // 30: hub.v1.ProtocolEventPayloadV1.service_key_revoked:type_name -> hub.v1.EventServiceKeyRevoked
+	45,  // 31: hub.v1.ProtocolEventPayloadV1.service_unbonding_withdrawn:type_name -> hub.v1.EventServiceUnbondingWithdrawn
+	46,  // 32: hub.v1.ProtocolEventPayloadV1.service_descriptor_updated:type_name -> hub.v1.EventServiceDescriptorUpdated
+	47,  // 33: hub.v1.ProtocolEventPayloadV1.builder_registered:type_name -> hub.v1.EventBuilderRegistered
+	48,  // 34: hub.v1.ProtocolEventPayloadV1.builder_evidence_accepted:type_name -> hub.v1.EventBuilderEvidenceAccepted
+	49,  // 35: hub.v1.ProtocolEventPayloadV1.hub_params_updated:type_name -> hub.v1.EventHubParamsUpdated
+	50,  // 36: hub.v1.ProtocolEventPayloadV1.service_registered:type_name -> hub.v1.EventServiceRegistered
+	51,  // 37: hub.v1.ProtocolEventPayloadV1.profile_reference_price_updated:type_name -> hub.v1.EventProfileReferencePriceUpdated
+	62,  // 38: hub.v1.ProtocolEventPayloadV1.bridge_inbound_processed:type_name -> hub.v1.EventBridgeInboundProcessed
+	63,  // 39: hub.v1.ProtocolEventPayloadV1.bridge_outbound_dispatched:type_name -> hub.v1.EventBridgeOutboundDispatched
+	64,  // 40: hub.v1.ProtocolEventPayloadV1.bridge_freeze_changed:type_name -> hub.v1.EventBridgeFreezeChanged
+	65,  // 41: hub.v1.ProtocolEventPayloadV1.bridge_cutover_begun:type_name -> hub.v1.EventBridgeCutoverBegun
+	66,  // 42: hub.v1.ProtocolEventPayloadV1.bridge_cutover_confirmed:type_name -> hub.v1.EventBridgeCutoverConfirmed
+	67,  // 43: hub.v1.ProtocolEventPayloadV1.bridge_limits_scheduled:type_name -> hub.v1.EventBridgeLimitsScheduled
+	68,  // 44: hub.v1.ProtocolEventPayloadV1.bridge_limits_activated:type_name -> hub.v1.EventBridgeLimitsActivated
+	69,  // 45: hub.v1.ProtocolEventPayloadV1.bridge_signer_rotated:type_name -> hub.v1.EventBridgeSignerRotated
+	71,  // 46: hub.v1.ProtocolEventPayloadV1.builder_compensation_funded:type_name -> hub.v1.EventBuilderCompensationFunded
+	72,  // 47: hub.v1.ProtocolEventPayloadV1.builder_vrf_key_registered:type_name -> hub.v1.EventBuilderVrfKeyRegistered
 	36,  // 48: hub.v1.ProtocolEventPayloadV1.service_key_rotation_registered:type_name -> hub.v1.EventServiceKeyRotationRegistered
 	37,  // 49: hub.v1.ProtocolEventPayloadV1.penalty_changed:type_name -> hub.v1.EventPenaltyChanged
 	38,  // 50: hub.v1.ProtocolEventPayloadV1.candidate_slot_waitlisted:type_name -> hub.v1.EventCandidateSlotWaitlisted
 	39,  // 51: hub.v1.ProtocolEventPayloadV1.candidate_slot_evicted:type_name -> hub.v1.EventCandidateSlotEvicted
 	40,  // 52: hub.v1.ProtocolEventPayloadV1.jail_migrated:type_name -> hub.v1.EventJailMigrated
 	41,  // 53: hub.v1.ProtocolEventPayloadV1.service_auto_exited:type_name -> hub.v1.EventServiceAutoExited
-	6,   // 54: hub.v1.ProtocolEventPrimaryLocatorV1.session:type_name -> hub.v1.SessionLocatorV1
-	7,   // 55: hub.v1.ProtocolEventPrimaryLocatorV1.task:type_name -> hub.v1.TaskLocatorV1
-	8,   // 56: hub.v1.ProtocolEventPrimaryLocatorV1.task_round:type_name -> hub.v1.TaskRoundLocatorV1
-	9,   // 57: hub.v1.ProtocolEventPrimaryLocatorV1.profile:type_name -> hub.v1.ProfileLocatorV1
-	10,  // 58: hub.v1.ProtocolEventPrimaryLocatorV1.operator:type_name -> hub.v1.OperatorLocatorV1
-	11,  // 59: hub.v1.ProtocolEventPrimaryLocatorV1.earning:type_name -> hub.v1.EarningLocatorV1
-	12,  // 60: hub.v1.ProtocolEventPrimaryLocatorV1.builder_set:type_name -> hub.v1.BuilderSetLocatorV1
-	13,  // 61: hub.v1.ProtocolEventPrimaryLocatorV1.bucket:type_name -> hub.v1.BucketLocatorV1
-	14,  // 62: hub.v1.ProtocolEventPrimaryLocatorV1.candidate_pool:type_name -> hub.v1.CandidatePoolLocatorV1
-	15,  // 63: hub.v1.ProtocolEventPrimaryLocatorV1.freeze_signal:type_name -> hub.v1.FreezeSignalLocatorV1
-	16,  // 64: hub.v1.ProtocolEventPrimaryLocatorV1.treasury:type_name -> hub.v1.TreasuryLocatorV1
-	17,  // 65: hub.v1.ProtocolEventPrimaryLocatorV1.bridge:type_name -> hub.v1.BridgeLocatorV1
-	18,  // 66: hub.v1.ProtocolEventPrimaryLocatorV1.epoch:type_name -> hub.v1.EpochLocatorV1
-	19,  // 67: hub.v1.ProtocolEventPrimaryLocatorV1.params:type_name -> hub.v1.ParamsLocatorV1
-	72,  // 68: hub.v1.OperatorLocatorV1.participant_type:type_name -> shared.v1.ParticipantType
-	73,  // 69: hub.v1.EarningLocatorV1.reward_class:type_name -> hub.v1.RewardClass
-	74,  // 70: hub.v1.BucketLocatorV1.bucket_kind:type_name -> shared.v1.BucketKind
-	75,  // 71: hub.v1.EpochLocatorV1.reward_bucket:type_name -> hub.v1.RewardBucket
-	76,  // 72: hub.v1.ParamsLocatorV1.module:type_name -> hub.v1.ParamsModuleV1
-	77,  // 73: hub.v1.EventModelProfileRegistered.registration_fee_amount:type_name -> shared.v1.Amount
-	78,  // 74: hub.v1.EventModelProfileStateChanged.old_status:type_name -> hub.v1.ModelProfileStatus
-	78,  // 75: hub.v1.EventModelProfileStateChanged.new_status:type_name -> hub.v1.ModelProfileStatus
-	79,  // 76: hub.v1.EventModelProfileStateChanged.source:type_name -> hub.v1.ProfileStatusSource
-	77,  // 77: hub.v1.EventServiceStakeChanged.amount:type_name -> shared.v1.Amount
-	77,  // 78: hub.v1.EventServiceStakeChanged.active_bond_amount:type_name -> shared.v1.Amount
-	77,  // 79: hub.v1.EventServiceUnbondingStarted.amount:type_name -> shared.v1.Amount
-	77,  // 80: hub.v1.EventRewardEpochClosed.emission_amount:type_name -> shared.v1.Amount
-	80,  // 81: hub.v1.EventFaultRecorded.duty:type_name -> shared.v1.Duty
-	81,  // 82: hub.v1.EventFaultRecorded.fault_kind:type_name -> shared.v1.FaultKind
-	80,  // 83: hub.v1.EventRoleJailed.duty:type_name -> shared.v1.Duty
-	82,  // 84: hub.v1.EventRoleJailed.reason:type_name -> hub.v1.EventLifecycleReason
-	80,  // 85: hub.v1.EventRoleSlashed.duty:type_name -> shared.v1.Duty
-	77,  // 86: hub.v1.EventRoleSlashed.applied_amount:type_name -> shared.v1.Amount
-	77,  // 87: hub.v1.EventRoleSlashed.unfilled_amount:type_name -> shared.v1.Amount
-	82,  // 88: hub.v1.EventRoleSlashed.reason:type_name -> hub.v1.EventLifecycleReason
-	80,  // 89: hub.v1.EventServiceJailRecovered.trigger_duty:type_name -> shared.v1.Duty
-	83,  // 90: hub.v1.EventServiceJailRecovered.bond_status:type_name -> hub.v1.ServiceBondStatus
-	84,  // 91: hub.v1.EventModelSupportUpdated.old_status:type_name -> hub.v1.ModelSupportStatus
-	84,  // 92: hub.v1.EventModelSupportUpdated.new_status:type_name -> hub.v1.ModelSupportStatus
-	85,  // 93: hub.v1.EventModelSupportUpdated.suspend_reason:type_name -> hub.v1.ModelSupportSuspendReason
-	80,  // 94: hub.v1.EventModelSupportActivated.activation_duty:type_name -> shared.v1.Duty
-	78,  // 95: hub.v1.EventModelStateChanged.old_status:type_name -> hub.v1.ModelProfileStatus
-	78,  // 96: hub.v1.EventModelStateChanged.new_status:type_name -> hub.v1.ModelProfileStatus
-	86,  // 97: hub.v1.EventModelStateChanged.source:type_name -> hub.v1.ModelStatusSource
-	87,  // 98: hub.v1.EventModelStateChanged.reason:type_name -> hub.v1.GovernanceReason
-	88,  // 99: hub.v1.EventServiceKeyRotationRegistered.pending_rotation:type_name -> hub.v1.PendingServiceKeyRotationState
-	80,  // 100: hub.v1.EventPenaltyChanged.duty:type_name -> shared.v1.Duty
-	0,   // 101: hub.v1.EventPenaltyChanged.trigger:type_name -> hub.v1.PenaltyTriggerV1
-	1,   // 102: hub.v1.EventCandidateSlotWaitlisted.reason:type_name -> hub.v1.CandidateSlotWaitReason
-	2,   // 103: hub.v1.EventCandidateSlotEvicted.reason:type_name -> hub.v1.CandidateSlotEvictReason
-	72,  // 104: hub.v1.EventServiceKeyRotated.participant_type:type_name -> shared.v1.ParticipantType
-	72,  // 105: hub.v1.EventServiceKeyRevoked.participant_type:type_name -> shared.v1.ParticipantType
-	89,  // 106: hub.v1.EventServiceKeyRevoked.reason:type_name -> hub.v1.ServiceKeyRevocationReason
-	77,  // 107: hub.v1.EventServiceUnbondingWithdrawn.withdrawn_amount:type_name -> shared.v1.Amount
-	72,  // 108: hub.v1.EventServiceDescriptorUpdated.participant_type:type_name -> shared.v1.ParticipantType
-	90,  // 109: hub.v1.EventBuilderEvidenceAccepted.evidence_kind:type_name -> shared.v1.BuilderEvidenceKind
-	77,  // 110: hub.v1.EventServiceRegistered.active_bond:type_name -> shared.v1.Amount
-	74,  // 111: hub.v1.EventParameterBucketUpdated.bucket_kind:type_name -> shared.v1.BucketKind
-	77,  // 112: hub.v1.EventEarningsAccrued.amount:type_name -> shared.v1.Amount
-	73,  // 113: hub.v1.EventEarningsAccrued.reward_class:type_name -> hub.v1.RewardClass
-	77,  // 114: hub.v1.EventEarningsClaimed.amount:type_name -> shared.v1.Amount
-	73,  // 115: hub.v1.EventEarningsClaimed.reward_class:type_name -> hub.v1.RewardClass
-	77,  // 116: hub.v1.EventTreasuryCollected.amount:type_name -> shared.v1.Amount
-	91,  // 117: hub.v1.EventTreasuryCollected.source_kind:type_name -> hub.v1.TreasurySourceKind
-	77,  // 118: hub.v1.EventTreasuryAdjusted.amount:type_name -> shared.v1.Amount
-	92,  // 119: hub.v1.EventTreasuryAdjusted.purpose_code:type_name -> hub.v1.TreasuryPurposeCode
-	93,  // 120: hub.v1.EventEmergencyFreezeVoteRecorded.vote:type_name -> hub.v1.EmergencyFreezeVote
-	77,  // 121: hub.v1.EventBridgeInboundProcessed.amount:type_name -> shared.v1.Amount
-	77,  // 122: hub.v1.EventBridgeInboundProcessed.cumulative_bridge_minted:type_name -> shared.v1.Amount
-	77,  // 123: hub.v1.EventBridgeOutboundDispatched.amount:type_name -> shared.v1.Amount
-	77,  // 124: hub.v1.EventBridgeOutboundDispatched.cumulative_bridge_burned:type_name -> shared.v1.Amount
-	94,  // 125: hub.v1.EventBridgeFreezeChanged.lifecycle:type_name -> hub.v1.BridgeLifecycleV1
-	77,  // 126: hub.v1.EventBridgeLimitsScheduled.inbound_limit:type_name -> shared.v1.Amount
-	77,  // 127: hub.v1.EventBridgeLimitsScheduled.outbound_limit:type_name -> shared.v1.Amount
-	77,  // 128: hub.v1.EventBridgeLimitsActivated.inbound_limit:type_name -> shared.v1.Amount
-	77,  // 129: hub.v1.EventBridgeLimitsActivated.outbound_limit:type_name -> shared.v1.Amount
-	130, // [130:130] is the sub-list for method output_type
-	130, // [130:130] is the sub-list for method input_type
-	130, // [130:130] is the sub-list for extension type_name
-	130, // [130:130] is the sub-list for extension extendee
-	0,   // [0:130] is the sub-list for field type_name
+	42,  // 54: hub.v1.ProtocolEventPayloadV1.admission_check_changed:type_name -> hub.v1.EventAdmissionCheckChanged
+	6,   // 55: hub.v1.ProtocolEventPrimaryLocatorV1.session:type_name -> hub.v1.SessionLocatorV1
+	7,   // 56: hub.v1.ProtocolEventPrimaryLocatorV1.task:type_name -> hub.v1.TaskLocatorV1
+	8,   // 57: hub.v1.ProtocolEventPrimaryLocatorV1.task_round:type_name -> hub.v1.TaskRoundLocatorV1
+	9,   // 58: hub.v1.ProtocolEventPrimaryLocatorV1.profile:type_name -> hub.v1.ProfileLocatorV1
+	10,  // 59: hub.v1.ProtocolEventPrimaryLocatorV1.operator:type_name -> hub.v1.OperatorLocatorV1
+	11,  // 60: hub.v1.ProtocolEventPrimaryLocatorV1.earning:type_name -> hub.v1.EarningLocatorV1
+	12,  // 61: hub.v1.ProtocolEventPrimaryLocatorV1.builder_set:type_name -> hub.v1.BuilderSetLocatorV1
+	13,  // 62: hub.v1.ProtocolEventPrimaryLocatorV1.bucket:type_name -> hub.v1.BucketLocatorV1
+	14,  // 63: hub.v1.ProtocolEventPrimaryLocatorV1.candidate_pool:type_name -> hub.v1.CandidatePoolLocatorV1
+	15,  // 64: hub.v1.ProtocolEventPrimaryLocatorV1.freeze_signal:type_name -> hub.v1.FreezeSignalLocatorV1
+	16,  // 65: hub.v1.ProtocolEventPrimaryLocatorV1.treasury:type_name -> hub.v1.TreasuryLocatorV1
+	17,  // 66: hub.v1.ProtocolEventPrimaryLocatorV1.bridge:type_name -> hub.v1.BridgeLocatorV1
+	18,  // 67: hub.v1.ProtocolEventPrimaryLocatorV1.epoch:type_name -> hub.v1.EpochLocatorV1
+	19,  // 68: hub.v1.ProtocolEventPrimaryLocatorV1.params:type_name -> hub.v1.ParamsLocatorV1
+	73,  // 69: hub.v1.OperatorLocatorV1.participant_type:type_name -> shared.v1.ParticipantType
+	74,  // 70: hub.v1.EarningLocatorV1.reward_class:type_name -> hub.v1.RewardClass
+	75,  // 71: hub.v1.BucketLocatorV1.bucket_kind:type_name -> shared.v1.BucketKind
+	76,  // 72: hub.v1.EpochLocatorV1.reward_bucket:type_name -> hub.v1.RewardBucket
+	77,  // 73: hub.v1.ParamsLocatorV1.module:type_name -> hub.v1.ParamsModuleV1
+	78,  // 74: hub.v1.EventModelProfileRegistered.registration_fee_amount:type_name -> shared.v1.Amount
+	79,  // 75: hub.v1.EventModelProfileStateChanged.old_status:type_name -> hub.v1.ModelProfileStatus
+	79,  // 76: hub.v1.EventModelProfileStateChanged.new_status:type_name -> hub.v1.ModelProfileStatus
+	80,  // 77: hub.v1.EventModelProfileStateChanged.source:type_name -> hub.v1.ProfileStatusSource
+	78,  // 78: hub.v1.EventServiceStakeChanged.amount:type_name -> shared.v1.Amount
+	78,  // 79: hub.v1.EventServiceStakeChanged.active_bond_amount:type_name -> shared.v1.Amount
+	78,  // 80: hub.v1.EventServiceUnbondingStarted.amount:type_name -> shared.v1.Amount
+	78,  // 81: hub.v1.EventRewardEpochClosed.emission_amount:type_name -> shared.v1.Amount
+	81,  // 82: hub.v1.EventFaultRecorded.duty:type_name -> shared.v1.Duty
+	82,  // 83: hub.v1.EventFaultRecorded.fault_kind:type_name -> shared.v1.FaultKind
+	81,  // 84: hub.v1.EventRoleJailed.duty:type_name -> shared.v1.Duty
+	83,  // 85: hub.v1.EventRoleJailed.reason:type_name -> hub.v1.EventLifecycleReason
+	81,  // 86: hub.v1.EventRoleSlashed.duty:type_name -> shared.v1.Duty
+	78,  // 87: hub.v1.EventRoleSlashed.applied_amount:type_name -> shared.v1.Amount
+	78,  // 88: hub.v1.EventRoleSlashed.unfilled_amount:type_name -> shared.v1.Amount
+	83,  // 89: hub.v1.EventRoleSlashed.reason:type_name -> hub.v1.EventLifecycleReason
+	81,  // 90: hub.v1.EventServiceJailRecovered.trigger_duty:type_name -> shared.v1.Duty
+	84,  // 91: hub.v1.EventServiceJailRecovered.bond_status:type_name -> hub.v1.ServiceBondStatus
+	85,  // 92: hub.v1.EventModelSupportUpdated.old_status:type_name -> hub.v1.ModelSupportStatus
+	85,  // 93: hub.v1.EventModelSupportUpdated.new_status:type_name -> hub.v1.ModelSupportStatus
+	86,  // 94: hub.v1.EventModelSupportUpdated.suspend_reason:type_name -> hub.v1.ModelSupportSuspendReason
+	81,  // 95: hub.v1.EventModelSupportActivated.activation_duty:type_name -> shared.v1.Duty
+	79,  // 96: hub.v1.EventModelStateChanged.old_status:type_name -> hub.v1.ModelProfileStatus
+	79,  // 97: hub.v1.EventModelStateChanged.new_status:type_name -> hub.v1.ModelProfileStatus
+	87,  // 98: hub.v1.EventModelStateChanged.source:type_name -> hub.v1.ModelStatusSource
+	88,  // 99: hub.v1.EventModelStateChanged.reason:type_name -> hub.v1.GovernanceReason
+	89,  // 100: hub.v1.EventServiceKeyRotationRegistered.pending_rotation:type_name -> hub.v1.PendingServiceKeyRotationState
+	81,  // 101: hub.v1.EventPenaltyChanged.duty:type_name -> shared.v1.Duty
+	0,   // 102: hub.v1.EventPenaltyChanged.trigger:type_name -> hub.v1.PenaltyTriggerV1
+	1,   // 103: hub.v1.EventCandidateSlotWaitlisted.reason:type_name -> hub.v1.CandidateSlotWaitReason
+	2,   // 104: hub.v1.EventCandidateSlotEvicted.reason:type_name -> hub.v1.CandidateSlotEvictReason
+	90,  // 105: hub.v1.EventAdmissionCheckChanged.old_status:type_name -> hub.v1.AdmissionCheckStatus
+	90,  // 106: hub.v1.EventAdmissionCheckChanged.new_status:type_name -> hub.v1.AdmissionCheckStatus
+	91,  // 107: hub.v1.EventAdmissionCheckChanged.reason:type_name -> hub.v1.AdmissionCheckReason
+	73,  // 108: hub.v1.EventServiceKeyRotated.participant_type:type_name -> shared.v1.ParticipantType
+	73,  // 109: hub.v1.EventServiceKeyRevoked.participant_type:type_name -> shared.v1.ParticipantType
+	92,  // 110: hub.v1.EventServiceKeyRevoked.reason:type_name -> hub.v1.ServiceKeyRevocationReason
+	78,  // 111: hub.v1.EventServiceUnbondingWithdrawn.withdrawn_amount:type_name -> shared.v1.Amount
+	73,  // 112: hub.v1.EventServiceDescriptorUpdated.participant_type:type_name -> shared.v1.ParticipantType
+	93,  // 113: hub.v1.EventBuilderEvidenceAccepted.evidence_kind:type_name -> shared.v1.BuilderEvidenceKind
+	78,  // 114: hub.v1.EventServiceRegistered.active_bond:type_name -> shared.v1.Amount
+	75,  // 115: hub.v1.EventParameterBucketUpdated.bucket_kind:type_name -> shared.v1.BucketKind
+	78,  // 116: hub.v1.EventEarningsAccrued.amount:type_name -> shared.v1.Amount
+	74,  // 117: hub.v1.EventEarningsAccrued.reward_class:type_name -> hub.v1.RewardClass
+	78,  // 118: hub.v1.EventEarningsClaimed.amount:type_name -> shared.v1.Amount
+	74,  // 119: hub.v1.EventEarningsClaimed.reward_class:type_name -> hub.v1.RewardClass
+	78,  // 120: hub.v1.EventTreasuryCollected.amount:type_name -> shared.v1.Amount
+	94,  // 121: hub.v1.EventTreasuryCollected.source_kind:type_name -> hub.v1.TreasurySourceKind
+	78,  // 122: hub.v1.EventTreasuryAdjusted.amount:type_name -> shared.v1.Amount
+	95,  // 123: hub.v1.EventTreasuryAdjusted.purpose_code:type_name -> hub.v1.TreasuryPurposeCode
+	96,  // 124: hub.v1.EventEmergencyFreezeVoteRecorded.vote:type_name -> hub.v1.EmergencyFreezeVote
+	78,  // 125: hub.v1.EventBridgeInboundProcessed.amount:type_name -> shared.v1.Amount
+	78,  // 126: hub.v1.EventBridgeInboundProcessed.cumulative_bridge_minted:type_name -> shared.v1.Amount
+	78,  // 127: hub.v1.EventBridgeOutboundDispatched.amount:type_name -> shared.v1.Amount
+	78,  // 128: hub.v1.EventBridgeOutboundDispatched.cumulative_bridge_burned:type_name -> shared.v1.Amount
+	97,  // 129: hub.v1.EventBridgeFreezeChanged.lifecycle:type_name -> hub.v1.BridgeLifecycleV1
+	78,  // 130: hub.v1.EventBridgeLimitsScheduled.inbound_limit:type_name -> shared.v1.Amount
+	78,  // 131: hub.v1.EventBridgeLimitsScheduled.outbound_limit:type_name -> shared.v1.Amount
+	78,  // 132: hub.v1.EventBridgeLimitsActivated.inbound_limit:type_name -> shared.v1.Amount
+	78,  // 133: hub.v1.EventBridgeLimitsActivated.outbound_limit:type_name -> shared.v1.Amount
+	134, // [134:134] is the sub-list for method output_type
+	134, // [134:134] is the sub-list for method input_type
+	134, // [134:134] is the sub-list for extension type_name
+	134, // [134:134] is the sub-list for extension extendee
+	0,   // [0:134] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_event_proto_init() }
@@ -6835,6 +6963,7 @@ func file_hub_v1_event_proto_init() {
 	if File_hub_v1_event_proto != nil {
 		return
 	}
+	file_hub_v1_admission_proto_init()
 	file_hub_v1_bridge_proto_init()
 	file_hub_v1_common_proto_init()
 	file_hub_v1_dispatch_proto_init()
@@ -6896,6 +7025,7 @@ func file_hub_v1_event_proto_init() {
 		(*ProtocolEventPayloadV1_CandidateSlotEvicted)(nil),
 		(*ProtocolEventPayloadV1_JailMigrated)(nil),
 		(*ProtocolEventPayloadV1_ServiceAutoExited)(nil),
+		(*ProtocolEventPayloadV1_AdmissionCheckChanged)(nil),
 	}
 	file_hub_v1_event_proto_msgTypes[2].OneofWrappers = []any{
 		(*ProtocolEventPrimaryLocatorV1_Session)(nil),
@@ -6914,16 +7044,16 @@ func file_hub_v1_event_proto_init() {
 		(*ProtocolEventPrimaryLocatorV1_Params)(nil),
 	}
 	file_hub_v1_event_proto_msgTypes[22].OneofWrappers = []any{}
-	file_hub_v1_event_proto_msgTypes[44].OneofWrappers = []any{}
-	file_hub_v1_event_proto_msgTypes[49].OneofWrappers = []any{}
-	file_hub_v1_event_proto_msgTypes[52].OneofWrappers = []any{}
+	file_hub_v1_event_proto_msgTypes[45].OneofWrappers = []any{}
+	file_hub_v1_event_proto_msgTypes[50].OneofWrappers = []any{}
+	file_hub_v1_event_proto_msgTypes[53].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hub_v1_event_proto_rawDesc), len(file_hub_v1_event_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   66,
+			NumMessages:   67,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

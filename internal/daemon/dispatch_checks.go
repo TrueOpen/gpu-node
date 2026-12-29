@@ -69,6 +69,9 @@ const (
 	// Builder should not have offered, so this answers an offer routed before
 	// it saw the pause.
 	classChainPaused = ChainPausedReason
+	// classAdmissionCheck: this node has not passed the admission check of the
+	// model and the chain waits for no check order of it.
+	classAdmissionCheck = "admission_check"
 	// classAuditOnly: this node serves anchor audits only and runs no model.
 	classAuditOnly = "audit_only"
 	// classDiffusionNoRequest: an image or video order whose W names no open
@@ -295,10 +298,16 @@ func (d *Dispatcher) checkNode(ctx context.Context, o *taskv1.TaskOrderV3, scope
 	// figure can only be lower than the chain's, barring a slash in between.
 	// The slash leg of the task liability is taken from active_bond, the
 	// larger figure, so the liability the chain asks once the top-up is in
-	// force is covered too.
+	// force is covered too. When the chain reports the bond it counts, that
+	// one is the base: the part a top-up adds to the available bond is never
+	// below what it adds to the liability.
 	active := bond.ActiveBond.Uint64()
 	effective := bond.EffectiveBond(height, scope.EpochLengthBlocks)
 	available := bond.AvailableBond(height, scope.EpochLengthBlocks)
+	slashBase := active
+	if bond.Admission != nil {
+		slashBase = effective
+	}
 	if stake := scope.Profile.Profile.MinStake.Uint64(); available < stake {
 		return bond, refuse(reasonNoCapacity, classWinnerIneligible, "available bond %d is below min_stake %d", available, stake), nil
 	}
@@ -307,7 +316,7 @@ func (d *Dispatcher) checkNode(ctx context.Context, o *taskv1.TaskOrderV3, scope
 		return bond, nil, builderclient.Retryable(fmt.Errorf("liability params: %w", err))
 	}
 	need, err := requiredTaskLiability(o.GetGenerationParams().GetMaxOutputTokens(), o.GetPriceBid().GetAtomicUnits(),
-		scope.Profile.Profile.PricingProfile.VerifyRatioBPS, active, lp)
+		scope.Profile.Profile.PricingProfile.VerifyRatioBPS, slashBase, lp)
 	if err != nil {
 		return bond, refuse(reasonInvalid, classOrderInvalid, "task liability: %v", err), nil
 	}
@@ -425,6 +434,9 @@ func (d *Dispatcher) checkProfile(ctx context.Context, modelHex string, version 
 	}
 	if err := d.cfg.ChainPause.Refusal(ctx); err != nil {
 		return refuse(reasonNoCapacity, classChainPaused, "%v", err), nil
+	}
+	if err := d.cfg.Admission.Refusal(ctx, modelHex); err != nil {
+		return refuse(reasonNoCapacity, classAdmissionCheck, "%v", err), nil
 	}
 	if d.cfg.AnchorAdmission != nil && profileRequiresAnchorOpening(scope.Profile) {
 		if err := d.cfg.AnchorAdmission.RefusalForTask(taskID); err != nil {

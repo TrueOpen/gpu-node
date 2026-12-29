@@ -91,11 +91,13 @@ type Request struct {
 }
 
 type Observation struct {
-	TaskID          string
-	Kind            Kind
-	Accepted        bool
-	Rejected        bool
-	TxHash          string
+	TaskID   string
+	Kind     Kind
+	Accepted bool
+	Rejected bool
+	TxHash   string
+	// Code is the node's answer to the broadcast that ended the Submit.
+	Code            uint32
 	RejectReason    string
 	PayloadDigest   codec.Hash
 	AccountSequence uint64
@@ -127,7 +129,8 @@ func (k Kind) Valid() bool {
 		MsgReportDataUnavailable,
 		MsgSettleTask,
 		MsgSweepDeadline,
-		MsgSubmitAnchorOpening:
+		MsgSubmitAnchorOpening,
+		MsgBankSend:
 		return true
 	default:
 		return isDispatchKind(k)
