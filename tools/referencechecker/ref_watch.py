@@ -48,6 +48,7 @@ def hexid(s):
 
 opened, waiting, paused = {}, {}, {}     # alert key -> since; task -> height its material was locked; model -> height
 done, last_finish, last_move, log_at = None, 0, time.time(), None
+told = set()                             # (alert, order) from the checker log, each told once
 all_down, beat = None, 0                 # since when no --health URL answers; the last beat
 
 
@@ -161,8 +162,8 @@ def poll():
                 f.seek(end if log_at is None else log_at if log_at <= end else 0)     # shorter than before: a new file
                 for line in iter(f.readline, ""):
                     for word, kind in (('"DISAGREE"', "disagree"), ('"FRESH_FAILED"', "fresh_failed"), ('"FAIL_WITHHELD"', "fail_withheld")):
-                        if word in line:
-                            count[kind].append(json.loads(line).get("request"))
+                        if word in line and (key := (kind, json.loads(line).get("request"))) not in told:
+                            told.add(key); count[kind].append(key[1])     # the same order is tried again every few blocks
                 log_at = f.tell()
         except FileNotFoundError:
             log_at = 0

@@ -11,7 +11,7 @@ several independent ones**. Use it only for identities of one operator, never to
     # cortexd configuration, the same for every identity
     program: python3
     args: [".../shared_checker.py", "--dir", "/var/lib/refcheck", "--fresh", "/opt/refcheck/fresh.sh",
-           "--fail", "on", "--log", "/var/log/refcheck.jsonl", "--", PROGRAM, ARGS...]
+           "--log", "/var/log/refcheck.jsonl", "--", PROGRAM, ARGS...]
 
 What an identity votes:
 
@@ -98,3 +98,4 @@ verdicts that cortexd gives without a checker.
       server; the good ones must still be judged in time. Set `--run-s` from it.
 
 The first and the last need `--fail on` and the real `--fresh`: do them away from the chain in use, and empty `--dir` after.
+When all four are done, add `"--fail", "on"` before `"--log"` for every identity.
