@@ -53,7 +53,7 @@ unset_gpu=$PATH
 echo "== no GPU"
 "$here/install.sh" "${args[@]}" > "$work/1" 2>&1; rc=$?
 ok "install refuses without a GPU" test "$rc" = 2
-ok "and says so in both languages" sh -c "grep -q 没有检测到 '$work/1' && grep -q 'No NVIDIA GPU detected' '$work/1'"
+ok "and says why no GPU was found" grep -q 'No NVIDIA GPU detected' "$work/1"
 ok "and changed nothing" test ! -e "$root"
 
 echo "== fake GPU"
@@ -181,8 +181,8 @@ ok "and stops because the operator is not registered" has "$work/cortexd" "resol
 
 echo "== start"
 "$here/node.sh" start --root "$root" > "$work/6" 2>&1; rc=$?
-ok "start refuses an operator that is not set up for this node" sh -c "[ $rc = 2 ] && grep -q '/fail  \\[bond\\]' '$work/6'"
-ok "and a service address without an account" grep -q '/fail  \[service-account\]' "$work/6"
+ok "start refuses an operator that is not set up for this node" sh -c "[ $rc = 2 ] && grep -q 'fail  \\[bond\\]' '$work/6'"
+ok "and a service address without an account" grep -q 'fail  \[service-account\]' "$work/6"
 chain "{\"account\": 200, \"service\": \"$service\", \"bond\": {\"active_bond\": \"5000000000\", \"role_lock\": \"SERVICE_ROLE_LOCK_V1_WORKER\"}, \"support\": {\"declared_support\": true, \"support_active\": false, \"support_fresh_until_epoch\": \"12\"}, \"env\": {\"declared\": true, \"allowed_for_model\": true, \"state\": {\"env_class_id\": \"$(printf 'cd%.0s' $(seq 32))\"}}}"
 "$here/node.sh" next-steps --root "$root" > "$work/7" 2>&1
 ok "nothing is left to sign once the chain has it all" sh -c "grep -q 'nothing to sign' '$work/7' && [ -z \"\$(ls -A $root/transactions)\" ]"

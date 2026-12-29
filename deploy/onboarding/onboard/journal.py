@@ -125,8 +125,8 @@ class Journal:
             if not os.path.exists(entry["path"]):
                 continue
             if entry["kind"] == "keys":
-                say(f"密钥保留在 {entry['path']}。保证金退出前不要删除。", f"Keys kept in {entry['path']}. Do not delete them before the bond is withdrawn.")
+                say(f"Keys kept in {entry['path']}. Do not delete them before the bond is withdrawn.", f"Keys kept in {entry['path']}. Do not delete them before the bond is withdrawn.")
             elif entry["kind"] == "data":
-                say(f"订单记录保留在 {entry['path']}。还有未结清的订单时删除它会被处罚。", f"Order records kept in {entry['path']}. Deleting them while orders are open can be penalised.")
+                say(f"Order records kept in {entry['path']}. Deleting them while orders are open can be penalised.", f"Order records kept in {entry['path']}. Deleting them while orders are open can be penalised.")
             else:
-                say(f"模型文件保留在 {entry['path']}，加 --purge-weights 才删除。", f"Model files kept in {entry['path']}; add --purge-weights to delete them.")
+                say(f"Model files kept in {entry['path']}; add --purge-weights to delete them.", f"Model files kept in {entry['path']}; add --purge-weights to delete them.")

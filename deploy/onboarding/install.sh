@@ -6,7 +6,6 @@
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if ! command -v python3 >/dev/null 2>&1; then
-	echo "缺少 python3。请先安装：apt-get install -y python3" >&2
 	echo "python3 is missing. Install it first: apt-get install -y python3" >&2
 	exit 2
 fi

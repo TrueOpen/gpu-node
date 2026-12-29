@@ -6,5 +6,5 @@
 # checks the hashes again and starts the node.
 set -euo pipefail
 : "${TRUEOPEN_OPERATOR:?}" "${TRUEOPEN_PUBLIC_HOST:?}" "${TRUEOPEN_PUBLIC_PORT:?}"
-mountpoint -q /data || { echo "没有挂数据卷到 /data，重启会丢失密钥，停止。/ No volume at /data; a restart would lose the keys. Stopping." >&2; exit 2; }
+mountpoint -q /data || { echo "No volume at /data; a restart would lose the keys. Stopping." >&2; exit 2; }
 exec /opt/onboarding/docker/entrypoint.sh

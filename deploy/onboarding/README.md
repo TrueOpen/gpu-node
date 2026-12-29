@@ -1,7 +1,5 @@
 # Install and check a GPU node
 
-中文说明见 [README.zh-CN.md](README.zh-CN.md). Every step prints Chinese and English; `--lang en` (before the command) prints English only.
-
 ```
 ./node.sh models --network net.json                          # cards and models
 sudo ./node.sh doctor --network net.json --public-host <address>   # can this machine earn; lists licences

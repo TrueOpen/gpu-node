@@ -162,7 +162,7 @@ def show_models(folder: str, network: Optional[str]) -> int:
             state = ui.text("ask TrueOpen first", "ask TrueOpen first", " / ")
         else:
             state = ui.text("open", "open", " / ")
-        mine = "  ← " + ui.text("本机", "this machine", " / ") if r["card"] in here and tables.cpu_ok(r, hostinfo.cpu_model()) else ""
+        mine = "  ← " + ui.text("this machine", "this machine", " / ") if r["card"] in here and tables.cpu_ok(r, hostinfo.cpu_model()) else ""
         cpu = f" + CPU {r['cpu_model']}" if r.get("cpu_model") else ""
         print(f"{r['model']} ({r['network']})\n    {names.get(r['card'], '-')}{cpu}: {state}{mine}")
     for r in table["refused"]:
@@ -174,7 +174,7 @@ def show_models(folder: str, network: Optional[str]) -> int:
 def start(cfg: dict, foreground: bool, wait: bool = False) -> int:
     mgr = services.manager(cfg)
     if "active" in mgr.status().values():
-        say("已经在运行。", "Already running.")
+        say("Already running.", "Already running.")
         return 0
     if upgrade.pending(cfg["root"]):
         say("An upgrade was interrupted; going back to the version before it first.", "An upgrade was interrupted; going back to the version before it first.", "!")
@@ -193,7 +193,7 @@ def start(cfg: dict, foreground: bool, wait: bool = False) -> int:
         time.sleep(WAIT_S)
     failed = doctor.failures(target_of(cfg), chain_rows)
     if failed and not owes:
-        raise Refused("有不合格项，没有启动。", "A check failed; nothing was started.")
+        raise Refused("A check failed; nothing was started.", "A check failed; nothing was started.")
     vital = [name for name in failed if name in VITAL]
     if vital:
         raise Refused(f"Failed checks ({', '.join(vital)}) make a start impossible. Settle them soon: late audit material is penalised.", f"Failed checks ({', '.join(vital)}) make a start impossible. Settle them soon: late audit material is penalised.")
@@ -207,7 +207,7 @@ def start(cfg: dict, foreground: bool, wait: bool = False) -> int:
     if foreground:
         return services.supervise(cfg)
     mgr.start()
-    say("已启动。同步链上记录要几分钟，用 ./node.sh status 看状态。", "Started. Catching up with the chain takes a few minutes; watch ./node.sh status.", "✓")
+    say("Started. Catching up with the chain takes a few minutes; watch ./node.sh status.", "Started. Catching up with the chain takes a few minutes; watch ./node.sh status.", "✓")
     return 0
 
 
@@ -285,9 +285,9 @@ def status(cfg: dict) -> int:
     try:
         with open(os.path.join(cfg["root"], "run", "intake.json")) as fh:
             sig = json.load(fh)
-        say(f"接单闸门：{'开' if sig['accept'] else '关'}（{sig['reason']}）", f"Intake gate: {'open' if sig['accept'] else 'closed'} ({sig['reason']})")
+        say(f"Intake gate: {'open' if sig['accept'] else 'closed'} ({sig['reason']})", f"Intake gate: {'open' if sig['accept'] else 'closed'} ({sig['reason']})")
     except (OSError, ValueError, KeyError):
-        say("接单闸门：没有信号，节点不接单。", "Intake gate: no signal, the node takes no orders.")
+        say("Intake gate: no signal, the node takes no orders.", "Intake gate: no signal, the node takes no orders.")
     return 0 if row.level == doctor.PASS else 1
 
 
@@ -323,14 +323,14 @@ def run(a: argparse.Namespace) -> int:
         cfg = services.load(a.root) if os.path.exists(path) else {"root": a.root, "instance": services.instance_of(a.root), "services": [], "systemd": hostinfo.has_systemd()}
         mgr = services.manager(cfg)
         if "active" in mgr.status().values():
-            raise Refused("节点还在运行。先 ./node.sh pause，等订单做完，再 ./node.sh stop。", "The node is running. ./node.sh pause first, let its orders finish, then ./node.sh stop.")
+            raise Refused("The node is running. ./node.sh pause first, let its orders finish, then ./node.sh stop.", "The node is running. ./node.sh pause first, let its orders finish, then ./node.sh stop.")
         if "net" in cfg and not a.force:
             refuse_with_bond(cfg)
         plan.clear(a.root)
         Journal(a.root).rollback(mgr, a.purge_weights)
         upgrade.finish(a.root)
         upgrade.clear_last_good(a.root)
-        say("已回退。", "Rolled back.", "✓")
+        say("Rolled back.", "Rolled back.", "✓")
         return 0
     cfg = services.load(a.root)
     if a.command == "next-steps":
@@ -355,10 +355,10 @@ def run(a: argparse.Namespace) -> int:
     elif a.command == "stop":
         mgr = services.manager(cfg)
         if "active" in mgr.status().values() and not os.path.exists(pause) and not a.force:
-            raise Refused("节点还在接单。先 ./node.sh pause，等订单做完、抽查材料交完再停；否则可能被罚保证金。确定没有订单时可加 --force。",
+            raise Refused("The node still takes orders. ./node.sh pause first and let its orders and audits finish, or the bond may be cut. Add --force if you are sure none are open.",
                           "The node still takes orders. ./node.sh pause first and let its orders and audits finish, or the bond may be cut. Add --force if you are sure none are open.")
         mgr.stop()
-        say("已停止。", "Stopped.", "✓")
+        say("Stopped.", "Stopped.", "✓")
     elif a.command == "status":
         return status(cfg)
     elif a.command == "check-update":
@@ -390,13 +390,13 @@ def run(a: argparse.Namespace) -> int:
         )
     elif a.command == "pause":
         open(pause, "w").close()
-        say("几秒内停止接新订单；已接的订单会做完。", "New orders stop within seconds; accepted ones are finished.", "✓")
+        say("New orders stop within seconds; accepted ones are finished.", "New orders stop within seconds; accepted ones are finished.", "✓")
     elif a.command == "resume":
         if not engine.tested(cfg):
             raise Refused("The self-test has not passed, so it cannot take orders. Run the install again.", "The self-test has not passed, so it cannot take orders. Run the install again.")
         if os.path.exists(pause):
             os.unlink(pause)
-        say("恢复接单。", "Orders are taken again.", "✓")
+        say("Orders are taken again.", "Orders are taken again.", "✓")
     elif a.command == "prepare-ram":
         services.prepare_ram(cfg)
     elif a.command == "gate":
@@ -417,10 +417,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         fail(err.zh, err.en)
         return 2
     except subprocess.CalledProcessError as err:
-        fail(f"命令失败：{err.cmd[0]}", f"Command failed: {err.cmd[0]}")
+        fail(f"Command failed: {err.cmd[0]}", f"Command failed: {err.cmd[0]}")
         return 2
     except KeyboardInterrupt:
-        fail("已中断，可以重新运行。", "Interrupted; it can be run again.")
+        fail("Interrupted; it can be run again.", "Interrupted; it can be run again.")
         return 130
 
 

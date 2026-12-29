@@ -47,7 +47,7 @@ def load_network(path: str) -> Dict[str, Any]:
         with open(path, encoding="utf-8") as fh:
             net = json.load(fh)
     except FileNotFoundError:
-        raise Refused(f"找不到网络文件 {path}。请用 TrueOpen 提供的文件，或复制 networks/testnet.example.json 填写。",
+        raise Refused(f"Network file {path} not found. Use the one TrueOpen gives you, or fill in a copy of networks/testnet.example.json.",
                       f"Network file {path} not found. Use the one TrueOpen gives you, or fill in a copy of networks/testnet.example.json.") from None
     bad = []
     for key, schemes in (("rpc_endpoint", ("https", "http")), ("rest_endpoint", ("https", "http"))):
@@ -64,5 +64,5 @@ def load_network(path: str) -> Dict[str, Any]:
     if pin and not _HEX64.match(pin):
         bad.append("node_tls_pubkey_hash")
     if bad:
-        raise Refused(f"网络文件 {path} 缺这些项或格式不对：{', '.join(bad)}", f"Network file {path} lacks or has malformed: {', '.join(bad)}")
+        raise Refused(f"Network file {path} lacks or has malformed: {', '.join(bad)}", f"Network file {path} lacks or has malformed: {', '.join(bad)}")
     return net

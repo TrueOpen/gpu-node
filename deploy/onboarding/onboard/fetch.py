@@ -68,9 +68,9 @@ def download(url: str, dest: str, sha256: str, label: str = "", aside: str = "")
     path = pathlib.Path(dest)
     if path.exists():
         if sha256_file(dest) == sha256:
-            say(f"已有且哈希一致：{label}", f"Present, hash matches: {label}", "✓")
+            say(f"Present, hash matches: {label}", f"Present, hash matches: {label}", "✓")
             return False
-        say(f"已有文件哈希不一致，重新下载：{label}", f"Present but the hash differs, downloading again: {label}", "!")
+        say(f"Present but the hash differs, downloading again: {label}", f"Present but the hash differs, downloading again: {label}", "!")
         if aside:
             os.makedirs(os.path.dirname(aside), exist_ok=True)
             os.replace(path, aside)
@@ -94,7 +94,7 @@ def download(url: str, dest: str, sha256: str, label: str = "", aside: str = "")
             if err.code == 416:  # the part is already complete, or too long
                 pass
             elif err.code in (401, 403):
-                raise Refused(f"没有权限下载 {label}（{last}）。", f"Not allowed to download {label} ({last}).") from None
+                raise Refused(f"Not allowed to download {label} ({last}).", f"Not allowed to download {label} ({last}).") from None
             else:
                 time.sleep(min(30, 2 ** attempt))
                 continue
@@ -105,11 +105,11 @@ def download(url: str, dest: str, sha256: str, label: str = "", aside: str = "")
         got = sha256_file(str(part))
         if got == sha256:
             os.replace(part, path)
-            say(f"下载完成，哈希一致：{label}", f"Downloaded, hash matches: {label}", "✓")
+            say(f"Downloaded, hash matches: {label}", f"Downloaded, hash matches: {label}", "✓")
             return True
         last = f"sha256 {got}, expected {sha256}"
         part.unlink()
-    raise Refused(f"下载失败：{label}（{last}）。换个网络，或用 HF_ENDPOINT 指定镜像后重试；已下载的部分会接着用。",
+    raise Refused(f"Download failed: {label} ({last}). Try another network, or a mirror in HF_ENDPOINT; the part already fetched is reused.",
                   f"Download failed: {label} ({last}). Try another network, or a mirror in HF_ENDPOINT; the part already fetched is reused.")
 
 
@@ -160,7 +160,7 @@ def fetch_or_copy(source: Dict[str, str], dest: str, label: str) -> None:
             raise Refused(f"There is no {label} at its address (404): {url}. Update the model package or the network file.", f"There is no {label} at its address (404): {url}. Update the model package or the network file.") from None
         return
     if not os.path.isfile(url):
-        raise Refused(f"找不到 {label}：{url}", f"{label} not found: {url}")
+        raise Refused(f"{label} not found: {url}", f"{label} not found: {url}")
     if sha256_file(url) != source["sha256"]:
         raise Refused(f"The hash of {label} is not the stated one.", f"The hash of {label} is not the stated one.")
     pathlib.Path(dest).parent.mkdir(parents=True, exist_ok=True)
@@ -181,7 +181,7 @@ def find_moved(item: Item) -> str:
     tail = "/" + os.path.basename(item.repo_path)
     hits = [n for n in names if ("/" + n).endswith(tail)]
     if not hits:
-        raise Refused(f"{item.repo} 里找不到 {item.repo_path}", f"{item.repo_path} not found in {item.repo}")
+        raise Refused(f"{item.repo_path} not found in {item.repo}", f"{item.repo_path} not found in {item.repo}")
     return hits[0]
 
 
@@ -281,7 +281,7 @@ def unpack(archive: str, folder: str) -> None:
             target = os.path.join(base, member.name)
             link = os.path.join(os.path.dirname(target), member.linkname) if member.issym() else os.path.join(base, member.linkname) if member.islnk() else target
             if not (inside(target) and inside(os.path.dirname(target)) and inside(link)) or not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
-                raise Refused(f"安装包里有越界的文件：{member.name}", f"The package holds an unsafe entry: {member.name}")
+                raise Refused(f"The package holds an unsafe entry: {member.name}", f"The package holds an unsafe entry: {member.name}")
             # Whoever built the archive, on this machine its files are root's and nobody else can change them.
             member.uid = member.gid = 0
             member.uname = member.gname = ""

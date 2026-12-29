@@ -25,7 +25,7 @@ BASE_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 def load(root: str) -> Dict[str, Any]:
     path = pathlib.Path(root) / "state" / "install.json"
     if not path.exists():
-        raise Refused(f"{root} 下没有安装记录，请先运行 ./install.sh。", f"No installation under {root}; run ./install.sh first.")
+        raise Refused(f"No installation under {root}; run ./install.sh first.", f"No installation under {root}; run ./install.sh first.")
     return json.loads(path.read_text())
 
 
@@ -59,7 +59,7 @@ def prepare_ram(cfg: Dict[str, Any]) -> None:
     if hostinfo.mount_type(ram) != "ramfs":
         rc, out = hostinfo.run(["mount", "-t", "ramfs", "-o", "mode=0711", "ramfs", ram])
         if rc != 0 or hostinfo.mount_type(ram) != "ramfs":
-            raise Refused(f"挂 ramfs 失败：{out}", f"Mounting ramfs failed: {out}")
+            raise Refused(f"Mounting ramfs failed: {out}", f"Mounting ramfs failed: {out}")
     for argv in (["nvidia-modprobe", "-u", "-c", "0"], ["nvidia-smi", "-L"]):
         hostinfo.run(argv)  # after a reboot these make the card's device files, which the services may not make themselves
     user = pwd.getpwnam(cfg["user"])
@@ -135,7 +135,7 @@ class Systemd:
     def ctl(self, *args: str) -> str:
         rc, out = hostinfo.run(["systemctl", *args], timeout=STOP_WAIT_S + 60)
         if rc != 0 and args[0] not in ("is-active",):
-            raise Refused(f"systemctl {' '.join(args)} 失败：{out}", f"systemctl {' '.join(args)} failed: {out}")
+            raise Refused(f"systemctl {' '.join(args)} failed: {out}", f"systemctl {' '.join(args)} failed: {out}")
         return out.strip()
 
     def install(self, journal: Any) -> None:
@@ -200,7 +200,7 @@ class Supervisor(Systemd):
 
     def start(self) -> None:
         if self.running_pid():
-            say("已经在运行。", "Already running.")
+            say("Already running.", "Already running.")
             return
         log = os.path.join(self.cfg["root"], "log", "supervisor.log")
         with open(log, "ab") as fh:
@@ -210,7 +210,7 @@ class Supervisor(Systemd):
             if self.running_pid():
                 return
             time.sleep(0.2)
-        raise Refused(f"没有启动起来，看 {log}", f"It did not start; see {log}")
+        raise Refused(f"It did not start; see {log}", f"It did not start; see {log}")
 
     def stop(self) -> None:
         pid = self.running_pid()
@@ -221,7 +221,7 @@ class Supervisor(Systemd):
             if not self.running_pid():
                 return
             time.sleep(0.5)
-        raise Refused("还没停下来，请稍后再看 ./node.sh status。", "It has not stopped yet; look at ./node.sh status later.")
+        raise Refused("It has not stopped yet; look at ./node.sh status later.", "It has not stopped yet; look at ./node.sh status later.")
 
     def status(self) -> Dict[str, str]:
         if not self.running_pid():
@@ -246,7 +246,7 @@ def supervise(cfg: Dict[str, Any]) -> int:
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        say("另一个守护进程在运行。", "Another supervisor is running.")
+        say("Another supervisor is running.", "Another supervisor is running.")
         return 1
     lock.seek(0)
     lock.truncate()

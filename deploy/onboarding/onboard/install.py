@@ -30,7 +30,7 @@ ADDRESS = re.compile(r"^[a-z]+1[02-9ac-hj-np-z]{38,58}$")
 def sh(args: List[str], **kw: Any) -> str:
     r = subprocess.run(args, capture_output=True, text=True, **kw)
     if r.returncode != 0:
-        raise Refused(f"命令失败：{args[0]} {args[1] if len(args) > 1 else ''}：{(r.stderr or r.stdout)[-600:]}",
+        raise Refused(f"Command failed: {args[0]} {args[1] if len(args) > 1 else ''}: {(r.stderr or r.stdout)[-600:]}",
                       f"Command failed: {args[0]} {args[1] if len(args) > 1 else ''}: {(r.stderr or r.stdout)[-600:]}")
     return r.stdout
 
@@ -50,7 +50,7 @@ def pick_rows(target: Target) -> List[Dict[str, Any]]:
 def source_of(net: Dict[str, Any], group: str, name: str) -> Dict[str, str]:
     source = net.get(group, {}).get(name) or {}
     if not source.get("url") or not re.fullmatch(r"[0-9a-f]{64}", source.get("sha256", "")):
-        raise Refused(f"网络文件里没有 {name} 的安装包（{group}.{name} 要有 url 和 sha256）。这个程序包还没有公开发布时，请向 TrueOpen 索取。什么都没有安装。",
+        raise Refused(f"The network file names no package for {name} ({group}.{name} needs url and sha256). If it is not published yet, ask TrueOpen for it. Nothing was installed.",
                       f"The network file names no package for {name} ({group}.{name} needs url and sha256). If it is not published yet, ask TrueOpen for it. Nothing was installed.")
     return source
 
@@ -58,14 +58,14 @@ def source_of(net: Dict[str, Any], group: str, name: str) -> Dict[str, str]:
 def os_packages(tunnel: bool) -> None:
     missing = [pkg for cmd, pkg in {**PACKAGES, **({"stunnel": "stunnel4"} if tunnel else {})}.items() if not shutil.which(cmd) and not shutil.which(cmd + "4")]
     if not missing:
-        say("系统软件已齐。", "System packages are present.", "✓")
+        say("System packages are present.", "System packages are present.", "✓")
         return
     if not shutil.which("apt-get"):
-        raise Refused(f"请先安装：{', '.join(missing)}", f"Install these first: {', '.join(missing)}")
+        raise Refused(f"Install these first: {', '.join(missing)}", f"Install these first: {', '.join(missing)}")
     env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
     sh(["apt-get", "update", "-qq"], env=env)
     sh(["apt-get", "install", "-y", "-qq", "--no-install-recommends", *missing], env=env)
-    say(f"已安装：{', '.join(missing)}（回退时不会卸载）", f"Installed: {', '.join(missing)} (a rollback leaves them)", "✓")
+    say(f"Installed: {', '.join(missing)} (a rollback leaves them)", f"Installed: {', '.join(missing)} (a rollback leaves them)", "✓")
 
 
 def ensure_user() -> pwd.struct_passwd:
@@ -93,11 +93,11 @@ def make_keys(cfg: Dict[str, Any], user: pwd.struct_passwd, journal: Journal) ->
     if os.path.exists(record):
         reg = json.loads(pathlib.Path(record).read_text())
         if reg["operator_address"] != cfg["operator"] or reg["chain_id"] != cfg["net"]["chain_id"]:
-            raise Refused(f"{keys} 里的密钥属于另一个操作者或另一条链。请换一个 --root。", f"The keys in {keys} belong to another operator or chain. Use another --root.")
-        say("服务密钥已存在，继续使用。", "The service key exists and is kept.", "✓")
+            raise Refused(f"The keys in {keys} belong to another operator or chain. Use another --root.", f"The keys in {keys} belong to another operator or chain. Use another --root.")
+        say("The service key exists and is kept.", "The service key exists and is kept.", "✓")
         return reg
     if os.path.exists(keystore):
-        raise Refused(f"{keystore} 存在但没有登记资料，不会覆盖它。请先备份并移走。", f"{keystore} exists without its registration record and will not be overwritten. Back it up and move it away first.")
+        raise Refused(f"{keystore} exists without its registration record and will not be overwritten. Back it up and move it away first.", f"{keystore} exists without its registration record and will not be overwritten. Back it up and move it away first.")
     write_secret(os.path.join(keys, "password"), secrets.token_urlsafe(32), user)
     out = sh([os.path.join(cfg["root"], "bin", "cortexctl"), "onboard", "--chain-id", cfg["net"]["chain_id"], "--operator", cfg["operator"],
               "--keystore", keystore, "--password-file", os.path.join(keys, "password"), "--format", "json"])
@@ -108,7 +108,7 @@ def make_keys(cfg: Dict[str, Any], user: pwd.struct_passwd, journal: Journal) ->
     for path in (record, keystore):
         os.chmod(path, 0o600)
         os.chown(path, user.pw_uid, user.pw_gid)
-    say(f"服务密钥已生成，加密保存在 {keystore}（权限 600）。请备份整个 {keys} 目录。",
+    say(f"Service key made and stored encrypted in {keystore} (mode 600). Back up the whole {keys} directory.",
         f"Service key made and stored encrypted in {keystore} (mode 600). Back up the whole {keys} directory.", "✓")
     return reg
 
@@ -252,10 +252,10 @@ def reachable_by_service_user(root: str) -> bool:
 
 def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bond: int = 0, repair_engine: bool = False) -> int:
     if target.net is None:
-        raise Refused("请用 --network 给出网络文件。", "Give the network file with --network.")
+        raise Refused("Give the network file with --network.", "Give the network file with --network.")
     prefix = target.net.get("address_prefix", "trueopen")
     if not ADDRESS.match(operator) or not operator.startswith(prefix + "1"):
-        raise Refused(f"--operator 要是 {prefix}1 开头的地址。", f"--operator must be an address starting with {prefix}1.")
+        raise Refused(f"--operator must be an address starting with {prefix}1.", f"--operator must be an address starting with {prefix}1.")
     if target.relay:
         if target.public_host:
             raise Refused("--public-host and --outbound-relay are mutually exclusive; choose either direct inbound port or outbound relay.",
@@ -275,16 +275,16 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
     root = target.root
     require_own(root)
     if not re.fullmatch(r"/[A-Za-z0-9._/-]+", root):
-        raise Refused("--root 要是不含空格的绝对路径。", "--root must be an absolute path without spaces.")
+        raise Refused("--root must be an absolute path without spaces.", "--root must be an absolute path without spaces.")
     if not reachable_by_service_user(root) or (hostinfo.has_systemd() and root.startswith(("/home/", "/root/", "/run/user/"))):
-        raise Refused(f"服务用普通用户运行，进不了 {root}。请把 --root 放到 /opt 或单独挂载的数据盘。", f"The services run as an ordinary user that cannot enter {root}. Put --root under /opt or on a data volume of its own.")
+        raise Refused(f"The services run as an ordinary user that cannot enter {root}. Put --root under /opt or on a data volume of its own.", f"The services run as an ordinary user that cannot enter {root}. Put --root under /opt or on a data volume of its own.")
     if target.installed and "active" in services.manager(services.load(root)).status().values():
-        raise Refused("节点正在运行。先 ./node.sh pause，等订单做完，再 stop，然后重新安装。", "The node is running. ./node.sh pause, let its orders finish, stop, then install again.")
+        raise Refused("The node is running. ./node.sh pause, let its orders finish, stop, then install again.", "The node is running. ./node.sh pause, let its orders finish, stop, then install again.")
 
-    step("1/8 检查这台机器（还没有做任何改动）", "1/8 Checking this machine (nothing is changed yet)")
+    step("1/8 Checking this machine (nothing is changed yet)", "1/8 Checking this machine (nothing is changed yet)")
     target.installing = True
     if not doctor.report(target):
-        raise Refused("体检没有通过，没有安装任何东西。按上面的提示修好后重新运行。", "The check failed and nothing was installed. Fix the points above and run this again.")
+        raise Refused("The check failed and nothing was installed. Fix the points above and run this again.", "The check failed and nothing was installed. Fix the points above and run this again.")
     rows = pick_rows(target)
     specs = [tables.model(target.table, r["model"]) for r in rows]
     maker = target.table["packages"][rows[0]["package"]]
@@ -299,14 +299,14 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
         for name in ("cortexd", "cortexctl"):
             path = os.path.join(bin_dir, name)
             if not os.path.isfile(path):
-                raise Refused(f"--bin-dir 里没有 {name}。什么都没有安装。", f"--bin-dir holds no {name}. Nothing was installed.")
+                raise Refused(f"--bin-dir holds no {name}. Nothing was installed.", f"--bin-dir holds no {name}. Nothing was installed.")
             programs[name] = {"url": path, "sha256": fetch.sha256_file(path)}
     else:
         programs = {name: source_of(target.net, "programs", name) for name in ("cortexd", "cortexctl")}
     try:
         builders = [b["address"] for b in Chain(target.net).builders()]
     except ChainError as err:
-        raise Refused(f"读网关名单失败：{err}", f"Could not read the gateway list: {err}") from None
+        raise Refused(f"Could not read the gateway list: {err}", f"Could not read the gateway list: {err}") from None
     cfg: Dict[str, Any] = {
         "format": 1, "root": root, "instance": services.instance_of(root), "engine": maker["data"]["engine"]["name"], "engine_package": package, "connection": link, "telemetry_env": maker["data"]["privacy"]["telemetry_env"], "package": rows[0]["package"], "operator": operator, "net": target.net, "rows": rows, "gpu": target.gpu_index,
         "builders": builders, "ports": {k: port_base + v for k, v in PORTS.items()}, "public_host": "" if target.relay else target.public_host, "public_port": target.relay["public_port"] if target.relay else target.public_port, "card": next(g["name"] for g in hostinfo.gpus() if g["index"] == target.gpu_index),
@@ -316,7 +316,7 @@ def install(target: Target, operator: str, port_base: int, bin_dir: str = "", bo
 
     services.require_free(cfg)
 
-    step("2/8 系统软件、用户和目录", "2/8 System packages, user and directories")
+    step("2/8 System packages, user and directories", "2/8 System packages, user and directories")
     os_packages(connection.tunnelled(link))
     user = ensure_user()
     os.makedirs(root, exist_ok=True)
@@ -351,23 +351,23 @@ def replace(target: Target, cfg: Dict[str, Any], maker: Dict[str, Any], programs
         doctor.show(late)
         raise Refused("The engine package asks for something this machine lacks; nothing large was downloaded.", "The engine package asks for something this machine lacks; nothing large was downloaded.")
 
-    step("3/8 节点程序", "3/8 Node programs")
+    step("3/8 Node programs", "3/8 Node programs")
     for name, source in programs.items():
         dest = os.path.join(root, "bin", name)
         fetch.fetch_or_copy(source, dest, name)
         os.chmod(dest, 0o755)
 
-    step("4/8 登记文件和模型文件（可能要很久，断了可以重跑）", "4/8 Registration file and model files (may take long; run again if interrupted)")
+    step("4/8 Registration file and model files (may take long; run again if interrupted)", "4/8 Registration file and model files (may take long; run again if interrupted)")
     registry = os.path.join(root, "registry", "registry.json")
     fetch.fetch_or_copy({"url": rows[0]["registry_url"], "sha256": rows[0]["registry_sha256"]}, registry, "registry.json")
     entries = json.loads(pathlib.Path(registry).read_text())["models"]
     items = list(dict.fromkeys(i for r in rows for i in packages.weight_items(target.table, r, entries[r["registry_entry"]])))
     fetch.fetch_weights(items, os.path.join(root, "weights"), os.path.join(root, "weights.previous") if upgrade.pending(root) else "")
 
-    step("5/8 推理引擎", "5/8 Inference engine")
+    step("5/8 Inference engine", "5/8 Inference engine")
     engine.install(cfg, archive, journal, repair=repair_engine)
 
-    step("6/8 密钥和证书（只写在本机，不会显示）", "6/8 Keys and certificates (written on this machine only, never shown)")
+    step("6/8 Keys and certificates (written on this machine only, never shown)", "6/8 Keys and certificates (written on this machine only, never shown)")
     make_keys(cfg, user, journal)
     for name in ("loopback", "verifier_token", "api_key"):
         write_secret(os.path.join(root, "secrets", name), secrets.token_hex(32), user)
@@ -375,14 +375,14 @@ def replace(target: Target, cfg: Dict[str, Any], maker: Dict[str, Any], programs
         cfg["outbound_relay"]["token_file"] = relay.install_token_file(cfg["outbound_relay"]["token_file"], root, user)
     pin = make_certificates(os.path.join(root, "secrets", "tls"), user) if connection.tunnelled(link) else ""
 
-    step("7/8 配置和服务", "7/8 Configuration and services")
+    step("7/8 Configuration and services", "7/8 Configuration and services")
     cfg["services"] = service_specs(cfg)
     journal.write(f"{root}/etc/cortexd.yaml", "# Written by deploy/onboarding. JSON is valid YAML.\n" + json.dumps(node_config(cfg, pin), indent=1) + "\n")
     if connection.tunnelled(link):
         journal.write(f"{root}/etc/stunnel.conf", stunnel_config(cfg))
     journal.write(f"{root}/state/install.json", json.dumps(cfg, indent=1) + "\n")
     services.manager(cfg).install(journal)
-    say("服务已写好，还没有启动。" if cfg["systemd"] else "这里没有 systemd，将由自带的守护进程管理；还没有启动。",
+    say("Services are written and not started." if cfg["systemd"] else "There is no systemd here; the built-in supervisor will run the services. Nothing is started yet.",
         "Services are written and not started." if cfg["systemd"] else "There is no systemd here; the built-in supervisor will run the services. Nothing is started yet.", "✓")
 
     step("8/8 Self-test with the real model (may take tens of minutes)", "8/8 Self-test with the real model (may take tens of minutes)")
