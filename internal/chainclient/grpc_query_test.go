@@ -541,7 +541,11 @@ func TestGRPCStateReadsFollowTheNodeInUse(t *testing.T) {
 	inUse = 1
 	read(200)
 	left, leaveNow = gone, true
+	start := time.Now()
 	read(900)
+	if took := time.Since(start); took > grpcAnswerWait/3 {
+		t.Fatalf("a read whose node was left waited %v for that node", took)
+	}
 	inUse, left = 2, context.Background()
 	read(900)
 	if held != 0 {
