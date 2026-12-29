@@ -49,6 +49,12 @@ func unpaid(code uint32, log string) bool {
 	return false
 }
 
+// ErrNoAccount: the signer has no account on the chain, so it never received anything to pay with.
+var ErrNoAccount = errors.New("the signer has no account on the chain")
+
+// FeeRefused reports a rejection for the fee: the signer cannot pay it, or offered too little.
+func (o Observation) FeeRefused() bool { return o.Rejected && unpaid(o.Code, o.RejectReason) }
+
 // mayWait reports whether a protocol message whose fee was refused is tried once more after waits
 // waits: the chain may take it free again, or its signer may be able to pay by then.
 func (b *Broadcaster) mayWait(req Request, waits int) bool {
