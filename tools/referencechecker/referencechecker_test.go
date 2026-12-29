@@ -11,7 +11,7 @@ func TestPythonTools(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 not found in PATH")
 	}
-	for _, script := range []string{"shared_checker_test.py", "ref_watch_test.py"} {
+	for _, script := range []string{"shared_checker_test.py", "ref_watch_test.py", "close_intake_test.py"} {
 		t.Run(script, func(t *testing.T) {
 			t.Parallel()
 			out, err := exec.Command(py, script).CombinedOutput()

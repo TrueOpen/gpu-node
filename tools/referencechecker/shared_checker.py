@@ -2,7 +2,7 @@
 """One recompute per order for several Checker identities of one host.
 
 cortexd calls it in place of a step checker:
-    shared_checker.py --dir DIR --fresh PROGRAM [--log FILE] [--env K=V ...] [--run-s 600]
+    shared_checker.py --dir DIR --fresh PROGRAM [--log FILE] [--env K=V ...] [--run-s 600] [--fail on]
                       -- PROGRAM ARGS... verify --reg R --model M --tasks T --out O
 
 - The first identity runs the real checker; the others wait and take its result. The key covers the request, the steps,
@@ -13,9 +13,12 @@ cortexd calls it in place of a step checker:
   on, an order gets an answer, PASS too, only from two runs in a row that agree. The last run is kept on disk, so a second
   run that was cut off is made up for by the next try and a slow check cannot hide a failure.
 - --fresh is run before every run that follows a failed one. It must leave nothing of the earlier runs in memory (cached
-  results, loaded weights), or an error kept there confirms itself. If it does not exit 0 there is no vote.
+  results, loaded weights), or an error kept there confirms itself. If it does not exit 0 there is no vote and the log
+  says FRESH_FAILED: until that is repaired no FAIL can be given.
   Use `true` only for a checker that starts from nothing each time.
 - Nothing else is shared: an abstention, a failure of this host or a wrong environment stays with the identity that met it.
+- No FAIL leaves this program without `--fail on`: it becomes no vote, and the log says FAIL_WITHHELD. An output that is not
+  understood is no vote either.
 Two runs on one card do not find a card that is wrong every time."""
 import contextlib, fcntl, hashlib, json, os, subprocess, sys, time
 
@@ -42,7 +45,8 @@ def dir_sha(path):
 def key_of(task, model, reg, command):
     reg = os.path.join(reg, "registry.json") if os.path.isdir(reg) else reg
     env = os.environ
-    body = {"command": [(c, file_sha(c) if os.path.isfile(c) else None) for c in command], "voices": dir_sha(env.get("TRUEOPEN_VOICE_REF_DIR")),
+    code = lambda c: os.path.isfile(c) and (c.endswith(".py") or os.access(c, os.X_OK))     # not a log that grows
+    body = {"command": [(c, file_sha(c) if code(c) else None) for c in command], "voices": dir_sha(env.get("TRUEOPEN_VOICE_REF_DIR")),
             "task": {k: v for k, v in task.items() if k not in LOCAL}, "files": {k: file_sha(task.get(k)) for k in PATHS},
             "dirs": {k: dir_sha(task.get(k)) for k in DIRS},
             "model": model, "registry": file_sha(reg), "registration": env.get("CORTEX_EXPECTED_REGISTRATION_HASH", "")}
@@ -86,7 +90,7 @@ def last_row(out):
 
 def main():
     argv, cut = sys.argv[1:], sys.argv[1:].index("--")
-    opts, cmd, d, log, fresh, run_s, sets, env = argv[:cut], argv[cut + 1:], None, None, None, 600.0, [], dict(os.environ)
+    opts, cmd, d, log, fresh, run_s, may_fail, sets, env = argv[:cut], argv[cut + 1:], None, None, None, 600.0, False, [], dict(os.environ)
     for name, value in zip(opts[::2], opts[1::2], strict=True):
         if name == "--dir":
             d = value
@@ -98,15 +102,19 @@ def main():
             fresh = value
         elif name == "--run-s":
             run_s = float(value)
+        elif name == "--fail" and value in ("on", "off"):
+            may_fail = value == "on"
         else:
             sys.exit(3)
     if not d or not fresh:
         print("--dir and --fresh are needed", file=sys.stderr); sys.exit(3)
     env.pop("IVCW_SHARED_RESULTS", None)             # a second run must be a fresh one
     args = {a: b for a, b in zip(cmd, cmd[1:]) if a in ("--tasks", "--out", "--model", "--reg")}
-    tasks = json.load(open(args["--tasks"])) if "verify" in cmd and len(args) == 4 else []
-    if len(tasks) != 1:                              # not one order: run it, share nothing
+    if "verify" not in cmd:                          # no verdict: nothing to share
         os.execvpe(cmd[0], cmd, env)
+    tasks = json.load(open(args["--tasks"])) if len(args) == 4 else []
+    if len(tasks) != 1:
+        print("one order at a time", file=sys.stderr); sys.exit(3)
     task, t0 = tasks[0], time.time()
     deadline = float(env.get("CORTEX_CHECKER_DEADLINE_UNIX") or 0)
 
@@ -124,7 +132,17 @@ def main():
         note("run", row)
         return row, p.returncode, p.stdout
 
+    def made_fresh():
+        try:
+            return subprocess.run([fresh], stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=run_s).returncode == 0
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"shared_checker: {fresh}: {e}", file=sys.stderr)
+            return False
+
     def answer(row, how):
+        if row["vote"] == "FAIL" and not may_fail:
+            note("FAIL_WITHHELD", row)
+            no_vote("a FAIL is not given without --fail on")
         row = dict(row, label=task.get("label", ""))
         note(how, row)
         json.dump([row], open(args["--out"], "w"))
@@ -161,12 +179,15 @@ def main():
             if last is None and os.path.exists(path + ".last"):
                 last = {}                            # it cannot be read: there was a failure, its details are lost
             while True:
-                if last is not None and subprocess.run([fresh], stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=run_s).returncode:
+                if last is not None and not made_fresh():
+                    note("FRESH_FAILED")
                     no_vote("the checker could not be made fresh for a second run")
                 row, code, out = run()
                 if not row or (row.get("vote"), code) not in (("PASS", 0), ("FAIL", 1)):
                     if last is not None:
                         no_vote("a run after a failed one gave no verdict")
+                    if code in (0, 1) and (row or {}).get("vote") not in ("ABSTAIN", "VERIFIER_FAIL"):
+                        no_vote("the checker's output is not understood")
                     sys.stdout.buffer.write(out)     # as the checker said it, shared with nobody
                     sys.stdout.flush()
                     sys.exit(code)
