@@ -1,0 +1,42 @@
+name: GPU node installer
+
+on:
+  pull_request:
+    paths:
+      - "deploy/onboarding/**"
+      - ".github/workflows/onboarding.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "deploy/onboarding/**"
+      - ".github/workflows/onboarding.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onboarding-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: deploy/onboarding
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Shell syntax
+        run: find . -name '*.sh' -print0 | xargs -0 -n1 bash -n
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      # Downloads the public registration files the table names.
+      - name: Support table matches the public registrations
+        run: python3 -m onboard.binding
