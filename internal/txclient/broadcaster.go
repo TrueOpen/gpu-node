@@ -434,6 +434,9 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				height, _ = b.cfg.Heights.CommittedHeight(ctx)
 			}
 			state, err := b.cfg.RPC.Account(ctx, address)
+			if missing := (*HTTPStatusError)(nil); errors.As(err, &missing) && missing.Status == 404 {
+				err = fmt.Errorf("%w: %w", ErrNoAccount, err)
+			}
 			if err != nil {
 				turn.give()
 				if retryableDependencyError(err) && attempt+1 < b.cfg.MaxAttempts {

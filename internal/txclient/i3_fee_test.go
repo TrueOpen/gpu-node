@@ -2,6 +2,7 @@ package txclient
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -159,5 +160,17 @@ func TestI3CosmosHTTPChainGasPrice(t *testing.T) {
 	down := NewCosmosHTTPClient(CosmosHTTPConfig{Endpoint: "http://127.0.0.1:1"})
 	if _, known := down.ChainGasPrice(context.Background(), "uusdc"); known {
 		t.Fatal("an unreachable node's price is known")
+	}
+}
+
+// A signer the chain has no account for is told apart from an account that cannot be read.
+func TestSubmitNamesAMissingAccount(t *testing.T) {
+	for status, missing := range map[int]bool{404: true, 400: false} {
+		rpc := &pricedRPC{simulatingRPC: &simulatingRPC{scriptedRPC: &scriptedRPC{accountErrs: []error{&HTTPStatusError{Status: status}}}}}
+		b := NewBroadcaster(BroadcasterConfig{ChainID: "trueopen-devnet-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000, FeeDenom: "uusdc", GasLimit: 2_000_000,
+			Signer: &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}, RPC: rpc, Confirmer: confirmAlways()})
+		if _, err := b.Submit(context.Background(), feeRequest(t, MsgBatchConfirmModelSupport, 20000)); err == nil || errors.Is(err, ErrNoAccount) != missing {
+			t.Fatalf("status %d: %v", status, err)
+		}
 	}
 }

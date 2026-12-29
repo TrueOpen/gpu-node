@@ -345,6 +345,9 @@ func (c txSupportConfirmer) submitAndConfirm(ctx context.Context, material Suppo
 		return "", err
 	}
 	obs, err := c.tx.Submit(ctx, txclient.Request{TaskID: taskID, Kind: kind, Payload: payload, GasPayer: c.options.GasPayer, FeeCap: c.options.FeeCap, FeeGrant: c.options.FeeGrant, MaterialDigest: materialDigest})
+	if errors.Is(err, txclient.ErrNoAccount) {
+		return "", fmt.Errorf("%w: %w", errSupportFeeRefused, err)
+	}
 	if err != nil {
 		return "", err
 	}

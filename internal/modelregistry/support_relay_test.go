@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -148,17 +149,20 @@ func TestTxSupportConfirmerRelaysWhenItCannotPay(t *testing.T) {
 	builderDown := errors.New("every Builder refused")
 	for name, tc := range map[string]struct {
 		obs      txclient.Observation
+		err      error
 		relay    *recordingSupportRelay
 		relays   int
 		wantErrs []string
 	}{
-		"cannot pay":                    {broke, &recordingSupportRelay{}, 1, nil},
-		"cannot pay, no Builder either": {broke, &recordingSupportRelay{err: builderDown}, 1, []string{"trueopen1service", "insufficient funds", "every Builder refused"}},
-		"cannot pay, no relay":          {broke, nil, 0, []string{"trueopen1service", "insufficient funds", "no Builder relay"}},
-		"refused for something else":    {other, &recordingSupportRelay{}, 0, []string{"failed to execute message"}},
+		"cannot pay":                    {broke, nil, &recordingSupportRelay{}, 1, nil},
+		"cannot pay, no Builder either": {broke, nil, &recordingSupportRelay{err: builderDown}, 1, []string{"trueopen1service", "insufficient funds", "every Builder refused"}},
+		"cannot pay, no relay":          {broke, nil, nil, 0, []string{"trueopen1service", "insufficient funds", "no Builder relay"}},
+		"refused for something else":    {other, nil, &recordingSupportRelay{}, 0, []string{"failed to execute message"}},
+		"no account":                    {txclient.Observation{}, fmt.Errorf("%w: 404", txclient.ErrNoAccount), &recordingSupportRelay{}, 1, nil},
+		"chain not reachable":           {txclient.Observation{}, errors.New("connection refused"), &recordingSupportRelay{}, 0, []string{"connection refused"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tx := &recordingTxClient{obs: tc.obs, obsConfigured: true}
+			tx := &recordingTxClient{obs: tc.obs, obsConfigured: true, err: tc.err}
 			signatures := 0
 			options := TxSupportConfirmerOptions{
 				ChainID: "chain-1", OperatorAddress: relayOperator,
