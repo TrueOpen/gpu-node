@@ -223,6 +223,7 @@ type DispatchRecord struct {
 	// DispatchCompensationClaimState.
 	ClaimWindowCloseHeight uint64 `json:"claim_window_close_height,omitempty"`
 	ClaimAttemptHeight     uint64 `json:"claim_attempt_height,omitempty"`
+	ClaimAttempts          uint32 `json:"claim_attempts,omitempty"`
 	ClaimTxHash            string `json:"claim_tx_hash,omitempty"`
 	ClaimedHeight          uint64 `json:"claimed_height,omitempty"`
 	RebuttalDeadlineHeight uint64 `json:"rebuttal_deadline_height,omitempty"`

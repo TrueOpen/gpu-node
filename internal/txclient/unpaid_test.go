@@ -205,8 +205,8 @@ func TestExecutionFailsReadsTheNodesAnswer(t *testing.T) {
 			}))
 			defer node.Close()
 			b := NewBroadcaster(BroadcasterConfig{RPC: NewCosmosHTTPClient(CosmosHTTPConfig{Endpoint: node.URL})})
-			if got := b.executionFails(context.Background(), Request{}, []byte("signed-tx")); got != tc.want {
-				t.Fatalf("executionFails = %v, want %v", got, tc.want)
+			if got := b.executionFailure(context.Background(), Request{}, []byte("signed-tx")) != ""; got != tc.want {
+				t.Fatalf("executionFailure = %v, want %v", got, tc.want)
 			}
 		})
 	}

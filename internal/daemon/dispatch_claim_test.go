@@ -35,6 +35,7 @@ type claimTx struct {
 	mu     sync.Mutex
 	reqs   []txclient.Request
 	reject string
+	code   uint32
 	land   func(txclient.Request)
 }
 
@@ -44,10 +45,10 @@ func (f *claimTx) Submit(_ context.Context, r txclient.Request) (txclient.Observ
 	}
 	f.mu.Lock()
 	f.reqs = append(f.reqs, r)
-	reject, land := f.reject, f.land
+	reject, code, land := f.reject, f.code, f.land
 	f.mu.Unlock()
 	if reject != "" {
-		return txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, RejectReason: reject, Status: txclient.LifecycleRejected}, nil
+		return txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, Code: code, RejectReason: reject, Status: txclient.LifecycleRejected}, nil
 	}
 	if land != nil {
 		land(r)
@@ -238,6 +239,19 @@ func TestClaimRefusedByTheChainIsNotRetried(t *testing.T) {
 	}
 }
 
+// A node behind the chain finds the claim window not open yet: that is not the chain's answer.
+func TestClaimTurnedAwayByANodeBehindIsSentAgain(t *testing.T) {
+	x, tx := claimHarness(t)
+	tx.code = txclient.CodeInsufficientFee
+	tx.setReject("insufficient fee: failed to execute message; message index: 0: DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE: claim is outside its signed ticket window")
+	rec := x.committed(t)
+	x.atHeight(t, rec.ClaimFromHeight)
+	x.atHeight(t, rec.ClaimFromHeight+2)
+	if got := x.record(t); got.State != layout.DispatchClaimable || len(tx.requests()) != 2 {
+		t.Fatalf("record = %+v, %d submissions", got, len(tx.requests()))
+	}
+}
+
 func TestClaimRetriesUntilTheWindowCloses(t *testing.T) {
 	x, tx := claimHarness(t)
 	tx.setReject("account sequence mismatch")
@@ -255,6 +269,41 @@ func TestClaimRetriesUntilTheWindowCloses(t *testing.T) {
 	x.atHeight(t, d+20)
 	if got := x.record(t); got.State != layout.DispatchNotClaimable || !strings.Contains(got.StateReason, "window closed") || len(tx.requests()) != 2 {
 		t.Fatalf("record = %+v: the claim must land in (D, D+claim_window]", got)
+	}
+}
+
+// A claim the chain keeps turning away for another reason, such as a service address that
+// cannot pay, is sent less and less often, and a bounded number of times.
+func TestClaimBacksOffAndGivesUp(t *testing.T) {
+	x, tx := claimHarness(t)
+	tx.setReject("spendable balance 0uusdc is smaller than 1250uusdc: insufficient funds")
+	x.chain.with(func(f *fakeDispatchChain) { f.params.CompensationClaimWindowBlocks = 100_000 })
+	rec := x.committed(t)
+	var sent []uint64
+	for height := rec.ClaimFromHeight; height < rec.ClaimFromHeight+5_000; height++ {
+		before := len(tx.requests())
+		x.atHeight(t, height)
+		if len(tx.requests()) != before {
+			sent = append(sent, height)
+		}
+	}
+	if len(sent) != maxClaimAttempts {
+		t.Fatalf("%d submissions, want %d", len(sent), maxClaimAttempts)
+	}
+	for i := 1; i < len(sent); i++ {
+		if got, want := sent[i]-sent[i-1], claimRetryWait(2, uint32(i)); got != want {
+			t.Fatalf("wait %d is %d blocks, want %d", i, got, want)
+		}
+	}
+	if got := x.record(t); got.State != layout.DispatchNotClaimable || !strings.Contains(got.StateReason, "20 attempts") {
+		t.Fatalf("record = %+v", got)
+	}
+	attempts, wait := uint32(1), uint64(0)
+	for ; wait+claimRetryWait(5, attempts) < 7_200; attempts++ {
+		wait += claimRetryWait(5, attempts)
+	}
+	if attempts != 18 {
+		t.Fatalf("%d attempts in a window of 7,200 blocks", attempts)
 	}
 }
 

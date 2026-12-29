@@ -17,6 +17,7 @@ var protocolFeeExemptKinds = map[Kind]bool{
 	MsgSubmitReferenceVerdict:      true,
 	MsgReportDataUnavailable:       true,
 	MsgRequestAdmissionCheck:       true,
+	MsgClaimDispatchCompensation:   true,
 }
 
 // ProtocolFeeExemptMaxGas is the chain's gas_wanted bound of an exempt Worker or Verifier
