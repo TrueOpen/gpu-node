@@ -9,13 +9,13 @@ import (
 // I6 (product decision 2026-12-15): the V1 protocol kinds of a Worker and a Verifier.
 func TestI6ProtocolFeeExemptKinds(t *testing.T) {
 	for _, kind := range []Kind{MsgSubmitSignedMaterialReceipt, MsgSubmitInferReceipt, MsgSubmitVerifyCommit,
-		MsgSubmitVerifyResult, MsgSubmitReferenceVerdict, MsgReportDataUnavailable} {
+		MsgSubmitVerifyResult, MsgSubmitReferenceVerdict, MsgReportDataUnavailable, MsgRequestAdmissionCheck, MsgClaimDispatchCompensation} {
 		if !ProtocolFeeExempt(kind) {
 			t.Fatalf("%s is not exempt", kind)
 		}
 	}
 	for _, kind := range []Kind{MsgDeclareModelSupport, MsgBatchConfirmModelSupport, MsgWithdrawModelSupport,
-		MsgClaimDispatchCompensation, MsgChallengeDispatchOmission, MsgReportDispatchRosterUnavailable,
+		MsgChallengeDispatchOmission, MsgReportDispatchRosterUnavailable,
 		MsgSettleTask, MsgSweepDeadline, MsgSubmitAnchorOpening, MsgSwitchServiceRoleLock, MsgSetVerifierCapacity,
 		MsgDeclareOperatorEnvClass} {
 		if ProtocolFeeExempt(kind) {
