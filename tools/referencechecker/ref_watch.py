@@ -10,13 +10,14 @@ STATE alerts open once and close once ("open": true / false):
   slow        orders wait longer than --slow-blocks, others still finish: behind, or some references are down
   health      a --health URL (cortexd /readyz) does not answer 200
   paused      the chain refuses new orders of a model for want of references
-EVENT alerts are counted per poll:
+EVENT alerts are counted per poll; what happened while this program was down is not reported:
   unverified  an audited order closed without a verdict; the GPU node was paid unchecked
   reject      an order was judged wrong. With one machine behind every seat, look at the card before the GPU node
   verdict     grey, or the material was missing
   missed      a reference did not vote in time and a backup was called, or a fault was booked
   handover    an order left its panel for the reference group
-  disagree    two runs of one order differed on the card (from the log of shared_checker.py)
+  disagree    two runs of one order differed on the card (from the log of shared_checker.py, a local file: run
+              a second copy with --checker-log on the host of the Checkers)
 --exec gets each line on stdin, e.g. a script that posts it to a chat."""
 import argparse, base64, collections, json, subprocess, sys, time, urllib.request
 
@@ -129,7 +130,8 @@ def poll():
     if O.checker_log:
         try:
             with open(O.checker_log) as f:
-                f.seek(0, 2) if log_at is None else f.seek(log_at)
+                end = f.seek(0, 2)
+                f.seek(end if log_at is None else log_at if log_at <= end else 0)     # shorter than before: a new file
                 for line in iter(f.readline, ""):
                     if '"DISAGREE"' in line:
                         count["disagree"].append(json.loads(line).get("request"))

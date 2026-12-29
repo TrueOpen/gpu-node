@@ -67,6 +67,8 @@ with tempfile.TemporaryDirectory() as d:
         expect("it is ready again", alert="health", open=False)
         open(log, "a").write('{"event": "DISAGREE", "request": "new"}\n')
         expect("two runs differ, old lines are not repeated", alert="disagree", count=1, items=["new"])
+        open(log, "w").write('{"event": "DISAGREE", "request": "r"}\n')
+        expect("the log was rotated", alert="disagree", count=1, items=["r"])
         expect("the chain stands still", alert="chain", open=True)
     finally:
         p.kill(); p.wait()

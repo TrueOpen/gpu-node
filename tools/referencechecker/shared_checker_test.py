@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs shared_checker.py against a fake checker. usage: python3 shared_checker_test.py"""
-import json, os, signal, subprocess, sys, tempfile, time
+import glob, json, os, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__)); W = os.environ.get("WRAPPER", HERE + "/shared_checker.py")
@@ -10,6 +10,9 @@ a = dict(zip(sys.argv[2::2], sys.argv[3::2])); t = json.load(open(a["--tasks"]))
 with open(c, "a") as f: f.write("x")
 n = os.path.getsize(c); time.sleep(float(os.environ.get("SLOW", "0.3")))
 v = os.environ["SCRIPT"].split(",")[min(n, len(os.environ["SCRIPT"].split(","))) - 1]
+k = os.environ["KEPT"]                               # a server that keeps what it computed until --fresh
+if k and os.path.exists(k): v = open(k).read()
+elif k: open(k, "w").write(v)
 if v == "ENV": sys.exit(2)
 if v == "HANG": time.sleep(60)
 vote, _, kind = v.partition(":")
@@ -18,9 +21,11 @@ print(json.dumps(r)); sys.exit(0 if vote == "PASS" else 1)
 '''
 
 
-def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", deadline=60, code=None, kill=None):
+def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", deadline=60, code=None, kill=None, kept=False, fresh=0, prepare=None, limit=600):
     with tempfile.TemporaryDirectory() as d:
         open(d + "/fake.py", "w").write(FAKE); os.mkdir(d + "/reg"); open(d + "/reg/registry.json", "w").write("{}")
+        open(d + "/fresh", "w").write(f"#!/bin/sh\nrm -f {d}/kept\necho x >> {d}/fresh.log\nexit {fresh}\n"); os.chmod(d + "/fresh", 0o700)
+        os.mkdir(d + "/voices")
 
         def one(i):
             w = f"{d}/id{i}"; os.mkdir(w); open(w + "/op", "wb").write(b"opening"); open(w + "/file", "wb").write(b"delivered")
@@ -28,9 +33,15 @@ def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", dea
             if change:
                 change(i, t)
             json.dump([t], open(w + "/tasks", "w")); time.sleep(0.02 * i)
-            p = subprocess.Popen([sys.executable, W, "--dir", d + "/shared", "--log", d + "/log", "--env", f"COUNT={d}/count", "--env", f"SCRIPT={script}", "--env", f"SLOW={slow}", "--",
+            if prepare == "spoil" and i:              # the kept failure becomes unreadable before the second identity
+                while not glob.glob(d + "/shared/*.last") or time.time() - os.path.getmtime(glob.glob(d + "/shared/*.last")[0]) < 1.5: time.sleep(0.05)
+                open(glob.glob(d + "/shared/*.last")[0], "w").write("{")
+            if prepare == "voices" and i:
+                while not glob.glob(d + "/shared/*.json"): time.sleep(0.05)
+                open(d + "/voices/v", "w").write("other")
+            p = subprocess.Popen([sys.executable, W, "--dir", d + "/shared", "--fresh", d + "/fresh", "--log", d + ("/no/log" if prepare == "no log" else "/log"), "--run-s", str(limit), "--env", f"COUNT={d}/count", "--env", f"SCRIPT={script}", "--env", f"SLOW={slow}", "--env", f"KEPT={d + '/kept' if kept else ''}", "--",
                                   sys.executable, d + "/fake.py", "verify", "--reg", d + "/reg", "--model", "m", "--tasks", w + "/tasks", "--out", w + "/out"],
-                                 stdout=subprocess.PIPE, text=True, start_new_session=True, env=dict(os.environ, CORTEX_CHECKER_DEADLINE_UNIX=str(time.time() + deadline)))
+                                 stdout=subprocess.PIPE, text=True, start_new_session=True, env=dict(os.environ, TRUEOPEN_VOICE_REF_DIR=d + "/voices", CORTEX_CHECKER_DEADLINE_UNIX=str(time.time() + deadline)))
             try:
                 stdout, _ = p.communicate(timeout=kill if kill and not i else None)
             except subprocess.TimeoutExpired:         # as cortexd does it: the whole process group
@@ -73,5 +84,11 @@ R = [case("one run for four identities", "PASS", want=["PASS"] * 4, runs=1, code
      case("other opening bytes are another order", "PASS", ids=2, runs=2, change=write("opening")),
      case("one cloned voice, one run", "PASS", want=["PASS"] * 4, runs=1, change=voice(True)),
      case("another cloned voice is another order", "PASS", ids=2, runs=2, change=voice(False)),
+     case("disagree: an error kept in the server's memory does not confirm itself", "FAIL:steps,PASS", ids=1, want=["VERIFIER_FAIL"], runs=2, kept=True),
+     case("no second run when the server cannot be made fresh", "FAIL:steps", ids=1, want=["VERIFIER_FAIL"], runs=1, fresh=1),
+     case("a log that cannot be written costs no vote", "PASS", want=["PASS"] * 4, runs=1, prepare="no log"),
+     case("disagree: an unreadable kept run still counts as a failure", "FAIL:steps,ABSTAIN:x,PASS", ids=2, want=["VERIFIER_FAIL"] * 2, runs=3, prepare="spoil"),
+     case("other preset voices are another order", "PASS", ids=2, runs=2, prepare="voices"),
+     case("a run that hangs ends at --run-s", "HANG", ids=1, want=["VERIFIER_FAIL"], runs=1, limit=2),
      case("waiting ends before the deadline", "PASS", ids=2, want=["PASS", "VERIFIER_FAIL"], runs=1, slow="4", deadline=6)]
 print("PASSED" if all(R) else "FAILED", sum(R), "of", len(R)); sys.exit(not all(R))
