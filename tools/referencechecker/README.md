@@ -34,6 +34,9 @@ end what the first run left and exit 0 only when the server answers again. For t
 A service that keeps results itself must be restarted or cleared here too. Before use, make one text encoding wrong on the
 real server and see that the log says `DISAGREE`.
 
+- The command after `--` and every `--env` must be the same for all identities, down to the last path. One that names a file or
+  directory of its own shares nothing, and the card does the work once per identity. Check it in the log: each order has one
+  `own` and a `shared` for every other identity.
 - All identities must run as one system user: the directory and its lock files are readable by their owner only.
 - A failed order takes two runs and one `--fresh`. If the second run is cut off, the next try needs only that one.
 - cortexd tries again a few blocks after an attempt without a vote. If no two runs agree before the chain's deadlines, the

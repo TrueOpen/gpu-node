@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); W = os.environ.get("WRAPPER", HERE + "/shared_checker.py")
 FAKE = r'''
 import json, os, sys, time
-a = dict(zip(sys.argv[2::2], sys.argv[3::2])); t = json.load(open(a["--tasks"]))[0]; c = os.environ["COUNT"]
+v = sys.argv.index("verify"); a = dict(zip(sys.argv[v + 1::2], sys.argv[v + 2::2])); t = json.load(open(a["--tasks"]))[0]; c = os.environ["COUNT"]
 with open(c, "a") as f: f.write("x")
 n = os.path.getsize(c); time.sleep(float(os.environ.get("SLOW", "0.3")))
 v = os.environ["SCRIPT"].split(",")[min(n, len(os.environ["SCRIPT"].split(","))) - 1]
@@ -41,7 +41,7 @@ def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", dea
                 while not glob.glob(d + "/shared/*.json"): time.sleep(0.05)
                 open(d + "/voices/v", "w").write("other")
             p = subprocess.Popen([sys.executable, W, "--dir", d + "/shared", "--fresh", d + "/fresh", "--log", d + ("/no/log" if prepare == "no log" else "/log"), "--run-s", str(limit), "--fail", "off" if fail == "off after 1" and i else "on" if fail == "off after 1" else fail, "--env", f"COUNT={d}/count", "--env", f"SCRIPT={script}", "--env", f"SLOW={slow}", "--env", f"KEPT={d + '/kept' if kept else ''}", "--",
-                                  sys.executable, d + "/fake.py", "verify", "--reg", d + "/reg", "--model", "m", "--tasks", w + "/tasks", "--out", w + "/out"],
+                                  sys.executable, d + "/fake.py", d + "/count", *([f"id{i}"] if prepare == "own command" else []), "verify", "--reg", d + "/reg", "--model", "m", "--tasks", w + "/tasks", "--out", w + "/out"],
                                  stdout=subprocess.PIPE, text=True, start_new_session=True, env=dict(os.environ, TRUEOPEN_VOICE_REF_DIR=d + "/voices", CORTEX_CHECKER_DEADLINE_UNIX=str(time.time() + deadline)))
             try:
                 stdout, _ = p.communicate(timeout=kill if kill and not i else None)
@@ -97,6 +97,7 @@ R = [case("one run for four identities", "PASS", want=["PASS"] * 4, runs=1, code
      case("a FAIL with another exit status is no vote", "ODDFAIL:steps", ids=1, want=["VERIFIER_FAIL"], runs=1),
      case("a log that cannot be written costs no vote", "PASS", want=["PASS"] * 4, runs=1, prepare="no log"),
      case("disagree: an unreadable kept run still counts as a failure", "FAIL:steps,ABSTAIN:x,PASS", ids=2, want=["VERIFIER_FAIL"] * 2, runs=3, prepare="spoil"),
+     case("another command is another checker", "PASS", ids=2, runs=2, prepare="own command"),
      case("other preset voices are another order", "PASS", ids=2, runs=2, prepare="voices"),
      case("a run that hangs ends at --run-s", "HANG", ids=1, want=["VERIFIER_FAIL"], runs=1, limit=2),
      case("waiting ends before the deadline", "PASS", ids=2, want=["PASS", "VERIFIER_FAIL"], runs=1, slow="4", deadline=6)]

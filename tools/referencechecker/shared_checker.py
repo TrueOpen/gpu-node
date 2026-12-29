@@ -45,7 +45,8 @@ def dir_sha(path):
 def key_of(task, model, reg, command):
     reg = os.path.join(reg, "registry.json") if os.path.isdir(reg) else reg
     env = os.environ
-    body = {"command": [(c, file_sha(c) if os.path.isfile(c) else None) for c in command], "voices": dir_sha(env.get("TRUEOPEN_VOICE_REF_DIR")),
+    code = lambda c: os.path.isfile(c) and (c.endswith(".py") or os.access(c, os.X_OK))     # not a log that grows
+    body = {"command": [(c, file_sha(c) if code(c) else None) for c in command], "voices": dir_sha(env.get("TRUEOPEN_VOICE_REF_DIR")),
             "task": {k: v for k, v in task.items() if k not in LOCAL}, "files": {k: file_sha(task.get(k)) for k in PATHS},
             "dirs": {k: dir_sha(task.get(k)) for k in DIRS},
             "model": model, "registry": file_sha(reg), "registration": env.get("CORTEX_EXPECTED_REGISTRATION_HASH", "")}
