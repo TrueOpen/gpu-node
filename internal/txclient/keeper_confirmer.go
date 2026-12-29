@@ -123,20 +123,10 @@ func (c keeperConfirmer) Confirm(ctx context.Context, req Request, included Incl
 		return true, nil
 
 	case MsgSubmitInferReceipt:
-		var msg SubmitInferReceiptMessage
-		if err := json.Unmarshal(req.Payload, &msg); err != nil {
-			return false, err
-		}
-		taskID := msg.Receipt.TaskID.Hex()
-		state, err := c.reader.Task(ctx, req.SessionID, taskID)
-		if pendingKeeperState(err) {
-			return false, nil
-		}
-		// The frozen receipt wire carries no canonical output package hash and no
-		// session id, so confirmation asserts exactly the facts it does carry.
-		return state.Assignment.SessionID == req.SessionID && state.Assignment.TaskID == taskID &&
-			state.Assignment.SelectedWorker == msg.Receipt.WorkerOperatorAddress &&
-			state.InferReceipt.OutputHash.String() == msg.Receipt.OutputHash.Hex(), err
+		// The chain may record the receipt as refused in a transaction that
+		// succeeds: waiting for the accepted receipt would then run into the
+		// poll limit. The Dispatcher reads the task itself after the inclusion.
+		return true, nil
 
 	case MsgSubmitVerifyCommit, MsgSubmitVerifyResult, MsgReportDataUnavailable:
 		// A code-0 DeliverTx inclusion is taken as confirmation for these three.

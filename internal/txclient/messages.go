@@ -904,10 +904,8 @@ func validateSubmitInferReceipt(m SubmitInferReceiptMessage) error {
 			return fmt.Errorf("infer receipt %s must be ZERO32 in plaintext", slot.name)
 		}
 	}
-	if (len(r.RequiredEvidenceCommitments) != 2 && len(r.RequiredEvidenceCommitments) != 3) || r.RequiredEvidenceCommitments[0].EvidenceKind != EvidenceKindWorkerValueOpening ||
-		r.RequiredEvidenceCommitments[1].EvidenceKind != EvidenceKindWorkerTokenOpening ||
-		(len(r.RequiredEvidenceCommitments) == 3 && r.RequiredEvidenceCommitments[2].EvidenceKind != EvidenceKindWorkerAnchorOpening) {
-		return fmt.Errorf("infer receipt must commit the Worker value and token openings, in that order, optionally followed by the anchor opening")
+	if !inferReceiptEvidenceKinds(r.RequiredEvidenceCommitments) {
+		return fmt.Errorf("infer receipt must commit the Worker value and token openings, in that order, optionally followed by the anchor opening, or the anchor opening alone (image and video orders)")
 	}
 	if err := requireStrings(r.ChainID, r.WorkerOperatorAddress); err != nil {
 		return err
@@ -942,6 +940,21 @@ func validateSubmitInferReceipt(m SubmitInferReceiptMessage) error {
 		return err
 	}
 	return validateSignatureHex(r.ServiceSignature.Hex())
+}
+
+// inferReceiptEvidenceKinds reports whether the commitments are those of a text or
+// speech receipt (value, token, optionally anchor) or of an image or video one
+// (anchor alone).
+func inferReceiptEvidenceKinds(items []EvidenceCommitmentMessage) bool {
+	switch len(items) {
+	case 1:
+		return items[0].EvidenceKind == EvidenceKindWorkerAnchorOpening
+	case 2, 3:
+		return items[0].EvidenceKind == EvidenceKindWorkerValueOpening && items[1].EvidenceKind == EvidenceKindWorkerTokenOpening &&
+			(len(items) == 2 || items[2].EvidenceKind == EvidenceKindWorkerAnchorOpening)
+	default:
+		return false
+	}
 }
 
 // validateEvidenceCommitments enforces the frozen list rule: strictly ascending
