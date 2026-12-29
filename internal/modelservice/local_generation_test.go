@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -169,21 +170,25 @@ func TestLocalGenerationDeadlineDoesNotPublishPartialOutput(t *testing.T) {
 						_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "Qwen/Qwen3-8B"}}})
 						return
 					}
+					// The server notices that the caller is gone only once the request was read.
+					_, _ = io.Copy(io.Discard, r.Body)
 					if streaming {
 						w.Header().Set("Content-Type", "text/event-stream")
 						payload, _ := json.Marshal(localGenerationReply(1, "", nil))
 						fmt.Fprintf(w, "data: %s\n\n", payload)
 						w.(http.Flusher).Flush()
 					}
-					select {
-					case <-r.Context().Done():
-					case <-time.After(100 * time.Millisecond):
-					}
+					<-r.Context().Done() // nothing more until the caller is gone
 				}))
 				defer srv.Close()
 				g := localTestGeneration(testQwenModelID(), 1)
 				if bound == "generation" {
-					g.Params.MaxOutputDuration = 20
+					// The generation's own deadline, 20 ms after the start and long before its
+					// budget: a first frame that arrives after the budget ends the generation
+					// with a result, which is another case.
+					grace := budgetGrace
+					budgetGrace = 20*time.Millisecond - time.Duration(g.Params.MaxOutputDuration)*time.Millisecond
+					defer func() { budgetGrace = grace }()
 				}
 				req := localGenerationInfer(t, g)
 				if bound == "rpc" {

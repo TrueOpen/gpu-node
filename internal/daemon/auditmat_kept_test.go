@@ -289,6 +289,16 @@ func TestSweepTakesAnOrderTheChainAudits(t *testing.T) {
 	if !p.watch.has(ids[0]) || len(p.keys.ParkedTasks()) != 1 {
 		t.Fatal("the audited order is not driven")
 	}
+	// The order's state goes to disk in the background, and the test's directory
+	// cannot be removed while it is written.
+	copied := filepath.Join(p.cfg.DiskDir, hex.EncodeToString(ids[0][:]), "task.json")
+	for end := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(copied); err == nil {
+			return
+		} else if time.Now().After(end) {
+			t.Fatalf("the order's state is not on disk: %v", err)
+		}
+	}
 }
 
 // brokenSource cannot give the bundle.
