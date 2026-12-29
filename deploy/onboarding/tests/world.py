@@ -86,7 +86,7 @@ def build(folder, base):
     extra = {"guard.bin": b"g" * 100}
     registry = json.dumps({"format": "ivc-registry-1", "env_class_id": ENV_CLASS, "env_class": {"gpu": {"name": CARD, "memory_total_mib": 97887}},
                            "models": {"ember": {"files": {name: [len(raw), sha(raw)] for name, raw in weights.items()}}}, "model_ids": {"ember": "ef" * 32}}).encode()
-    manifest = json.dumps({"ivc_registry": {"registry_sha256": "0x" + sha(registry), "env_class_id": ENV_CLASS, "entry": "ember"}}).encode()
+    manifest = json.dumps({"manifest_version": 4, "runtime_requirements": {"runtime_class": "CAUSAL_LM_PREFILL_LOGPROBS_V1"}, "ivc_registry": {"registry_sha256": "0x" + sha(registry), "env_class_id": ENV_CLASS, "entry": "ember"}}).encode()
     package, request = engine({"format": 1, "one_card_visible": True, "shm_min_gb": 0}), b"a red ball"
     files = {"registry.json": registry, "manifest.json": manifest, "engine.tar.gz": package, "tests/ball.txt": request}
     files.update({"weights/acme/ember/resolve/" + "1" * 40 + "/files/" + name: raw for name, raw in weights.items()})

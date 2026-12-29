@@ -153,7 +153,12 @@ class PackageTest(base.Case):
 
     def test_the_manifest_hash_is_the_chains(self):
         # From internal/codec: frame, length of the domain, domain, length of the body, body.
-        self.assertEqual(packages.manifest_hash(b"{}"), world.sha(b"TRUEOPEN_FRAME_V1\0\0\0\x1aTRUEOPEN_MODEL_MANIFEST_V4\0\0\0\0\0\0\0\x02{}"))
+        v4 = b'{"manifest_version":4}'
+        v1 = b'{"manifest_version":1}'
+        self.assertEqual(packages.manifest_hash(v4), world.sha(b"TRUEOPEN_FRAME_V1\0\0\0\x1aTRUEOPEN_MODEL_MANIFEST_V4" + len(v4).to_bytes(8, "big") + v4))
+        self.assertEqual(packages.manifest_hash(v1), world.sha(b"TRUEOPEN_FRAME_V1\0\0\0$TRUEOPEN_DIFFUSION_MODEL_MANIFEST_V1" + len(v1).to_bytes(8, "big") + v1))
+        with self.assertRaises(ValueError):
+            packages.manifest_hash(b"{}")
 
     def test_notice_of_a_withdrawn_engine(self):
         cfg = {"package": "ember-hologram", "engine_package": self.package["engine"]["packages"][0]}
