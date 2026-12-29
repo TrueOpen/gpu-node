@@ -389,6 +389,32 @@ class OpenAILocalOnboardingTest(unittest.TestCase):
             self.assertTrue(st["rootless"])
             self.assertTrue(st["nvidia_toolkit"])
 
+        # P1-1 (r2): _prepare_safe_runtime_dir refuses symlinked run/engine-rt without calling os.chown/os.fchown
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp, "node")
+            (root / "run").mkdir(parents=True)
+            victim = pathlib.Path(tmp, "victim")
+            victim.mkdir()
+            (root / "run" / "engine-rt").symlink_to(victim)
+            with mock.patch("os.geteuid", return_value=0), \
+                 mock.patch("os.chown") as m_chown, \
+                 mock.patch("os.fchown") as m_fchown:
+                with self.assertRaisesRegex(Refused, "symlink"):
+                    engine._prepare_safe_runtime_dir(str(root), 999, 999)
+                m_chown.assert_not_called()
+                m_fchown.assert_not_called()
+            # Clean directory succeeds using O_NOFOLLOW + fchown/fchmod (never os.chown)
+            (root / "run" / "engine-rt").unlink()
+            with mock.patch("os.geteuid", return_value=0), \
+                 mock.patch("os.chown") as m_chown, \
+                 mock.patch("os.fchown") as m_fchown, \
+                 mock.patch("os.fchmod") as m_fchmod:
+                got = engine._prepare_safe_runtime_dir(str(root), 999, 999)
+                self.assertEqual(got, str(root / "run" / "engine-rt"))
+                m_chown.assert_not_called()
+                m_fchown.assert_called_once()
+                m_fchmod.assert_called_once()
+
     def test_cross_revision_upgrade_undo_and_downgrade_restore_hf_refs_main(self):
         rev1 = REV_HEX
         rev2 = "1" * 40
@@ -468,6 +494,8 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
             key_file.write_text(secret_val)
             os.chmod(key_file, 0o600)
 
+            uid_str = str(os.getuid() or 999)
+            gid_str = str(os.getgid() or 999)
             env = {
                 "TRUEOPEN_ENGINE_ID": "a1b2c3d4e5f6",
                 "TRUEOPEN_ENGINE_SERVED_MODEL": "Qwen/Qwen3.8-27B-FP8",
@@ -476,8 +504,8 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
                 "TRUEOPEN_ENGINE_DATA": str(data),
                 "TRUEOPEN_ENGINE_API_KEY_FILE": str(key_file),
                 "CUDA_VISIBLE_DEVICES": "0",
-                "TRUEOPEN_ENGINE_CONTAINER_UID": "999",
-                "TRUEOPEN_ENGINE_CONTAINER_GID": "999",
+                "TRUEOPEN_ENGINE_CONTAINER_UID": uid_str,
+                "TRUEOPEN_ENGINE_CONTAINER_GID": gid_str,
             }
             cfg = self.common.load_image_config(ENGINE_DIR)
             args = self.common.build_run_args("docker", False, cfg, env, "127.0.0.1:18000", "trueopen-engine-a1b2c3d4e5f6")
@@ -507,7 +535,7 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
             self.assertIn("--logprobs-mode raw_logprobs", joined)
             self.assertIn("--max-logprobs 20", joined)
             self.assertIn("--user", args)
-            self.assertIn("999:999", args)
+            self.assertIn(f"{uid_str}:{gid_str}", args)
 
             # P0-2: POSIX /bin/sh inner command MUST fail closed when secret file is missing or empty (never launches unauthenticated)
             inner_cmd = args[-1]
@@ -526,7 +554,7 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
             # P1-2: Rootless Docker MUST NOT pass --user <host_uid>:<host_gid> (RootlessKit maps container UID 0 to service user)
             self.assertEqual(self.common.container_user_args("/usr/bin/docker", True, env), [])
             self.assertEqual(self.common.container_user_args("/usr/bin/podman", True, env), ["--userns=keep-id"])
-            self.assertEqual(self.common.container_user_args("/usr/bin/docker", False, env), ["--user", "999:999"])
+            self.assertEqual(self.common.container_user_args("/usr/bin/docker", False, env), ["--user", f"{uid_str}:{gid_str}"])
 
             # Reject TRUEOPEN_ENGINE_MODEL_DIR outside TRUEOPEN_ENGINE_HF_HUB_CACHE
             with self.assertRaises(self.common.EngineConfigError):
@@ -582,7 +610,7 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
                     with mock.patch("os.geteuid", return_value=0), \
                          mock.patch("os.chown") as m_chown, \
                          mock.patch("os.fchown") as m_fchown:
-                        with self.assertRaises(self.common.EngineConfigError):
+                        with self.assertRaisesRegex(self.common.EngineConfigError, "symlink"):
                             self.common.build_run_args("docker", False, cfg, {**env, "TRUEOPEN_ENGINE_DATA": str(d_case)}, "127.0.0.1:18000", "trueopen-engine-a1b2c3d4e5f6")
                         m_chown.assert_not_called()
                         m_fchown.assert_not_called()

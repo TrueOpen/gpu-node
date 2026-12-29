@@ -229,7 +229,7 @@ def service_specs(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     eng_env = engine.variables(cfg)
     eng_spec: Dict[str, Any] = {"name": "engine", "argv": [f"{root}/engine/bin/start"], "env": eng_env, "after": [], "writable": [f"{root}/data", "/dev/shm"], "final_exits": engine.FINAL_EXITS}
     if cfg.get("container_runtime"):
-        rt = hostinfo.container_runtime_status()
+        rt = hostinfo.container_runtime_status(cfg.get("user", SERVICE_USER))
         if rt["available"] and rt["rootless"]:
             # Route A: rootless Podman/Docker owned by trueopen (keeps writable XDG_RUNTIME_DIR under root/run).
             eng_spec["container_rootless"] = True

@@ -77,6 +77,51 @@ def fetch_package(cfg: Dict[str, Any], repair: bool = False) -> Archive:
     return Archive(archive, fetch.declaration_of(archive))
 
 
+def _prepare_safe_runtime_dir(root: str, uid: Optional[int], gid: Optional[int]) -> str:
+    """Creates <root>/run/engine-rt without following symlinks and applies ownership/mode via O_NOFOLLOW + fchown/fchmod."""
+    run_dir = os.path.join(root, "run")
+    try:
+        rst = os.lstat(run_dir)
+    except OSError as err:
+        raise Refused(f"Cannot stat runtime parent directory {run_dir}: {err}", f"Cannot stat runtime parent directory {run_dir}: {err}") from None
+    if stat.S_ISLNK(rst.st_mode) or not stat.S_ISDIR(rst.st_mode):
+        raise Refused(f"Refusing symlink or non-directory runtime parent: {run_dir}", f"Refusing symlink or non-directory runtime parent: {run_dir}")
+    run_real = os.path.realpath(run_dir)
+    rt_dir = os.path.join(run_dir, "engine-rt")
+    if os.path.islink(rt_dir):
+        raise Refused(f"Refusing symlink runtime directory: {rt_dir}", f"Refusing symlink runtime directory: {rt_dir}")
+    try:
+        st = os.lstat(rt_dir)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise Refused(f"Refusing symlink or non-directory runtime path: {rt_dir}", f"Refusing symlink or non-directory runtime path: {rt_dir}")
+    except FileNotFoundError:
+        try:
+            os.mkdir(rt_dir, 0o700)
+        except FileExistsError:
+            pass
+        except OSError as err:
+            raise Refused(f"Cannot create runtime directory {rt_dir}: {err}", f"Cannot create runtime directory {rt_dir}: {err}") from None
+    except OSError as err:
+        raise Refused(f"Cannot stat runtime directory {rt_dir}: {err}", f"Cannot stat runtime directory {rt_dir}: {err}") from None
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(rt_dir, flags)
+    except OSError as err:
+        raise Refused(f"Refusing unsafe runtime directory {rt_dir}: {err}", f"Refusing unsafe runtime directory {rt_dir}: {err}") from None
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISDIR(fst.st_mode):
+            raise Refused(f"Runtime path is not a directory: {rt_dir}", f"Runtime path is not a directory: {rt_dir}")
+        if not os.path.realpath(rt_dir).startswith(run_real + os.sep):
+            raise Refused(f"Runtime directory escapes {run_dir}: {rt_dir}", f"Runtime directory escapes {run_dir}: {rt_dir}")
+        if uid is not None and gid is not None and os.geteuid() == 0:
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+    return rt_dir
+
+
 def install(cfg: Dict[str, Any], archive: Archive, journal: Journal, repair: bool = False) -> None:
     """Always the same directory: an engine may keep the material of open orders under a name made from it.
     An interrupted bin/install continues there. Another version is set aside until the new one has been tried."""
@@ -114,21 +159,21 @@ def install(cfg: Dict[str, Any], archive: Archive, journal: Journal, repair: boo
     # As root, so it sees nothing of the owner's shell but how to reach the network.
     env = {**BASE_ENV, **{k: os.environ[k] for k in PASSED if k in os.environ}, **variables(cfg), "HOME": cache, "TRUEOPEN_ENGINE_CACHE": cache}
     if cfg.get("container_runtime"):
-        rt = hostinfo.container_runtime_status()
+        rt = hostinfo.container_runtime_status(cfg.get("user", "trueopen"))
         if rt["available"] and rt["kind"]:
             env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
         if rt["available"] and rt["rootless"]:
             env["TRUEOPEN_ENGINE_CONTAINER_ROOTLESS"] = "1"
-            rt_dir = os.path.join(cfg["root"], "run", "engine-rt")
-            os.makedirs(rt_dir, mode=0o700, exist_ok=True)
-            env["XDG_RUNTIME_DIR"] = rt_dir
+            uid: Optional[int] = None
+            gid: Optional[int] = None
             try:
                 u = pwd.getpwnam(cfg["user"])
-                os.chown(rt_dir, u.pw_uid, u.pw_gid)
-                env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(u.pw_uid)
-                env["TRUEOPEN_ENGINE_CONTAINER_GID"] = str(u.pw_gid)
+                uid, gid = u.pw_uid, u.pw_gid
+                env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(uid)
+                env["TRUEOPEN_ENGINE_CONTAINER_GID"] = str(gid)
             except KeyError:
                 pass
+            env["XDG_RUNTIME_DIR"] = _prepare_safe_runtime_dir(cfg["root"], uid, gid)
     code = subprocess.run([os.path.join(here, "bin", "install"), here], env=env, stdin=subprocess.DEVNULL).returncode
     if code != 0:
         again_zh, again_en = ("Running it again does not help; settle what it says above first", "Running it again does not help; settle what it says above first") if code in FINAL_EXITS else ("It can simply be run again", "It can simply be run again")
@@ -230,15 +275,11 @@ def selftest(cfg: Dict[str, Any], maker: Dict[str, Any]) -> bool:
         env["TRUEOPEN_ENGINE_SELFTEST"] = os.path.join(cfg["root"], "data", "selftest")
     run_uid, run_gid = user.pw_uid, user.pw_gid
     if cfg.get("container_runtime"):
-        rt = hostinfo.container_runtime_status()
+        rt = hostinfo.container_runtime_status(cfg.get("user", "trueopen"))
         if rt["available"] and rt["kind"]:
             env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
         if rt["available"] and rt["rootless"]:
-            rt_dir = os.path.join(cfg["root"], "run", "engine-rt")
-            os.makedirs(rt_dir, mode=0o700, exist_ok=True)
-            if os.geteuid() == 0:
-                os.chown(rt_dir, user.pw_uid, user.pw_gid)
-            env["XDG_RUNTIME_DIR"] = rt_dir
+            env["XDG_RUNTIME_DIR"] = _prepare_safe_runtime_dir(cfg["root"], user.pw_uid, user.pw_gid)
         elif rt["available"] and not rt["rootless"] and os.geteuid() == 0:
             # Route B: rootful Docker fallback runs the narrow wrapper as root while keeping the container itself at trueopen uid/gid.
             run_uid, run_gid = 0, 0
