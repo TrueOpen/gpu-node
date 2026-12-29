@@ -64,14 +64,14 @@ with tempfile.TemporaryDirectory() as d:
         def end(self): self.p.stdin.close(); out = self.p.stdout.read(); return self.p.wait(), out
 
     r = Run([gateway("a"), gateway("b", "failing")])
-    for kind, open_ in (("chain", True), ("health", True), ("slow", True), ("paused", True), ("offline", True), ("beat", True), ("down", False)):
+    for kind, open_ in (("chain", True), ("health", True), ("slow", True), ("paused", True), ("offline", True), ("down", False)):
         r.alert(kind, open_)
-    r.p.stdin.write("not json\n[]\n"); r.p.stdin.flush(); time.sleep(1)
+    r.p.stdin.write('{"alert": "beat", "health": 4}\n'); r.p.stdin.write("not json\n[]\n"); r.p.stdin.flush(); time.sleep(1)
     check("no other alert closes anything", not closed("a") and not closed("b") and not r.rows("closing"))
     r.alert("down")
     row = r.wait("closed")
     check("down closes every gateway", row.get("gateways") == ["a", "b"] and closed("a") and closed("b"), row)
-    check("beats are passed on", len(r.rows("beat")) == 1)
+    check("every line is passed on", [len(r.rows(k)) for k in ("beat", "offline", "chain")] == [1, 1, 1])
     check("the statistics decide, not the exit status", not r.rows("close_failed"), r.rows("close_failed"))
     check("a failed command is told all the same", [x["gateway"] for x in r.rows("command")] == ["b"], r.rows("command"))
     os.unlink(d + "/a.closed")
@@ -95,7 +95,13 @@ with tempfile.TemporaryDirectory() as d:
     while not closed("e") and time.time() < until:
         time.sleep(0.05)
     check("the command is repeated until it works", closed("e") and len(open(d + "/e.tries").read().split()) > 1)
-    r.p.kill(); r.p.wait()
+    r.alert("down", False); row = r.wait("given_up"); n = len(open(d + "/f.tries").read().split()); time.sleep(3)
+    check("no more tries once the references are back", row.get("gateways") == ["f", "x"] and n == len(open(d + "/f.tries").read().split()) and not r.rows("closed"), row)
+    r.end()
+    r = Run([gateway("j", "deaf")]); r.alert("down"); r.wait("close_failed"); threading.Timer(1, lambda: open(d + "/j.heard", "w").close()).start(); r.end()
+    check("at the end of the watch the closing is finished", closed("j") and bool(r.rows("closed")))
+    r = Run([gateway("k")]); r.p.stdin.write('{"alert": "beat", "health": 0}\n'); r.p.stdin.flush()
+    check("a watch without --health is refused", bool(r.wait("no_health")) and r.p.wait(10) == 1)
 
     r = Run([gateway("g")], rest=chain(("g", "ACTIVE"), ("new", "ACTIVE"), ("gone", "REVOKED")))
     check("an active gateway missing in the config is named", r.wait("unlisted").get("gateways") == ["new"], r.rows("unlisted"))

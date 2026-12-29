@@ -125,6 +125,13 @@ def main():
         note("run", row)
         return row, p.returncode, p.stdout
 
+    def made_fresh():
+        try:
+            return subprocess.run([fresh], stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=run_s).returncode == 0
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"shared_checker: {fresh}: {e}", file=sys.stderr)
+            return False
+
     def answer(row, how):
         row = dict(row, label=task.get("label", ""))
         note(how, row)
@@ -162,7 +169,7 @@ def main():
             if last is None and os.path.exists(path + ".last"):
                 last = {}                            # it cannot be read: there was a failure, its details are lost
             while True:
-                if last is not None and subprocess.run([fresh], stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=run_s).returncode:
+                if last is not None and not made_fresh():
                     note("FRESH_FAILED")
                     no_vote("the checker could not be made fresh for a second run")
                 row, code, out = run()

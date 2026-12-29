@@ -17,10 +17,11 @@ Every line read is printed, then own lines:
   close_failed  a gateway still takes orders or cannot be read; repeated
   command       a close command failed although its gateway is closed: it may not work the next time
   closed        every gateway of the config is closed
+  given_up      the references answered again before every gateway was closed: no more tries
   reopened      a gateway takes orders again while the references are still down; repeated, and left to people
   unlisted      see "rest"; looked up at the start, when closing and every hour
   watch_ended   ref_watch.py ended or was silent for --silent-s
---exec gets every own line on stdin, and each `beat` of ref_watch.py. Send the beats to another host that raises the alarm
+--exec gets every line on stdin, those of ref_watch.py too, so give ref_watch.py no --exec of its own. Send the beats to another host that raises the alarm
 when they stop: nothing on this one can tell that it died."""
 import argparse, base64, hashlib, http.client, json, os, queue, re, ssl, subprocess, sys, threading, time, urllib.request
 from urllib.parse import urlparse
@@ -41,7 +42,7 @@ for g in G:
 if len({g["address"] for g in G}) < len(G) or len({g["stats"] for g in G}) < len(G):
     sys.exit("two gateways have the same address or the same stats")
 out = threading.Lock()
-down, outage = False, 0
+down, outage, ended = False, 0, False
 
 
 def say(kind, **more):
@@ -104,9 +105,9 @@ def unlisted():
         say("unlisted", error=f"{type(e).__name__} {e}"[:200], note="the gateways of the chain could not be read")
 
 
-def close(g, mine):
+def close(g, mine, done):
     began, told = time.time(), 0
-    while mine == outage:                        # a newer outage has threads of its own
+    while down and mine == outage:               # a newer outage has threads of its own
         why = ""
         try:
             p = subprocess.run(g["close"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
@@ -120,6 +121,7 @@ def close(g, mine):
                 if not accepting(g):
                     if why:
                         say("command", gateway=g["address"], reason=why, note="the gateway is closed, but not surely by this command")
+                    done.append(g["address"])
                     return
                 state = "it still takes orders"
             except Exception as e:
@@ -134,19 +136,21 @@ def close(g, mine):
 
 
 def close_all(mine):
+    done = []
     say("closing", gateways=[g["address"] for g in G])
-    each = [threading.Thread(target=close, args=(g, mine), daemon=True) for g in G]
+    each = [threading.Thread(target=close, args=(g, mine, done), daemon=True) for g in G]
     for t in each:
         t.start()
     more = unlisted()
     for t in each:
         t.join()
-    if mine != outage:
+    if len(done) < len(G):
+        say("given_up", gateways=sorted({g["address"] for g in G} - set(done)), note="the references answer again; these gateways were not seen closed, look at them")
         return
     say("closed", gateways=[g["address"] for g in G], not_closed=more if more else [] if more == [] else "unknown",
         note="open every gateway by hand when the references answer again")
     told = {}
-    while down and mine == outage:                       # a drain can end by itself, a machine can restart, somebody can be too early
+    while down and not ended and mine == outage:                # a drain can end by itself, a machine can restart, somebody can be too early
         for g in G:
             try:
                 if accepting(g) and time.time() - told.get(g["address"], 0) >= O.remind_s:
@@ -183,15 +187,17 @@ while True:
         row = json.loads(line); kind = row.get("alert")
     except (ValueError, AttributeError):
         continue
-    if kind == "beat":
+    if kind:
         hook(line.strip())
-    elif kind == "down":
+    if kind == "beat" and not row.get("health"):
+        say("no_health", note="ref_watch.py runs without --health, so nothing would ever be closed"); sys.exit(1)
+    if kind == "down":
         was, down = down, row.get("open") is True
         if down and not was:
             outage += 1
             running = threading.Thread(target=close_all, args=(outage,), daemon=True); running.start()
 say("watch_ended", note="nothing watches the references")
-down = False                                     # what is being closed is finished first
+ended = True                                     # what is being closed is finished first
 if running:
     running.join(120)
 sys.stdout.flush()

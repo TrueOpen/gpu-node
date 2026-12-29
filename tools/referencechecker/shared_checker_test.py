@@ -24,7 +24,7 @@ print(json.dumps(r)); sys.exit(0 if vote == "PASS" else 1)
 def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", deadline=60, code=None, kill=None, kept=False, fresh=0, prepare=None, limit=600):
     with tempfile.TemporaryDirectory() as d:
         open(d + "/fake.py", "w").write(FAKE); os.mkdir(d + "/reg"); open(d + "/reg/registry.json", "w").write("{}")
-        open(d + "/fresh", "w").write(f"#!/bin/sh\nrm -f {d}/kept\necho x >> {d}/fresh.log\nexit {fresh}\n"); os.chmod(d + "/fresh", 0o700)
+        open(d + "/fresh", "w").write(f"#!/bin/sh\nrm -f {d}/kept\necho x >> {d}/fresh.log\nexit {fresh}\n"); os.chmod(d + "/fresh", 0o600 if fresh == "no program" else 0o700)
         os.mkdir(d + "/voices")
 
         def one(i):
@@ -88,6 +88,7 @@ R = [case("one run for four identities", "PASS", want=["PASS"] * 4, runs=1, code
      case("another cloned voice is another order", "PASS", ids=2, runs=2, change=voice(False)),
      case("disagree: an error kept in the server's memory does not confirm itself", "FAIL:steps,PASS", ids=1, want=["VERIFIER_FAIL"], runs=2, kept=True),
      case("no second run when the server cannot be made fresh", "FAIL:steps", ids=1, want=["VERIFIER_FAIL"], runs=1, fresh=1),
+     case("nor when that program cannot be run", "FAIL:steps", ids=1, want=["VERIFIER_FAIL"], runs=1, fresh="no program"),
      case("a log that cannot be written costs no vote", "PASS", want=["PASS"] * 4, runs=1, prepare="no log"),
      case("disagree: an unreadable kept run still counts as a failure", "FAIL:steps,ABSTAIN:x,PASS", ids=2, want=["VERIFIER_FAIL"] * 2, runs=3, prepare="spoil"),
      case("other preset voices are another order", "PASS", ids=2, runs=2, prepare="voices"),

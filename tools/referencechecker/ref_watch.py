@@ -103,7 +103,7 @@ def pulse():
     global beat
     if time.time() - beat >= O.beat_s:
         beat = time.time()
-        print(json.dumps(dict(t=time.strftime("%FT%TZ", time.gmtime()), alert="beat", height=done)), flush=True)
+        print(json.dumps(dict(t=time.strftime("%FT%TZ", time.gmtime()), alert="beat", height=done, health=len(O.health))), flush=True)
 
 
 def poll():

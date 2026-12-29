@@ -53,7 +53,7 @@ nobody can check. It only closes. **Opening again is done by hand**, after the r
     set -o pipefail
     ref_watch.py --rpc URL --health URL URL URL URL | close_intake.py --config gateways.json --exec /opt/refcheck/notify.sh
 
-It acts on the alert `down` alone: for two minutes no `--health` address (one `/readyz` per identity) answered and no order
+`--exec` gets the lines of both programs, so give `ref_watch.py` none here. It acts on the alert `down` alone: for two minutes no `--health` address (one `/readyz` per identity) answered and no order
 got a verdict, while the chain moved on. A watcher that is cut off itself closes nothing. `offline` is for people: references
 that are up and give no verdict cause it, but so can a single order that cannot be checked.
 
@@ -75,7 +75,9 @@ that are up and give no verdict cause it, but so can a single order that cannot 
 
 Required before use:
 
-1. Run the pair under a service manager that restarts it.
-2. Let `--exec` send the `beat` lines (one a minute) to another host that raises the alarm when they stop. If the watching host
-   dies, nothing on it can say so.
-3. Run `close_intake.py --config gateways.json --check`, and again after each change of the gateways.
+1. Run the pair under a service manager that restarts it, and that ends `ref_watch.py` when `close_intake.py` has ended.
+2. Let `--exec` send the alerts to people. `offline`, `chain` and `health` close nothing and are the only sign that references
+   which are up judge no orders.
+3. Let it send the `beat` lines (one a minute) to another host that raises the alarm when they stop. If the watching host dies,
+   nothing on it can say so.
+4. Run `close_intake.py --config gateways.json --check`, and again after each change of the gateways.
