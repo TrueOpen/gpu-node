@@ -596,6 +596,10 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			}
 			return Observation{}, err
 		}
+		notRun := "" // why the node would not run a free message it refused
+		if result.Code == CodeInsufficientFee && exempt {
+			notRun = b.executionFailure(ctx, req, signed)
+		}
 		switch {
 		case result.Code == CodeOK:
 			if strings.TrimSpace(obs.TxHash) == "" {
@@ -651,11 +655,12 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				}
 			}
 			continue
-		case result.Code == CodeInsufficientFee && exempt && b.executionFails(ctx, req, signed):
+		case notRun != "":
 			// The node would not run the message either: it is behind the chain, or the message is
 			// not due yet or no longer. Paying would not change that, so it is not paid for.
 			if !b.mayWait(req, notDueWaits) {
-				return refuse(obs, result.Log)
+				obs.RejectReason = result.Log + ": " + notRun
+				return refuse(obs, obs.RejectReason)
 			}
 			pause := b.cfg.PollInterval
 			if notDueWaits >= maxNotDuePolls {

@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -579,7 +580,7 @@ func TestATransactionRefusedForItsFeeFreesItsSequence(t *testing.T) {
 			defer node.run()()
 			included(t, outs[1], 5)
 			if c.callerRetries {
-				if r := <-outs[0]; r.err != nil || !r.obs.Rejected {
+				if r := <-outs[0]; r.err != nil || !r.obs.Rejected || c.fails != strings.Contains(r.obs.RejectReason, "not in the reveal window") {
 					t.Errorf("the first Submit = %+v, %v; want the refusal", r.obs, r.err)
 				}
 				return
