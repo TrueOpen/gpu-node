@@ -2,13 +2,14 @@
 """Watches the reference Checkers of a chain and prints one JSON line per alert. Read-only; run it on another host than theirs.
 
   ref_watch.py --rpc http://127.0.0.1:26657 [--health URL ...] [--checker-log FILE] [--exec PROGRAM]
-               [--slow-blocks 400] [--lookback 5200] [--poll 5] [--once]
+               [--slow-blocks 400] [--lookback 5200] [--poll 5] [--down-s 120] [--once]
 
 STATE alerts open once and close once ("open": true / false):
   chain       the node cannot be read, or its height stands still
   offline     orders wait longer than --slow-blocks and no panel finished in that time: no reference answers
   slow        orders wait longer than --slow-blocks, others still finish: behind, or some references are down
   health      a --health URL (cortexd /readyz) does not answer 200
+  down        no --health URL answered 200 for --down-s, while the chain node could be read all that time
   paused      the chain refuses new orders of a model for want of references
 EVENT alerts are counted per poll; what happened while this program was down is not reported:
   unverified  an audited order closed without a verdict; the GPU node was paid unchecked
@@ -18,12 +19,12 @@ EVENT alerts are counted per poll; what happened while this program was down is 
   handover    an order left its panel for the reference group
   disagree    two runs of one order differed on the card (from the log of shared_checker.py, a local file: run
               a second copy with --checker-log on the host of the Checkers)
---exec gets each line on stdin, e.g. a script that posts it to a chat."""
+--exec gets each line on stdin, e.g. a script that posts it to a chat. close_intake.py reads the output through a pipe."""
 import argparse, base64, collections, json, subprocess, sys, time, urllib.request
 
 P = argparse.ArgumentParser(); A = P.add_argument
 A("--rpc", required=True); A("--health", nargs="*", default=[]); A("--checker-log"); A("--exec"); A("--once", action="store_true")
-A("--slow-blocks", type=int, default=400); A("--lookback", type=int, default=5200); A("--poll", type=float, default=5); A("--stall-s", type=float, default=60)
+A("--slow-blocks", type=int, default=400); A("--lookback", type=int, default=5200); A("--poll", type=float, default=5); A("--stall-s", type=float, default=60); A("--down-s", type=float, default=120)
 O = P.parse_args()
 
 
@@ -40,6 +41,7 @@ def hexid(s):
 
 opened, waiting, paused = {}, {}, {}     # alert key -> since; task -> height its material was locked; model -> height
 done, last_finish, last_move, log_at = None, 0, time.time(), None
+all_down = None                          # since when no --health URL answers
 
 
 def say(kind, **more):
@@ -92,7 +94,8 @@ def block(h, live, count):
 
 
 def poll():
-    global done, last_move, log_at
+    global done, last_move, log_at, all_down
+    read = False
     count = collections.defaultdict(list)
     try:
         s = get("/status")["sync_info"]
@@ -111,6 +114,7 @@ def poll():
             for m in paused:
                 state("paused", True, m, model=m)
             say("start", waiting=len(waiting))
+        read = True
     except Exception as e:
         if done is None and O.once:
             raise
@@ -121,12 +125,20 @@ def poll():
         age = done - min(waiting.values(), default=done)
         state("offline", dead, waiting=len(waiting), late=len(late), oldest_blocks=age)
         state("slow", bool(late) and not dead, waiting=len(waiting), late=len(late), oldest_blocks=age)
+    up = 0
     for u in O.health:
         try:
             ok = urllib.request.urlopen(u, timeout=5).status == 200
         except Exception:
             ok = False
+        up += ok
         state("health", not ok, u, url=u)
+    if up or not read or ("chain", "") in opened:    # without the chain it may be this host that is cut off
+        all_down = None
+    elif O.health:
+        all_down = all_down or time.time()
+    if up or all_down:
+        state("down", bool(all_down) and time.time() - all_down >= O.down_s, urls=len(O.health))
     if O.checker_log:
         try:
             with open(O.checker_log) as f:

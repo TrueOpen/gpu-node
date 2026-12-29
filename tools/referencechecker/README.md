@@ -44,3 +44,31 @@ real server and see that the log says `DISAGREE`.
 
 Follows a chain node and prints one JSON line per alert (list: `--help`). Read-only. Run it on another host than the
 Checkers, and a second copy with `--checker-log` on theirs: that log is a local file. `--exec PROGRAM` hands every line to a program on its standard input.
+
+## close_intake.py
+
+Makes every gateway of the operator stop taking new orders when no reference Checker is left, so that no order is taken that
+nobody can check. It only closes. **Opening again is done by hand**, after the references answer again: once the intake is
+closed the waiting orders run out, so a quiet alert does not mean that the references are back.
+
+    set -o pipefail
+    ref_watch.py --rpc URL --health URL URL URL URL | close_intake.py --config gateways.json --exec /opt/refcheck/notify.sh
+
+Run the pair under a service manager that restarts it. `--health` takes one `/readyz` address per identity. The alert `down`
+needs all of them to fail for two minutes while the chain node can be read, so a watcher that lost its own network closes nothing.
+
+    {"rest": "http://127.0.0.1:1317",
+     "gateways": [
+       {"address": "ADDRESS1", "stats": "https://HOST1:PORT/v1/dispatch/stats", "tls_pubkey_hash": "0x...",
+        "close": ["gcloud", "compute", "instances", "add-metadata", "VM", "--project=P", "--zone=Z", "--metadata=trueopen-intake=closed"]},
+       {"address": "ADDRESS2", "stats": "https://HOST2:PORT/v1/dispatch/stats", "tls_pubkey_hash": "0x...",
+        "close": ["ssh", "HOST2", "nexus", "--config", "FILE", "drain", "begin"]}]}
+
+- The first form is for a gateway on a confidential VM, the second for one on an ordinary machine. To open:
+  `trueopen-intake=open`, `drain end`.
+- Closing is confirmed by reading the gateway's own statistics. One open gateway is enough for the API to go on offering the
+  models, so `close_failed` names it and is repeated until it is closed. Send `--exec` to people who can act.
+- All models of a gateway close together. Accepted orders are finished.
+- The first form needs `compute.instances.get` and `compute.instances.setMetadata`. Grant them on the gateway instances, not
+  on the project. They also allow changing the other attributes of those instances, so protect the watching host accordingly.
+- Before use and after each change of the gateways: `close_intake.py --config gateways.json --check`.

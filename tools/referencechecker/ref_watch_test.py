@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as d:
     hook, log, got = d + "/hook", d + "/checker.log", d + "/got"
     open(hook, "w").write(f"#!/bin/sh\ncat >> {got}\n"); os.chmod(hook, 0o700); open(log, "w").write('{"event": "DISAGREE", "request": "old"}\n'); open(got, "w").close()
     p = subprocess.Popen([sys.executable, HERE + "/ref_watch.py", "--rpc", url, "--health", url + "/readyz", "--checker-log", log, "--exec", hook,
-                          "--slow-blocks", "20", "--poll", "0.1", "--stall-s", "3"], stdout=subprocess.DEVNULL)
+                          "--slow-blocks", "20", "--poll", "0.1", "--stall-s", "4", "--down-s", "1"], stdout=subprocess.DEVNULL)
     bad, seen = [], [0]
 
     def expect(name, **want):            # the next lines the hook got hold one that has every wanted field
@@ -63,13 +63,20 @@ with tempfile.TemporaryDirectory() as d:
         expect("intake resumed", alert="paused", open=False)
         ready[0] = 503
         expect("a node is not ready", alert="health", open=True)
+        expect("no node is ready", alert="down", open=True)
         ready[0] = 200
         expect("it is ready again", alert="health", open=False)
+        expect("one is ready", alert="down", open=False)
         open(log, "a").write('{"event": "DISAGREE", "request": "new"}\n')
         expect("two runs differ, old lines are not repeated", alert="disagree", count=1, items=["new"])
         open(log, "w").write('{"event": "DISAGREE", "request": "r"}\n')
         expect("the log was rotated", alert="disagree", count=1, items=["r"])
         expect("the chain stands still", alert="chain", open=True)
+        ready[0] = 503
+        expect("not ready during that", alert="health", open=True)
+        time.sleep(2.5)
+        late = [r for r in map(json.loads, open(got).read().splitlines()[seen[0]:]) if r["alert"] == "down"]
+        print("BAD " if late else "ok  ", "without the chain nothing is called down"); bad.extend(late)
     finally:
         p.kill(); p.wait()
 print("FAILED" if bad else "PASSED"); sys.exit(bool(bad))
