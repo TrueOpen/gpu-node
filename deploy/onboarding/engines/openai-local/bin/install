@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Pulls and digest-verifies the pinned OCI image for the openai-local engine package."""
+from __future__ import annotations
+
+import os
+import pathlib
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import common  # noqa: E402
+
+
+def main() -> int:
+    if len(sys.argv) != 2 or pathlib.Path(sys.argv[1]).resolve() != common.package_root():
+        print("usage: bin/install <engine-dir>", file=sys.stderr)
+        return 3
+    try:
+        cfg = common.load_image_config()
+        runtime, rootless = common.detect_runtime(os.environ, allow_install_root=True)
+    except common.EngineConfigError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 3
+    image_ref = cfg["image"]
+    print(f"openai-local: using {runtime} ({'rootless' if rootless else 'rootful'}) to pull {image_ref}", flush=True)
+    rc = subprocess.run([runtime, "pull", image_ref], stdin=subprocess.DEVNULL).returncode
+    if rc != 0:
+        print(f"error: {runtime} pull failed with exit code {rc}", file=sys.stderr)
+        return 1
+    try:
+        common.verify_pulled_digest(runtime, image_ref)
+    except common.EngineConfigError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    print(f"openai-local: verified digest for {image_ref}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

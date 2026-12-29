@@ -1,0 +1,8 @@
+{
+ "format": 1,
+ "one_card_visible": true,
+ "shm_min_gb": 4,
+ "swap_off": true,
+ "container_runtime": true,
+ "max_concurrency": 1
+}

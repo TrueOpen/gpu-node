@@ -80,6 +80,8 @@ def unit_text(cfg: Dict[str, Any], svc: Dict[str, Any]) -> str:
     codes = " ".join(str(c) for c in svc.get("final_exits", []))
     final = f"RestartPreventExitStatus={codes}\n" if codes else ""
     writable = " ".join(_systemd_quote(p) for p in svc["writable"])
+    run_user = "root" if svc.get("run_as_root_container_wrapper") else cfg["user"]
+    run_group = "root" if svc.get("run_as_root_container_wrapper") else cfg["user"]
     return root_mark(cfg["root"]) + f"""[Unit]
 Description=TrueOpen GPU node ({cfg['instance']}): {svc['name']}
 After=network-online.target {after}
@@ -88,8 +90,8 @@ Requires={prefix}ram.service
 StartLimitIntervalSec=0
 
 [Service]
-User={cfg['user']}
-Group={cfg['user']}
+User={run_user}
+Group={run_group}
 ExecStart={' '.join(_systemd_quote(a) for a in svc['argv'])}
 {env}
 Restart=always
@@ -264,10 +266,12 @@ def supervise(cfg: Dict[str, Any]) -> int:
 
     def spawn(svc: Dict[str, Any]) -> None:
         name = svc["name"]
+        run_uid = 0 if svc.get("run_as_root_container_wrapper") and os.geteuid() == 0 else user.pw_uid
+        run_gid = 0 if svc.get("run_as_root_container_wrapper") and os.geteuid() == 0 else user.pw_gid
         with open(os.path.join(root, "log", name + ".log"), "ab") as log:
             print(f"{time.strftime('%FT%T')} start {name}: {shlex.join(svc['argv'][:3])}", flush=True)
             procs[name] = subprocess.Popen(svc["argv"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=root, start_new_session=True,
-                                           user=user.pw_uid, group=user.pw_gid, extra_groups=[],
+                                           user=run_uid, group=run_gid, extra_groups=[],
                                            env={**BASE_ENV, "HOME": os.path.join(root, "data"), **svc["env"]})
         began[name] = time.time()
 

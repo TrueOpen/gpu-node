@@ -404,13 +404,20 @@ def resolve_plan(cfg: Dict[str, Any], network_path: str = "", packages_dir: str 
     old_eng = cfg["engine_package"]
     if old_eng["sha256"] != pkg["sha256"]:
         changes["engine"] = {"from": f"{old_eng['version']} ({old_eng['sha256'][:12]})", "to": f"{pkg['version']} ({pkg['sha256'][:12]})"}
-    old_reg = cfg["rows"][0]["registry_sha256"]
-    new_reg = rows[0]["registry_sha256"]
+    old_reg = cfg["rows"][0].get("registry_sha256")
+    new_reg = rows[0].get("registry_sha256")
     if old_reg != new_reg:
-        changes["registry"] = {"from": old_reg[:12], "to": new_reg[:12]}
+        changes["registry"] = {"from": (old_reg or "-")[:12], "to": (new_reg or "-")[:12]}
 
-    old_env = cfg["rows"][0]["env_class_id"]
-    new_env = rows[0]["env_class_id"]
+    old_mh = cfg["rows"][0].get("manifest_sha256")
+    new_mh = rows[0].get("manifest_sha256")
+    old_pv = cfg["rows"][0].get("profile_version")
+    new_pv = rows[0].get("profile_version")
+    if old_mh != new_mh or old_pv != new_pv:
+        changes["manifest"] = {"from": f"v{old_pv} ({(old_mh or '-')[:12]})", "to": f"v{new_pv} ({(new_mh or '-')[:12]})"}
+
+    old_env = cfg["rows"][0].get("env_class_id") or ""
+    new_env = rows[0].get("env_class_id") or ""
     env_changed = old_env != new_env
     if env_changed:
         changes["env_class_id"] = {"from": old_env, "to": new_env}
@@ -488,7 +495,7 @@ def _install_staged_weights(items: List[fetch.Item], stage_weights_dir: str, wei
     """Moves staged weights into weights_dir, preserving displaced files in weights.previous."""
     for item in items:
         src = pathlib.Path(stage_weights_dir, item.dest)
-        dst = pathlib.Path(weights_dir, item.dest)
+        dst = pathlib.Path(fetch.assert_no_symlinks(weights_dir, item.dest))
         if dst.is_file():
             backup = pathlib.Path(prev_weights_dir, item.dest)
             if not backup.exists():
@@ -590,7 +597,9 @@ def run_upgrade(
 
     archive = engine.fetch_package(new_cfg)
     target.engine_needs = archive.needs
-    late = [r for r in doctor.check_gpu(target) + doctor.check_memory_disk(target) if r.level == doctor.FAIL]
+    new_cfg["max_concurrency"] = archive.needs.get("max_concurrency", 1)
+    new_cfg["container_runtime"] = bool(archive.needs.get("container_runtime"))
+    late = [r for r in doctor.check_gpu(target) + doctor.check_memory_disk(target) + doctor.check_container_runtime(target) if r.level == doctor.FAIL]
     if late:
         doctor.show(late)
         shutil.rmtree(stage, ignore_errors=True)
@@ -601,10 +610,18 @@ def run_upgrade(
         dest = os.path.join(stage, "bin", name)
         fetch.fetch_or_copy(source, dest, name)
         os.chmod(dest, 0o755)
-    staged_reg = os.path.join(stage, "registry.json")
-    fetch.fetch_or_copy({"url": up.rows[0]["registry_url"], "sha256": up.rows[0]["registry_sha256"]}, staged_reg, "registry.json")
-    entries = json.loads(pathlib.Path(staged_reg).read_text())["models"]
-    weight_items = list(dict.fromkeys(i for r in up.rows for i in packages.weight_items(up.table, r, entries[r["registry_entry"]])))
+    msrc: Optional[Dict[str, str]] = None
+    if up.rows[0]["registry_url"]:
+        staged_reg = os.path.join(stage, "registry.json")
+        fetch.fetch_or_copy({"url": up.rows[0]["registry_url"], "sha256": up.rows[0]["registry_sha256"]}, staged_reg, "registry.json")
+        entries = json.loads(pathlib.Path(staged_reg).read_text())["models"]
+        weight_items = list(dict.fromkeys(i for r in up.rows for i in packages.weight_items(up.table, r, entries[r["registry_entry"]])))
+    else:
+        staged_reg = os.path.join(stage, "manifest.canonical.json")
+        fetch.fetch_or_copy({"url": up.rows[0]["manifest_url"], "sha256": up.rows[0]["manifest_sha256"]}, staged_reg, "manifest.canonical.json")
+        manifest_doc = json.loads(pathlib.Path(staged_reg).read_text())
+        weight_items, msrc = packages.manifest_weight_items(up.table, up.rows[0], manifest_doc)
+        new_cfg["manifest_source"] = msrc
     staged_weights = _stage_weights(weight_items, os.path.join(root, "weights"), os.path.join(stage, "weights"))
 
     pause_file = os.path.join(root, "state", "pause")
@@ -656,11 +673,14 @@ def run_upgrade(
             shutil.copy2(os.path.join(stage, "bin", name), dest + ".new")
             os.chmod(dest + ".new", 0o755)
             os.replace(dest + ".new", dest)
-        reg_dest = os.path.join(root, "registry", "registry.json")
+        reg_name = "registry.json" if up.rows[0]["registry_url"] else "manifest.canonical.json"
+        reg_dest = os.path.join(root, "registry", reg_name)
         shutil.copy2(staged_reg, reg_dest + ".new")
         os.replace(reg_dest + ".new", reg_dest)
         if staged_weights:
             _install_staged_weights(staged_weights, os.path.join(stage, "weights"), os.path.join(root, "weights"), os.path.join(root, "weights.previous"))
+        if msrc is not None:
+            packages.write_hf_ref(os.path.join(root, "weights"), msrc["model_root"], msrc["revision"])
         engine.install(new_cfg, archive, journal)
 
         pin = _existing_tls_pin(root) if connection.tunnelled(up.link) else ""

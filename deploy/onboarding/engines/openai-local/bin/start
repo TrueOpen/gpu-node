@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Runs the openai-local container in the foreground and cleans up on SIGTERM/SIGINT."""
+from __future__ import annotations
+
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import common  # noqa: E402
+
+
+def main() -> int:
+    try:
+        cfg = common.load_image_config()
+        runtime, rootless = common.detect_runtime(os.environ)
+        name = common.container_name(os.environ)
+        listen = os.environ.get("TRUEOPEN_ENGINE_LISTEN", "")
+        args = common.build_run_args(runtime, rootless, cfg, os.environ, listen, name)
+    except common.EngineConfigError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 3
+
+    # Clear any stale container from an earlier crash before starting.
+    common.cleanup_container(runtime, name)
+
+    child = subprocess.Popen(args, stdin=subprocess.DEVNULL)
+
+    def handle_signal(signum: int, _frame: object) -> None:
+        try:
+            subprocess.run([runtime, "stop", "-t", "15", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+        except Exception:
+            pass
+        common.cleanup_container(runtime, name)
+        if child.poll() is None:
+            try:
+                child.terminate()
+                child.wait(timeout=10)
+            except Exception:
+                child.kill()
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+    try:
+        return child.wait()
+    finally:
+        common.cleanup_container(runtime, name)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

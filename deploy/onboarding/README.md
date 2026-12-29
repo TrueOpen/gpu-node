@@ -49,9 +49,9 @@ The installer has no list of models and no code for one. A model package, a JSON
 - Model and engine licences are printed by `doctor` and must be accepted with `--accept-licences` (any licence marked non-commercial is refused).
 - A package in state `testnet`, or a card marked `ask_first`, is refused with the reason. After TrueOpen has confirmed it to you, `--accept-ask-first` goes on.
 - One install is one engine package, one registration file and one environment class; the chain keeps one class per operator address. Multiple nodes on one host (different GPUs and `--root` paths) get distinct systemd unit names derived from the real path of `--root`.
-- `engine.connection` decides the node's configuration, the TLS tunnel, the order of the start and the listeners. Known protocols are in `onboard/connection.py`: `ivc-service` and `mm7-loopback`.
+- `engine.connection` decides the node's configuration, the TLS tunnel, the order of the start and the listeners. Known protocols are in `onboard/connection.py`: `ivc-service`, `mm7-loopback`, and `openai-local` (pure-manifest local OpenAI-compatible engine configured under `model_management.transport: local` with `model_manifest.hf_hub_cache`).
 
-The engine package is described in [engines/README.md](engines/README.md). None is published yet, so today every install stops at the check.
+The engine package contract is described in [engines/README.md](engines/README.md), and the reference container-backed `openai-local` engine package lives under [engines/openai-local/README.md](engines/openai-local/README.md).
 
 ## The public port or outbound relay
 

@@ -26,6 +26,10 @@ REGISTRY = "https://raw.githubusercontent.com/TrueOpen/public-model-registry/mai
 MAX_BYTES = 4 << 20
 _SLUG = re.compile(r"[a-z0-9]+([._-][a-z0-9]+)*")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+# Exact mirror of cortexd internal/modelmanifest/tokenizer.go (hfRepoIDPattern, hfRevisionPattern).
+_HF_REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+_HF_REVISION = re.compile(r"^[0-9a-f]{40}$")
+_SHA256_DIGEST = re.compile(r"^sha256:([0-9a-f]{64})$")
 # What the checker of the registry asks for in every state; without them nothing can be decided.
 _NEEDED = ("id", "label", "lifecycle", "components", "engine", "needs", "variants", "cards", "support", "privacy")
 STATES = ("draft", "testnet", "open", "retired")
@@ -246,6 +250,77 @@ def weight_items(table: Dict[str, Any], row: Dict[str, Any], entry: Dict[str, An
         for extra in c["extra_files"]:
             items.append(fetch.Item(c["repo"], c["revision"], c["path_prefix"] + extra["path"], "extra/" + c["repo"].split("/")[1] + "/" + extra["path"], None, extra["sha256"]))
     return items
+
+
+def hf_snapshot_prefix(repo_id: str, revision: str, repo_type: Optional[str] = None) -> Tuple[str, str]:
+    """Validates HF repo_id/revision identically to cortexd tokenizer.go and returns (hf-hub/models--..., revision)."""
+    if not isinstance(repo_id, str) or not _HF_REPO_ID.fullmatch(repo_id) or ".." in repo_id:
+        raise Refused(f"Unsafe or malformed manifest source.repo_id: {repo_id!r}", f"Unsafe or malformed manifest source.repo_id: {repo_id!r}")
+    if not isinstance(revision, str) or not _HF_REVISION.fullmatch(revision):
+        raise Refused(f"Unsafe or malformed manifest source.revision: {revision!r}", f"Unsafe or malformed manifest source.revision: {revision!r}")
+    if repo_type not in (None, "", "model"):
+        raise Refused(f"Unsupported manifest source.repo_type: {repo_type!r}", f"Unsupported manifest source.repo_type: {repo_type!r}")
+    return "hf-hub/models--" + repo_id.replace("/", "--"), revision
+
+
+def manifest_weight_items(table: Dict[str, Any], row: Dict[str, Any], manifest: Dict[str, Any]) -> Tuple[List[fetch.Item], Dict[str, str]]:
+    """Pure-manifest files laid out in standard HF hub cache structure so cortexd and the engine share one verified snapshot."""
+    if not isinstance(manifest, dict):
+        raise Refused("Manifest must be a JSON object.", "Manifest must be a JSON object.")
+    source = manifest.get("source")
+    if not isinstance(source, dict):
+        raise Refused("Manifest lacks source metadata.", "Manifest lacks source metadata.")
+    repo_id, revision = source.get("repo_id"), source.get("revision")
+    model_root, revision = hf_snapshot_prefix(repo_id, revision, source.get("repo_type"))  # type: ignore[arg-type]
+    files = (manifest.get("artifacts") or {}).get("files") if isinstance(manifest.get("artifacts"), dict) else None
+    if not isinstance(files, list) or not files:
+        raise Refused("Manifest lists no artifacts.files.", "Manifest lists no artifacts.files.")
+    components = table["packages"][row["package"]]["data"]["components"]
+    items: List[fetch.Item] = []
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise Refused("Malformed entry in manifest artifacts.files.", "Malformed entry in manifest artifacts.files.")
+        rel = safe_path(str(entry.get("path") or ""))
+        size = entry.get("size_bytes")
+        if type(size) is not int or size < 0:
+            raise Refused(f"Invalid size_bytes for manifest file {rel!r}.", f"Invalid size_bytes for manifest file {rel!r}.")
+        match = _SHA256_DIGEST.fullmatch(str(entry.get("digest") or ""))
+        if not match:
+            raise Refused(f"Invalid sha256 digest for manifest file {rel!r}.", f"Invalid sha256 digest for manifest file {rel!r}.")
+        owners = [c for c in components if any(fnmatchcase(rel, p) for p in c["registered_files"])]
+        if len(owners) != 1:
+            raise Refused(f"The package names no single source for the manifest file {rel}.", f"The package names no single source for the manifest file {rel}.")
+        c = owners[0]
+        if c["repo"] != repo_id or c["revision"] != revision:
+            raise Refused(f"Component source {c['repo']}@{c['revision']} disagrees with manifest source {repo_id}@{revision}.",
+                          f"Component source {c['repo']}@{c['revision']} disagrees with manifest source {repo_id}@{revision}.")
+        items.append(fetch.Item(repo_id, revision, c["path_prefix"] + rel, f"{model_root}/snapshots/{revision}/{rel}", size, match.group(1)))
+    for c in components:
+        for extra in c["extra_files"]:
+            items.append(fetch.Item(c["repo"], c["revision"], c["path_prefix"] + extra["path"], "extra/" + c["repo"].split("/")[1] + "/" + safe_path(extra["path"]), None, extra["sha256"]))
+    return items, {"model_root": model_root, "revision": revision, "repo_id": repo_id}
+
+
+def write_hf_ref(weights_dir: str, model_root: str, revision: str) -> None:
+    """Writes refs/main -> <revision> inside the HF hub cache while refusing symlinks."""
+    if not _HF_REVISION.fullmatch(revision):
+        raise Refused(f"Invalid revision: {revision!r}", f"Invalid revision: {revision!r}")
+    ref_rel = f"{model_root}/refs/main"
+    ref_path = fetch.assert_no_symlinks(weights_dir, ref_rel)
+    os.makedirs(os.path.dirname(ref_path), exist_ok=True)
+    tmp_path = fetch.assert_no_symlinks(weights_dir, ref_rel + ".tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(revision + "\n")
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    os.replace(tmp_path, ref_path)
 
 
 def registered_card(registry: Dict[str, Any]) -> Tuple[Optional[int], Optional[List[int]]]:

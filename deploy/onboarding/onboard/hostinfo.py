@@ -200,5 +200,27 @@ def has_systemd() -> bool:
     return (ROOT / "run/systemd/system").is_dir()
 
 
+def container_runtime_status() -> Dict[str, Any]:
+    """Read-only check for container runtime (preferring rootless podman/docker) and NVIDIA Container Toolkit / CDI."""
+    cdi = any((ROOT / p).is_file() for p in ("etc/cdi/nvidia.yaml", "var/run/cdi/nvidia.yaml"))
+    has_nvct = bool(shutil.which("nvidia-ctk") or shutil.which("nvidia-container-runtime"))
+    if shutil.which("podman"):
+        rc, out = run(["podman", "--version"], timeout=5)
+        if rc == 0:
+            rc_rl, rl_out = run(["podman", "info", "--format", "{{.Host.Security.Rootless}}"], timeout=10)
+            rootless = os.geteuid() != 0 and (rc_rl != 0 or rl_out.strip().lower() == "true")
+            return {"available": True, "kind": "podman", "rootless": rootless, "nvidia_toolkit": cdi or has_nvct,
+                    "detail": f"{out.strip()} ({'rootless' if rootless else 'rootful'})" + (" (CDI/NVIDIA toolkit present)" if (cdi or has_nvct) else " (NVIDIA CDI/toolkit missing)")}
+    if shutil.which("docker"):
+        rc, out = run(["docker", "info", "--format", "{{json .SecurityOptions}}"], timeout=10)
+        if rc == 0:
+            rootless = "rootless" in out.lower()
+            rc_rt, rt_out = run(["docker", "info", "--format", "{{json .Runtimes}}"], timeout=10)
+            nv = has_nvct or cdi or (rc_rt == 0 and "nvidia" in rt_out.lower())
+            return {"available": True, "kind": "docker", "rootless": rootless, "nvidia_toolkit": nv,
+                    "detail": f"docker ({'rootless' if rootless else 'rootful'})" + (", nvidia runtime present" if nv else ", NVIDIA Container Toolkit missing")}
+    return {"available": False, "kind": "", "rootless": False, "nvidia_toolkit": False, "detail": "neither podman nor docker is available"}
+
+
 def version_tuple(text: str) -> Tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", text)[:3])

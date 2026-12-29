@@ -14,7 +14,7 @@ ok() { if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; bad=1; fi; }
 has() { grep -qF -- "$2" "$1"; }
 chmod 755 "$work"
 python3 "$here/tests/world.py" "$work" & world=$!
-trap 'kill $world ${relay_srv:-} 2>/dev/null; rm -f -- /var/tmp/trueopen-stub-interrupt; rm -rf -- "$disk" /opt/trueopen-e2e-relay /opt/trueopen-e2e-up' EXIT
+trap 'kill $world ${relay_srv:-} 2>/dev/null; rm -f -- /var/tmp/trueopen-stub-interrupt; rm -rf -- "$disk" /opt/trueopen-e2e-relay /opt/trueopen-e2e-up /opt/trueopen-e2e-text' EXIT
 for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.2; done
 export HF_ENDPOINT="http://127.0.0.1:$(cat "$work/port")/weights"
 chain() { printf '%s' "$1" > "$work/chain.tmp" && mv "$work/chain.tmp" "$work/chain.json"; }
@@ -413,6 +413,232 @@ if [ ! -d /run/systemd/system ]; then
 	"$here/node.sh" stop --root "$uroot" --force > /dev/null 2>&1
 	"$here/node.sh" rollback --root "$uroot" --purge-weights --force > /dev/null 2>&1
 fi
+
+echo "== pure-manifest openai-local text model (install, real cortexd, next-steps, manifest-only upgrade)"
+troot=/opt/trueopen-e2e-text
+python3 - "$work" "$(cat "$work/port")" "$here" <<'P'
+import hashlib, json, os, pathlib, struct, sys
+sys.path.insert(0, sys.argv[3] + "/tests")
+import world
+
+work, port, real_selftest = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3] + "/engines/openai-local/bin/selftest"
+base = f"http://127.0.0.1:{port}"
+rev = "017b9c7af6b5689d5dd426a76e0bc077eb5ca20a"
+rev2 = "2222222222222222222222222222222222222222"
+model_hex = "75" * 32
+tok_bytes = b'{"version":"1.0","model":{"type":"BPE"}}'
+w1_bytes = b"W" * 64
+w2_bytes = b"Z" * 64
+
+def write_file(rel, raw):
+    p = work / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(raw)
+
+write_file(f"weights/Acme/Prose-7B-FP8/resolve/{rev}/tokenizer.json", tok_bytes)
+write_file(f"weights/Acme/Prose-7B-FP8/resolve/{rev}/weights.bin", w1_bytes)
+write_file(f"weights/Acme/Prose-7B-FP8/resolve/{rev2}/tokenizer.json", tok_bytes)
+write_file(f"weights/Acme/Prose-7B-FP8/resolve/{rev2}/weights-v2.bin", w2_bytes)
+
+def make_manifest(pv, mrev, wfile, wraw):
+    return json.dumps({
+        "manifest_version": 4,
+        "identity": {"model_id": "0x" + model_hex, "profile_version": pv, "display_name": "Prose 7B FP8"},
+        "source": {"provider": "HUGGINGFACE", "repo_id": "Acme/Prose-7B-FP8", "repo_type": "model", "revision": mrev},
+        "runtime_requirements": {"runtime_class": "CAUSAL_LM_PREFILL_LOGPROBS_V1", "required_top_k": 20},
+        "artifacts": {"files": [
+            {"path": "tokenizer.json", "size_bytes": len(tok_bytes), "digest": "sha256:" + world.sha(tok_bytes)},
+            {"path": wfile, "size_bytes": len(wraw), "digest": "sha256:" + world.sha(wraw)},
+        ]},
+    }, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+m1 = make_manifest(1, rev, "weights.bin", w1_bytes)
+m2 = make_manifest(2, rev2, "weights-v2.bin", w2_bytes)
+write_file("text-manifest-v1.json", m1)
+write_file("text-manifest-v2.json", m2)
+probe_req = b'{"prompt": "The capital of France is"}'
+write_file("text-v1/tests/probe.json", probe_req)
+write_file("text-v2/tests/probe.json", probe_req)
+
+start_stub = """#!/usr/bin/env python3
+import http.server, json, os
+key = open(os.environ["TRUEOPEN_ENGINE_API_KEY_FILE"]).read().strip()
+model = os.environ["TRUEOPEN_ENGINE_SERVED_MODEL"]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def do_GET(self):
+        if self.path == "/health":
+            self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+        elif self.path == "/metrics":
+            b = b"vllm_num_requests_running 0\\n"
+            self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif self.path == "/v1/models":
+            if self.headers.get("Authorization") != f"Bearer {key}":
+                self.send_response(401); self.end_headers(); return
+            b = json.dumps({"data": [{"id": model}]}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        else:
+            self.send_response(404); self.end_headers()
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        if n: self.rfile.read(n)
+        if self.headers.get("Authorization") != f"Bearer {key}":
+            self.send_response(401); self.end_headers(); return
+        ch = {"text": " Paris", "token_ids": [11, 22], "logprobs": {"token_logprobs": [-0.1, -0.2], "top_logprobs": [{"11": -0.1}, {"22": -0.2}]}, "prompt_logprobs": [None, {"1": -1.0}]}
+        b = json.dumps({"choices": [ch]}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+h, p = os.environ["TRUEOPEN_ENGINE_LISTEN"].split(":")
+http.server.HTTPServer((h, int(p)), H).serve_forever()
+"""
+selftest_stub = f"""#!/usr/bin/env python3
+import http.server, json, os, pathlib, subprocess, sys, threading
+key = open(os.environ["TRUEOPEN_ENGINE_API_KEY_FILE"]).read().strip()
+model = os.environ["TRUEOPEN_ENGINE_SERVED_MODEL"]
+open(os.path.join(os.environ["TRUEOPEN_ENGINE_DATA"], "text-selftests"), "a").write(pathlib.Path(os.environ["TRUEOPEN_ENGINE_MANIFEST"]).read_text() + "\\n")
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def do_GET(self):
+        if self.path == "/health":
+            self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+        elif self.path == "/metrics":
+            b = b"vllm_num_requests_running 0\\n"
+            self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif self.path == "/v1/models":
+            b = json.dumps({{"data": [{{"id": model}}]}}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        else:
+            self.send_response(404); self.end_headers()
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        if n: self.rfile.read(n)
+        ch = {{"text": " Paris", "token_ids": [11, 22], "logprobs": {{"token_logprobs": [-0.1, -0.2], "top_logprobs": [{{"11": -0.1}}, {{"22": -0.2}}]}}, "prompt_logprobs": [None, {{"1": -1.0}}]}}
+        b = json.dumps({{"choices": [ch]}}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+h, p = os.environ["TRUEOPEN_ENGINE_AUX_LISTEN"].split(":")
+srv = http.server.ThreadingHTTPServer((h, int(p)), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+ref = os.path.join(os.path.dirname(__file__), "..", "selftest-reference.json")
+env = {{**os.environ, "TRUEOPEN_SELFTEST_ENDPOINT": f"http://{{h}}:{{p}}", "TRUEOPEN_SELFTEST_REFERENCE": ref}}
+rc = subprocess.run([sys.executable, {real_selftest!r}], env=env).returncode
+srv.shutdown(); srv.server_close()
+raise SystemExit(rc)
+"""
+ref_json = json.dumps({"max_abs_logprob_diff": 0.05, "cases": [
+    {"id": "probe-1", "token_ids": [11, 22], "token_logprobs": [-0.1, -0.2]},
+    {"id": "probe-2", "token_ids": [11, 22], "token_logprobs": [-0.1, -0.2]},
+]}).encode()
+eng_tar = world.tar({
+    "bin/install": b"#!/bin/sh\nset -eu\ntouch \"$1/ready\"\n",
+    "bin/start": start_stub.encode(),
+    "bin/selftest": selftest_stub.encode(),
+    "selftest-reference.json": ref_json,
+    "engine.json": json.dumps({"format": 1, "one_card_visible": True, "shm_min_gb": 0, "max_concurrency": 2}).encode(),
+    "version": b"1",
+})
+write_file("text-engine.tar.gz", eng_tar)
+
+base_pkg = json.loads((work / "packages" / "ember-hologram.json").read_text())
+lic = base_pkg["components"][0]["licence"]
+def write_pkg(folder, pv, mrev, mname, mraw):
+    pkg = {
+        "format": 1, "id": "acme-prose-text", "label": "Text, Prose 7B FP8",
+        "lifecycle": {"state": "open"},
+        "components": [{"id": "model", "role": "model", "repo": "Acme/Prose-7B-FP8", "revision": mrev,
+                        "path_prefix": "", "registered_files": ["*"], "extra_files": [], "licence": lic}],
+        "engine": {
+            "name": "openai-local", "publisher": "Acme", "on_withdrawal": "stop_now",
+            "packages": [{"version": "1", "url": base + "/text-engine.tar.gz", "sha256": world.sha(eng_tar),
+                          "published_on": "2026-12-29", "env_class_ids": None, "chain_model_ids": [model_hex], "withdrawn": None}],
+            "connection": {"protocol": "openai-local", "link": "plain_loopback", "credentials": ["api_key"],
+                           "node_data_listener": False, "health": {"path": "/health", "passes": "HTTP 200."}},
+            "licences": [{"covers": "engine", "licence": lic}],
+        },
+        "needs": {"os": "linux", "arch": "x86_64", "driver_min": "570.26", "ram_gb": 1, "disk_gb": 1, "ram_disk_basis": "measured"},
+        "variants": [{"id": "prose-7b-text", "label": "Text, Prose 7B FP8", "profile_kind": "llm_text_v1",
+                      "task_type": "TEXT_GENERATION", "input_media_types": ["text/plain"],
+                      "output_media_type": "text/plain", "max_opening_bytes": 100663296, "limits": {}}],
+        "cards": base_pkg["cards"],
+        "support": [{"card": "pro", "variant": "prose-7b-text", "network": "trueopen-testnet-1", "profile_version": pv,
+                     "chain_model_id": model_hex, "manifest_url": base + "/" + mname, "manifest_sha256": world.sha(mraw),
+                     "registry_url": None, "registry_sha256": None, "registry_entry": None, "env_class_id": None,
+                     "min_price_bid": 10, "cpu_model": None, "registered": True, "calibrated": True,
+                     "cross_host_checked": True, "onboarding": "open", "ask_first_reason": None, "free_vram_mib": 40000}],
+        "safety": {}, "privacy": {"telemetry_env": {"HF_HUB_OFFLINE": "1", "DO_NOT_TRACK": "1"}},
+        "self_test": {"cases": [{"id": "probe-1", "variant": "prose-7b-text",
+                                 "request": {"path": "tests/probe.json", "sha256": world.sha(probe_req)},
+                                 "inputs": [],
+                                 "pass_if": [{"measure": "max_abs_logprob_diff", "op": "le", "value": 0.05}]}]},
+    }
+    p = work / folder / "acme-prose-text.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(pkg))
+
+write_pkg("text-v1/packages", 1, rev, "text-manifest-v1.json", m1)
+write_pkg("text-v2/packages", 2, rev2, "text-manifest-v2.json", m2)
+dom = b"TRUEOPEN_MODEL_MANIFEST_V4"
+mh1 = hashlib.sha256(b"TRUEOPEN_FRAME_V1" + struct.pack(">I", len(dom)) + dom + struct.pack(">Q", len(m1)) + m1).hexdigest()
+mh2 = hashlib.sha256(b"TRUEOPEN_FRAME_V1" + struct.pack(">I", len(dom)) + dom + struct.pack(">Q", len(m2)) + m2).hexdigest()
+(work / "text-mh1").write_text(mh1)
+(work / "text-mh2").write_text(mh2)
+P
+
+tmh1=$(cat "$work/text-mh1")
+tmh2=$(cat "$work/text-mh2")
+chain "{\"manifest\": \"$tmh1\", \"account\": 404, \"service\": \"\", \"bond\": null, \"support\": null, \"env\": {}}"
+"$here/install.sh" --root "$troot" --network "$work/net.json" --packages "$work/text-v1/packages" --operator "$op" --public-host 1.0.0.1 --port-base 18520 --bin-dir "$bin" --accept-licences > "$work/text_install" 2>&1; rc=$?
+ok "openai-local pure-manifest install succeeds" test "$rc" = 0
+[ "$rc" = 0 ] || tail -40 "$work/text_install"
+ok "openai-local writes model_management, preserves model_manifest.cache_dir, omits diffusion, lays out hf-hub" python3 - "$troot" <<'P'
+import json, pathlib, sys
+r = pathlib.Path(sys.argv[1])
+lines = [l for l in (r / "etc" / "cortexd.yaml").read_text().splitlines() if not l.lstrip().startswith("#")]
+c = json.loads("\n".join(lines))
+assert "diffusion" not in c, c
+assert c["model_management"]["transport"] == "local", c["model_management"]
+assert c["model_management"]["max_concurrency"] == 2, c["model_management"]
+assert c["model_management"]["api_key_file"] == str(r / "secrets" / "api_key"), c["model_management"]
+assert c["model_manifest"]["cache_dir"] == str(r / "data" / "manifests"), c["model_manifest"]
+assert c["model_manifest"]["hf_hub_cache"] == str(r / "weights" / "hf-hub"), c["model_manifest"]
+assert (r / "registry" / "manifest.canonical.json").is_file()
+assert not (r / "registry" / "registry.json").exists()
+rev = "017b9c7af6b5689d5dd426a76e0bc077eb5ca20a"
+assert (r / "weights" / "hf-hub" / "models--Acme--Prose-7B-FP8" / "refs" / "main").read_text().strip() == rev
+assert (r / "weights" / "hf-hub" / "models--Acme--Prose-7B-FP8" / "snapshots" / rev / "tokenizer.json").is_file()
+P
+"$here/node.sh" prepare-ram --root "$troot"
+(cd "$troot" && timeout 60 setpriv --reuid trueopen --regid trueopen --clear-groups env HOME="$troot/data" "$troot/bin/cortexd" -config "$troot/etc/cortexd.yaml") > "$work/cortexd_text" 2>&1
+ok "real cortexd accepts openai-local model_management + hf_hub_cache configuration" sh -c "grep -q 'signer loaded key' '$work/cortexd_text' && grep -q 'resolve current service identity' '$work/cortexd_text'"
+[ "$bad" = 0 ] || tail -15 "$work/cortexd_text"
+
+# Verify next-steps writes NO MsgDeclareOperatorEnvClass for pure-manifest text model
+python3 - "$troot" <<'P'
+import json, pathlib, sys, time
+r = pathlib.Path(sys.argv[1])
+cfg = json.loads((r / "state" / "install.json").read_text())
+(r / "state" / "port-test.json").write_text(json.dumps({"what": [cfg["public_host"], cfg["public_port"], cfg["ports"]["keys"]], "at": time.time()}))
+P
+"$here/node.sh" next-steps --root "$troot" --bond 5000 > "$work/text_ns" 2>&1; rc=$?
+ok "openai-local next-steps emits zero MsgDeclareOperatorEnvClass" python3 - "$troot" "$rc" <<'P'
+import json, pathlib, sys
+r, rc = pathlib.Path(sys.argv[1]), int(sys.argv[2])
+assert rc == 0, rc
+tx = json.loads((r / "transactions" / "1-register.json").read_text())
+types = [m["@type"] for m in tx["body"]["messages"]]
+assert "/task.v1.MsgDeclareOperatorEnvClass" not in types, types
+P
+
+# Manifest-only upgrade (v1 -> v2, same engine) detected by check-update and re-runs selftest cleanly
+chain "{\"manifest\": \"$tmh2\"}"
+"$here/node.sh" check-update --root "$troot" --packages "$work/text-v2/packages" --bin-dir "$bin" > "$work/text_chk" 2>&1; rc=$?
+ok "openai-local check-update detects manifest-only change (v1 -> v2)" sh -c "[ $rc = 0 ] && grep -q 'manifest: v1' '$work/text_chk'"
+"$here/node.sh" upgrade --root "$troot" --packages "$work/text-v2/packages" --bin-dir "$bin" --keep-previous > "$work/text_up" 2>&1; rc=$?
+ok "openai-local manifest-only upgrade succeeds, invalidates selftest cache, stages new weight & updates refs/main" sh -c "[ $rc = 0 ] && [ \"\$(wc -l < '$troot/data/engine/text-selftests')\" -eq 2 ] && [ -f '$troot/weights/hf-hub/models--Acme--Prose-7B-FP8/snapshots/2222222222222222222222222222222222222222/weights-v2.bin' ] && [ \"\$(cat '$troot/weights/hf-hub/models--Acme--Prose-7B-FP8/refs/main')\" = 2222222222222222222222222222222222222222 ]"
+[ "$rc" = 0 ] || tail -30 "$work/text_up"
+"$here/node.sh" downgrade --root "$troot" > "$work/text_down" 2>&1; rc=$?
+ok "openai-local downgrade restores v1 manifest and refs/main cleanly" sh -c "[ $rc = 0 ] && grep -q '\"profile_version\":1' '$troot/registry/manifest.canonical.json' && [ \"\$(cat '$troot/weights/hf-hub/models--Acme--Prose-7B-FP8/refs/main')\" = 017b9c7af6b5689d5dd426a76e0bc077eb5ca20a ]"
+[ "$rc" = 0 ] || tail -30 "$work/text_down"
+"$here/node.sh" rollback --root "$troot" --purge-weights --force > /dev/null 2>&1
+
 PATH=$unset_gpu
 echo "work files: $work"
 exit $bad

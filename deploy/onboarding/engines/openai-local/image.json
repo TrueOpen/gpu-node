@@ -1,0 +1,15 @@
+{
+ "format": 1,
+ "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+ "upstream_release": "v0.31.0",
+ "architecture": "linux/amd64",
+ "license": "Apache-2.0",
+ "source_url": "https://github.com/vllm-project/vllm/releases/tag/v0.31.0",
+ "dockerfile_url": "https://github.com/vllm-project/vllm/blob/v0.31.0/docker/Dockerfile",
+ "tool_call_parser": "qwen3_xml",
+ "reasoning_parser": "qwen3",
+ "kv_cache_dtype": "fp8",
+ "max_logprobs": 20,
+ "logprobs_mode": "raw_logprobs",
+ "shm_size": "4g"
+}

@@ -185,9 +185,24 @@ def find_moved(item: Item) -> str:
     return hits[0]
 
 
+def assert_no_symlinks(base: str, rel: str) -> str:
+    """Rejects any symlink component between base and base/rel so downloads never escape the weights root."""
+    cur = pathlib.Path(base)
+    if cur.is_symlink():
+        raise Refused(f"Refusing symlink directory: {cur}", f"Refusing symlink directory: {cur}")
+    for part in rel.split("/"):
+        if part in ("", ".", ".."):
+            raise Refused(f"Unsafe relative path: {rel!r}", f"Unsafe relative path: {rel!r}")
+        cur = cur / part
+        if cur.is_symlink():
+            raise Refused(f"Refusing symlink target path: {cur}", f"Refusing symlink target path: {cur}")
+    return str(cur)
+
+
 def fetch_weights(items: List[Item], folder: str, aside: str = "") -> None:
     for i, item in enumerate(items, 1):
-        dest, label = os.path.join(folder, item.dest), f"[{i}/{len(items)}] {item.dest}"
+        dest = assert_no_symlinks(folder, item.dest)
+        label = f"[{i}/{len(items)}] {item.dest}"
         # Only the first one replaced is the one that worked before.
         old = os.path.join(aside, item.dest) if aside and not os.path.exists(os.path.join(aside, item.dest)) else ""
         try:
@@ -197,7 +212,7 @@ def fetch_weights(items: List[Item], folder: str, aside: str = "") -> None:
 
 
 # What an engine may ask of the machine, in engine.json at the top of its package. All are optional.
-DECLARABLE = {"format": int, "one_card_visible": bool, "shm_min_gb": int, "swap_off": bool}
+DECLARABLE = {"format": int, "one_card_visible": bool, "shm_min_gb": int, "swap_off": bool, "container_runtime": bool, "max_concurrency": int}
 
 
 def read_declaration(raw: Optional[bytes]) -> Dict[str, Any]:
@@ -211,6 +226,8 @@ def read_declaration(raw: Optional[bytes]) -> Dict[str, Any]:
             raise Refused(f"This installer does not know what the engine package asks for (engine.json): {', '.join(unknown) or 'format'}. Update the installer.",
                           f"This installer does not know what the engine package asks for (engine.json): {', '.join(unknown) or 'format'}. Update the installer.")
         if any(type(data[key]) is not DECLARABLE[key] for key in data):
+            raise ValueError
+        if "max_concurrency" in data and data["max_concurrency"] <= 0:
             raise ValueError
     except (ValueError, TypeError, AttributeError):
         raise Refused("engine.json in the engine package is malformed.", "engine.json in the engine package is malformed.") from None

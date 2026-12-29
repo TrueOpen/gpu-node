@@ -39,13 +39,24 @@ def engine_id(root: str) -> str:
 def variables(cfg: Dict[str, Any]) -> Dict[str, str]:
     """What the engine's programs are told. No thread counts: they can change the results, so they are the engine's business."""
     root, rows, ports = cfg["root"], cfg["rows"], cfg["ports"]
-    return {
+    out = {
         **cfg["telemetry_env"],
-        "TRUEOPEN_ENGINE_WEIGHTS": f"{root}/weights", "TRUEOPEN_ENGINE_REGISTRY": f"{root}/registry", "TRUEOPEN_ENGINE_ENTRIES": ",".join(r["registry_entry"] for r in rows),
+        "TRUEOPEN_ENGINE_WEIGHTS": f"{root}/weights", "TRUEOPEN_ENGINE_REGISTRY": f"{root}/registry",
+        "TRUEOPEN_ENGINE_ENTRIES": ",".join(r["registry_entry"] or "" for r in rows),
         "TRUEOPEN_ENGINE_CHAIN_MODEL_IDS": ",".join("0x" + r["chain_model_id"] for r in rows), "TRUEOPEN_ENGINE_LISTEN": f"127.0.0.1:{ports['engine']}",
         "TRUEOPEN_ENGINE_AUX_LISTEN": f"127.0.0.1:{ports['engine_aux']}", "TRUEOPEN_ENGINE_ID": engine_id(root),
         "TRUEOPEN_ENGINE_SECRETS": f"{root}/secrets", "TRUEOPEN_ENGINE_DATA": f"{root}/data/engine", "TRUEOPEN_ENGINE_CHAIN_REST": cfg["net"]["rest_endpoint"],
         "CUDA_VISIBLE_DEVICES": str(cfg["gpu"]), "HOME": f"{root}/data/engine"}
+    msrc = cfg.get("manifest_source")
+    if msrc:
+        out.update({
+            "TRUEOPEN_ENGINE_MANIFEST": f"{root}/registry/manifest.canonical.json",
+            "TRUEOPEN_ENGINE_HF_HUB_CACHE": f"{root}/weights/hf-hub",
+            "TRUEOPEN_ENGINE_MODEL_DIR": f"{root}/weights/{msrc['model_root']}/snapshots/{msrc['revision']}",
+            "TRUEOPEN_ENGINE_SERVED_MODEL": msrc["repo_id"],
+            "TRUEOPEN_ENGINE_API_KEY_FILE": f"{root}/secrets/api_key",
+        })
+    return out
 
 
 def _folders(cfg: Dict[str, Any]) -> Tuple[str, str, str]:
@@ -129,7 +140,8 @@ def _state(cfg: Dict[str, Any]) -> Tuple[str, str]:
     """(file that keeps the result, what the result is valid for)."""
     # The driver belongs to it: another one can compute something else.
     card = [[g["name"], g["driver"]] for g in hostinfo.gpus() if g["index"] == cfg["gpu"]]
-    what = [cfg["engine_package"]["sha256"], cfg["gpu"], [[r["registry_sha256"], r["registry_entry"], r["chain_model_id"]] for r in cfg["rows"]], card]
+    what = [cfg["engine_package"]["sha256"], cfg["gpu"],
+            [[r["registry_sha256"], r["registry_entry"], r.get("manifest_sha256"), r.get("profile_version"), r["chain_model_id"]] for r in cfg["rows"]], card]
     return os.path.join(cfg["root"], "state", "selftest"), hashlib.sha256(json.dumps(what).encode()).hexdigest()
 
 
@@ -153,12 +165,12 @@ def _cases(cfg: Dict[str, Any], maker: Dict[str, Any], user: pwd.struct_passwd) 
     cases = [c for c in (test or {}).get("cases", []) if c["variant"] in names]
     if not cases:
         return []
-    base = maker["base"] or packages.REGISTRY  # the inputs are pinned by hash
+    base = maker["base"] or (cfg["rows"][0]["manifest_url"].rsplit("/", 1)[0] if not cfg["rows"][0].get("registry_url") and cfg["rows"][0].get("manifest_url") else packages.REGISTRY)
     folder = os.path.join(cfg["root"], "data", "selftest")
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
     listing = []
-    entries = {r["model"]: r["registry_entry"] for r in cfg["rows"]}
+    entries = {r["model"]: r["registry_entry"] or r["model"] for r in cfg["rows"]}
     for case in cases:
         files = []
         for pin in [case["request"], *case["inputs"]]:
@@ -200,9 +212,17 @@ def selftest(cfg: Dict[str, Any], maker: Dict[str, Any]) -> bool:
     env = {**BASE_ENV, **variables(cfg)}
     if cases:
         env["TRUEOPEN_ENGINE_SELFTEST"] = os.path.join(cfg["root"], "data", "selftest")
+    run_uid, run_gid = user.pw_uid, user.pw_gid
+    if cfg.get("container_runtime") and os.geteuid() == 0:
+        rt = hostinfo.container_runtime_status()
+        if rt["available"] and not rt["rootless"]:
+            # Route B: rootful Docker fallback runs the narrow wrapper as root while keeping the container itself at trueopen uid/gid.
+            run_uid, run_gid = 0, 0
+            env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(user.pw_uid)
+            env["TRUEOPEN_ENGINE_CONTAINER_GID"] = str(user.pw_gid)
     last = ""
     child = subprocess.Popen([os.path.join(cfg["root"], "engine", "bin", "selftest")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, errors="replace", cwd=cfg["root"],
-                             env=env, user=user.pw_uid, group=user.pw_gid, extra_groups=[])
+                             env=env, user=run_uid, group=run_gid, extra_groups=[])
     try:
         for line in child.stdout or ():
             sys.stdout.write("   " + line)

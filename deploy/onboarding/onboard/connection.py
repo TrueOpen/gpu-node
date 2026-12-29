@@ -10,6 +10,7 @@ from typing import Any, Dict, NamedTuple, Optional
 from .ui import Refused
 
 PLAIN, TUNNEL = "plain_loopback", "mutual_tls_tunnel"
+DIFFUSION, MODEL_MANAGEMENT = "diffusion", "model_management"
 SERVER_NAME, CLIENT_NAME = "engine.trueopen.internal", "node.trueopen.internal"
 # cortexd reads one bundle of an order's files at a time; 72 MiB was enough for openings of 48 MiB.
 MIN_BUNDLE_BYTES = 75497472
@@ -19,12 +20,19 @@ class Protocol(NamedTuple):
     link: str                       # the only one cortexd accepts with this protocol
     listener: Optional[bool]        # must the node have a listener for the engine; None: either way
     credentials: Dict[str, str]     # credential of the package -> cortexd's setting for the file
+    target: str = DIFFUSION         # cortexd top-level config block: "diffusion" or "model_management"
 
 
 PROTOCOLS = {
-    "ivc-service": Protocol(PLAIN, True, {}),
-    "mm7-loopback": Protocol(TUNNEL, None, {"loopback": "mm7_loopback_secret_file", "api_key": "mm7_bearer_token_file"}),
+    "ivc-service": Protocol(PLAIN, True, {}, DIFFUSION),
+    "mm7-loopback": Protocol(TUNNEL, None, {"loopback": "mm7_loopback_secret_file", "api_key": "mm7_bearer_token_file"}, DIFFUSION),
+    "openai-local": Protocol(PLAIN, False, {"api_key": "api_key_file"}, MODEL_MANAGEMENT),
 }
+
+
+def target(connection: Dict[str, Any]) -> str:
+    """Which cortexd config block receives this connection: diffusion or model_management."""
+    return PROTOCOLS[connection["protocol"]].target
 
 
 def check(connection: Dict[str, Any]) -> Dict[str, Any]:
@@ -64,6 +72,23 @@ def node_settings(connection: Dict[str, Any], root: str, ports: Dict[str, int], 
         out.update({"data_listen": f"127.0.0.1:{ports['data']}", "data_public_base_url": f"http://127.0.0.1:{ports['data']}"})
     if connection["protocol"] == "mm7-loopback":
         out.update({"mm7_loopback": True, "mm7_max_opening_bytes": max_opening_bytes, "mm7_max_stage_bundle_bytes": max(MIN_BUNDLE_BYTES, max_opening_bytes * 3 // 2)})
+    for name in connection["credentials"]:
+        out[PROTOCOLS[connection["protocol"]].credentials[name]] = f"{root}/secrets/{name}"
+    return out
+
+
+def model_management_settings(connection: Dict[str, Any], root: str, ports: Dict[str, int], max_concurrency: int = 1) -> Dict[str, Any]:
+    """The cortexd `model_management` block for a local OpenAI-compatible engine."""
+    if type(max_concurrency) is not int or max_concurrency <= 0:
+        raise Refused(f"model_management.max_concurrency must be a positive integer, got {max_concurrency!r}.",
+                      f"model_management.max_concurrency must be a positive integer, got {max_concurrency!r}.")
+    out: Dict[str, Any] = {
+        "transport": "local",
+        "endpoint": f"http://127.0.0.1:{ports['engine']}",
+        "max_concurrency": max_concurrency,
+        "infer_timeout_ms": 300000,
+        "probe_timeout_ms": 5000,
+    }
     for name in connection["credentials"]:
         out[PROTOCOLS[connection["protocol"]].credentials[name]] = f"{root}/secrets/{name}"
     return out

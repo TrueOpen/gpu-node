@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Self-test for the openai-local engine package.
+
+Verifies /health, /v1/models (exact served model id), /metrics (HTTP 200), and
+two deterministic POST /v1/completions calls with prompt_logprobs=20,
+return_tokens_as_token_ids=true, return_token_ids=true, and raw_logprobs.
+
+Exit codes:
+  0: passed and matched packaged selftest-reference.json thresholds
+  1: transient startup or request failure
+  2: served model mismatch, missing required logprob/token fields, or threshold failure
+  3: configuration or container security policy error
+  4: self-consistent but no packaged selftest-reference.json to compare against (fail-closed)
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Dict, List, Tuple
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import common  # noqa: E402
+
+READY_TIMEOUT_S = int(os.environ.get("TRUEOPEN_SELFTEST_TIMEOUT_S", "300"))
+PROBES = (
+    {"id": "probe-1", "prompt": "The capital of France is", "seed": 42, "max_tokens": 8},
+    {"id": "probe-2", "prompt": "1 + 1 =", "seed": 42, "max_tokens": 8},
+)
+
+
+def _http_get(url: str, headers: Dict[str, str] | None = None, timeout: float = 10.0) -> Tuple[int, bytes]:
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.read()
+
+
+def _http_post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str], timeout: float = 60.0) -> Tuple[int, Dict[str, Any]]:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        try:
+            data = json.loads(err.read().decode("utf-8"))
+        except ValueError:
+            data = {"error": str(err)}
+        return err.code, data
+
+
+def run_probes(base_url: str, served_model: str, api_key: str, reference_path: pathlib.Path) -> int:
+    auth = {"Authorization": f"Bearer {api_key}"}
+
+    # 1. /v1/models must advertise exact manifest source.repo_id
+    code, raw = _http_get(f"{base_url}/v1/models", headers=auth)
+    if code != 200:
+        print(f"selftest: GET /v1/models returned HTTP {code}", file=sys.stderr)
+        return 2
+    models_doc = json.loads(raw.decode("utf-8"))
+    advertised = [m.get("id") for m in models_doc.get("data", []) if isinstance(m, dict)]
+    if served_model not in advertised:
+        print(f"selftest: /v1/models advertised {advertised!r}, expected {served_model!r}", file=sys.stderr)
+        return 2
+
+    # 2. /metrics must return HTTP 200 (required by cortexd local capacity probes)
+    m_code, _ = _http_get(f"{base_url}/metrics")
+    if m_code != 200:
+        print(f"selftest: GET /metrics returned HTTP {m_code}", file=sys.stderr)
+        return 2
+
+    # 3. Primary check: POST /v1/completions with prompt_logprobs=20 and token IDs
+    results: List[Dict[str, Any]] = []
+    for probe in PROBES:
+        payload = {
+            "model": served_model,
+            "prompt": probe["prompt"],
+            "max_tokens": probe["max_tokens"],
+            "temperature": 0.0,
+            "seed": probe["seed"],
+            "logprobs": 20,
+            "prompt_logprobs": 20,
+            "return_tokens_as_token_ids": True,
+            "return_token_ids": True,
+        }
+        p_code, doc = _http_post_json(f"{base_url}/v1/completions", payload, auth)
+        if p_code != 200:
+            print(f"selftest: POST /v1/completions ({probe['id']}) returned HTTP {p_code}: {doc}", file=sys.stderr)
+            return 2
+        choices = doc.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            print(f"selftest: missing choices in /v1/completions ({probe['id']})", file=sys.stderr)
+            return 2
+        ch = choices[0]
+        token_ids = ch.get("token_ids")
+        logprobs = ch.get("logprobs")
+        prompt_lp = ch.get("prompt_logprobs")
+        if not isinstance(token_ids, list) or not token_ids:
+            print(f"selftest: missing token_ids in /v1/completions ({probe['id']})", file=sys.stderr)
+            return 2
+        if not isinstance(logprobs, dict) or not logprobs.get("token_logprobs") or not logprobs.get("top_logprobs"):
+            print(f"selftest: missing raw logprobs in /v1/completions ({probe['id']})", file=sys.stderr)
+            return 2
+        if not isinstance(prompt_lp, list) or not any(item is not None for item in prompt_lp):
+            print(f"selftest: missing prompt_logprobs in /v1/completions ({probe['id']})", file=sys.stderr)
+            return 2
+        results.append({
+            "id": probe["id"],
+            "token_ids": token_ids,
+            "token_logprobs": logprobs["token_logprobs"],
+        })
+
+    # 4. Compare against packaged reference baseline; fail-closed (exit 4) when absent
+    if not reference_path.is_file():
+        print("selftest: engine responded cleanly on /health, /v1/models, /metrics, and /v1/completions, "
+              "but no selftest-reference.json is packaged (exit 4, fail-closed).", file=sys.stderr)
+        return 4
+
+    ref = json.loads(reference_path.read_text(encoding="utf-8"))
+    max_diff = float(ref.get("max_abs_logprob_diff", 0.05))
+    by_id = {c["id"]: c for c in ref.get("cases", []) if isinstance(c, dict)}
+    report_cases = []
+    for res in results:
+        want = by_id.get(res["id"])
+        if not want:
+            print(f"selftest: missing reference case {res['id']!r} in selftest-reference.json", file=sys.stderr)
+            return 2
+        if res["token_ids"] != want.get("token_ids"):
+            print(f"selftest: token_ids mismatch on {res['id']}: got {res['token_ids']} want {want.get('token_ids')}", file=sys.stderr)
+            return 2
+        want_lps = want.get("token_logprobs") or []
+        got_lps = res["token_logprobs"]
+        if len(got_lps) != len(want_lps):
+            print(f"selftest: token_logprobs length mismatch on {res['id']}", file=sys.stderr)
+            return 2
+        diffs = [abs(float(a) - float(b)) for a, b in zip(got_lps, want_lps)]
+        worst = max(diffs) if diffs else 0.0
+        mean = sum(diffs) / len(diffs) if diffs else 0.0
+        if worst > max_diff:
+            print(f"selftest: {res['id']} max_abs_logprob_diff={worst:.6f} exceeds {max_diff:.6f}", file=sys.stderr)
+            return 2
+        report_cases.append({"id": res["id"], "measures": {"max_abs_logprob_diff": worst, "mean_abs_logprob_diff": mean}})
+
+    print(json.dumps({"passed": True, "cases": report_cases}))
+    return 0
+
+
+def main() -> int:
+    # Allow direct endpoint verification in unit/offline tests when TRUEOPEN_SELFTEST_ENDPOINT is set.
+    direct = os.environ.get("TRUEOPEN_SELFTEST_ENDPOINT", "").strip()
+    ref_path = pathlib.Path(os.environ.get("TRUEOPEN_SELFTEST_REFERENCE", str(common.package_root() / "selftest-reference.json")))
+    if direct:
+        try:
+            api_key = common.read_api_key(os.environ.get("TRUEOPEN_ENGINE_API_KEY_FILE", ""))
+            served_model = os.environ.get("TRUEOPEN_ENGINE_SERVED_MODEL", "")
+            if not served_model:
+                raise common.EngineConfigError("TRUEOPEN_ENGINE_SERVED_MODEL is unset")
+        except common.EngineConfigError as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 3
+        return run_probes(direct.rstrip("/"), served_model, api_key, ref_path)
+
+    try:
+        cfg = common.load_image_config()
+        runtime, rootless = common.detect_runtime(os.environ)
+        name = common.container_name(os.environ, suffix="selftest")
+        listen = os.environ.get("TRUEOPEN_ENGINE_AUX_LISTEN") or os.environ.get("TRUEOPEN_ENGINE_LISTEN", "")
+        api_key = common.read_api_key(os.environ.get("TRUEOPEN_ENGINE_API_KEY_FILE", ""))
+        served_model = os.environ.get("TRUEOPEN_ENGINE_SERVED_MODEL", "")
+        args = common.build_run_args(runtime, rootless, cfg, os.environ, listen, name)
+    except common.EngineConfigError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 3
+
+    common.cleanup_container(runtime, name)
+    child = subprocess.Popen(args, stdin=subprocess.DEVNULL)
+    base_url = f"http://{listen}"
+    try:
+        deadline = time.monotonic() + READY_TIMEOUT_S
+        ready = False
+        while time.monotonic() < deadline:
+            if child.poll() is not None:
+                print(f"selftest: container exited early with code {child.returncode}", file=sys.stderr)
+                return 2 if child.returncode == 2 else 1
+            try:
+                code, _ = _http_get(f"{base_url}/health", timeout=3.0)
+                if code == 200:
+                    ready = True
+                    break
+            except OSError:
+                pass
+            time.sleep(1.0)
+        if not ready:
+            print(f"selftest: engine did not pass /health within {READY_TIMEOUT_S}s", file=sys.stderr)
+            return 1
+        return run_probes(base_url, served_model, api_key, ref_path)
+    finally:
+        subprocess.run([runtime, "stop", "-t", "10", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        common.cleanup_container(runtime, name)
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
