@@ -505,15 +505,26 @@ func TestGRPCStateReadsFollowTheNodeInUse(t *testing.T) {
 	rpc := startFakeCometRPC(t, nil, 900)
 	client := NewKeeperABCIClient(rpc.server.URL)
 	var conns []*grpc.ClientConn
+	inUse, left, held := 0, context.Background(), 0
+	gone, leave := context.WithCancel(context.Background())
+	defer leave()
+	leaveNow, over := false, make(chan struct{})
+	answer := func(string, uint64, []byte) ([]byte, error) {
+		if leaveNow { // the node is left while the read is out: it gets no answer
+			leave()
+			<-over
+		}
+		return nil, nil
+	}
 	for _, height := range []uint64{100, 200} {
-		opts := append(startFakeSDKGRPC(t, &fakeSDKGRPC{committed: height, answer: func(string, uint64, []byte) ([]byte, error) { return nil, nil }}), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(grpcMaxRecvMsgSize)))
+		opts := append(startFakeSDKGRPC(t, &fakeSDKGRPC{committed: height, answer: answer}), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(grpcMaxRecvMsgSize)))
 		conn, err := grpc.NewClient("passthrough:///bufnet", opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
 		conns = append(conns, conn)
 	}
-	inUse, left, held := 0, context.Background(), 0
+	t.Cleanup(func() { close(over) }) // before the servers stop
 	client.grpcReads = newKeeperGRPCNodes("test", append(conns, nil), func() (int, context.Context, func()) {
 		held++
 		return inUse, left, func() { held-- }
@@ -529,9 +540,7 @@ func TestGRPCStateReadsFollowTheNodeInUse(t *testing.T) {
 	read(100)
 	inUse = 1
 	read(200)
-	gone, leave := context.WithCancel(context.Background())
-	leave()
-	left = gone
+	left, leaveNow = gone, true
 	read(900)
 	inUse, left = 2, context.Background()
 	read(900)
