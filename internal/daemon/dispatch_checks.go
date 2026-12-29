@@ -69,6 +69,9 @@ const (
 	// Builder should not have offered, so this answers an offer routed before
 	// it saw the pause.
 	classChainPaused = ChainPausedReason
+	// classAdmissionCheck: this node has not passed the admission check of the
+	// model and the chain waits for no check order of it.
+	classAdmissionCheck = "admission_check"
 	// classAuditOnly: this node serves anchor audits only and runs no model.
 	classAuditOnly = "audit_only"
 	// classDiffusionNoRequest: an image or video order whose W names no open
@@ -431,6 +434,9 @@ func (d *Dispatcher) checkProfile(ctx context.Context, modelHex string, version 
 	}
 	if err := d.cfg.ChainPause.Refusal(ctx); err != nil {
 		return refuse(reasonNoCapacity, classChainPaused, "%v", err), nil
+	}
+	if err := d.cfg.Admission.Refusal(ctx, modelHex); err != nil {
+		return refuse(reasonNoCapacity, classAdmissionCheck, "%v", err), nil
 	}
 	if d.cfg.AnchorAdmission != nil && profileRequiresAnchorOpening(scope.Profile) {
 		if err := d.cfg.AnchorAdmission.RefusalForTask(taskID); err != nil {

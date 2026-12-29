@@ -81,6 +81,9 @@ type OmissionConfig struct {
 	// DispatcherConfig.Submitter). An empty address means the workload is
 	// inactive: nothing is submitted and no challenge is judged.
 	Submitter func() (txclient.Client, string)
+	// Admission tells when this node was in no roster because it waited for its
+	// admission check. Nil: never.
+	Admission *AdmissionChecks
 	// SweepEvery spaces Run's sweeps; default 2s.
 	SweepEvery time.Duration
 	// RosterGraceBlocks: blocks without any valid roster before
@@ -178,16 +181,13 @@ func (w *OmissionWatcher) leafServes(l *taskv1.HandraiseRootLeafV1, p chainclien
 }
 
 // ObserveDispatchRecorded opens a case for a record this node may have been
-// left out of. Cheap and local: the rest happens in Sweep. Idempotent: a
+// left out of. A ticket this node holds for the task does not settle it: the
+// ticket may be from an attempt that was never recorded, or from another round.
+// asked compares it with the record. Cheap and local: the rest happens in Sweep. Idempotent: a
 // redelivered event finds its case and changes nothing.
 func (w *OmissionWatcher) ObserveDispatchRecorded(ctx context.Context, f DispatchRecordedFact) error {
 	if f.Winner == w.cfg.Operator || !w.builders[f.Builder] {
 		return nil
-	}
-	if local, err := layout.DispatchRecordsForTask(ctx, w.cfg.Store, f.TaskID); err != nil {
-		return builderclient.Retryable(err)
-	} else if len(local) > 0 {
-		return nil // a ticket reached this node in some round: skip the whole task (S8 Q1)
 	}
 	roots, err := w.cfg.Roots.RootsUpTo(ctx, f.Builder, f.Height, w.cfg.RootScan)
 	if err != nil {
@@ -329,6 +329,9 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 	if rec.Winner == w.cfg.Operator {
 		return w.close(ctx, c, layout.OmissionClear, "this node won the order", 0, p)
 	}
+	if rec.Record.GetAdmissionCheck() {
+		return w.close(ctx, c, layout.OmissionClear, "an admission check order follows no draw", 0, p)
+	}
 	prof, err := w.cfg.Chain.TaskProfile(ctx, c.TaskID[:])
 	if errors.Is(err, chainclient.ErrNotFound) {
 		return w.lagging(ctx, c, height, "task profile")
@@ -342,6 +345,13 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 	}
 	if len(cands) == 0 {
 		return w.close(ctx, c, layout.OmissionClear, "no held root with an admitted, free, unexpired leaf for the task's profile", 0, p)
+	}
+	awaited, err := w.cfg.Admission.Awaited(ctx, rec.CandidatePoolSnapshotID, prof.ModelID, prof.ProfileVersion)
+	if err != nil {
+		return err
+	}
+	if awaited {
+		return w.close(ctx, c, layout.OmissionClear, "the admission check kept this node out of the draw", 0, p)
 	}
 	rounds, miss, err := w.rosters.fetch(ctx, c.Builder, c.SessionID, rec, height)
 	if err != nil {
@@ -430,8 +440,15 @@ func (w *OmissionWatcher) candidates(ctx context.Context, c layout.OmissionCase,
 		}
 	}
 	pool = slices.DeleteFunc(pool, func(r HeldRoot) bool { return !serves(r) })
+	asked, err := w.asked(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
 	var out []omissionCandidate
 	for i, rd := range rec.Rounds {
+		if asked[rd.Round] {
+			continue
+		}
 		cand := omissionCandidate{round: rd.Round}
 		digest := [32]byte(rd.HandraiseRootDigest)
 		if r, ok, err := w.cfg.Roots.RootByDigest(ctx, c.Builder, digest); err != nil {
@@ -449,6 +466,38 @@ func (w *OmissionWatcher) candidates(ctx context.Context, c layout.OmissionCase,
 		}
 		if cand.bound != nil || len(cand.newer) > 0 {
 			out = append(out, cand)
+		}
+	}
+	return out, nil
+}
+
+// asked returns the recorded rounds that owe this node no place in their roster
+// because it was asked. That is a round listing an attempt with a ticket this
+// node holds, and, under stakeless admission (pass is set), every round once the
+// record lists this node in any of them. A ticket the record does not list, from
+// an earlier attempt at the order or an abandoned round, excuses no round.
+func (w *OmissionWatcher) asked(ctx context.Context, rec chainclient.DispatchRecordSnapshot) (map[uint32]bool, error) {
+	out := map[uint32]bool{}
+	for _, rd := range rec.Record.GetRounds() {
+		for _, a := range rd.GetAttempts() {
+			if a.GetMember().GetOperatorAddress() != w.cfg.Operator {
+				continue
+			}
+			if rd.GetPass() != 0 {
+				for _, other := range rec.Rounds {
+					out[other.Round] = true
+				}
+				return out, nil
+			}
+			if len(a.GetDispatchTicketHash()) != len(layout.StoredHash{}) {
+				continue
+			}
+			switch _, err := layout.GetDispatchRecord(ctx, w.cfg.Store, layout.StoredHash(a.GetDispatchTicketHash())); {
+			case err == nil:
+				out[rd.GetDispatchRound()] = true
+			case !errors.Is(err, store.ErrNotFound):
+				return nil, err
+			}
 		}
 	}
 	return out, nil
