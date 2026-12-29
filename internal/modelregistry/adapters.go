@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"sync"
@@ -36,6 +37,11 @@ type TxSubmitterOptions struct {
 	FeeGrant string
 	Memo     string
 }
+
+// AlertSupportFeeRefused: the service address cannot pay for the renewal of model support.
+const AlertSupportFeeRefused = "model_support_fee_refused"
+
+var errSupportFeeRefused = errors.New("model support tx refused for its fee")
 
 type TxSupportConfirmerOptions struct {
 	ChainID         string
@@ -69,9 +75,9 @@ type TxSupportConfirmerOptions struct {
 	// means "the workload is not active yet".
 	TxUnavailable func() string
 	// Relay hands the daily confirmation to a Builder that batches it and pays
-	// the fee (IngressAPI SubmitModelSupportConfirmation). It is used only when
-	// this node cannot submit its own transaction, which is every node whose
-	// signer is a file:// keystore. Nil leaves self-submission the only route.
+	// the fee (IngressAPI SubmitModelSupportConfirmation). It is used when this
+	// node cannot submit its own transaction, and when the chain refuses that
+	// transaction for its fee. Nil leaves self-submission the only route.
 	Relay SupportRelay
 	// RelayServiceAddress is the Keeper-confirmed current service address the
 	// relayed confirmation is signed as; empty until the workload activates.
@@ -208,7 +214,20 @@ func (c txSupportConfirmer) ConfirmSupport(ctx context.Context, material Support
 		// The confirmation is one record per (epoch, operator), so that is the
 		// identity the tx is tracked under, not the model it was requested for.
 		taskID := "model-support-daily:" + c.options.OperatorAddress + ":" + strconv.FormatUint(material.EpochIndex, 10)
-		return c.submitAndConfirm(ctx, material, taskID, txclient.MsgBatchConfirmModelSupport, message, digest)
+		id, err := c.submitAndConfirm(ctx, material, taskID, txclient.MsgBatchConfirmModelSupport, message, digest)
+		if !errors.Is(err, errSupportFeeRefused) {
+			return id, err
+		}
+		if c.options.Relay == nil {
+			return "", fmt.Errorf("service address %s: %w; no Builder relay is configured", c.options.ServiceAddress, err)
+		}
+		slog.Error("the service address cannot pay for its model support renewal; handing it to a Builder",
+			"alert", AlertSupportFeeRefused, "service_address", c.options.ServiceAddress, "reason", err)
+		id, relayErr := c.relay(ctx, material, models, nonce, expiryHeight, digest, signature)
+		if relayErr != nil {
+			return "", fmt.Errorf("service address %s: %w; %w", c.options.ServiceAddress, err, relayErr)
+		}
+		return id, nil
 	default:
 		return "", fmt.Errorf("unsupported model support mode %q", material.SupportMode)
 	}
@@ -330,6 +349,9 @@ func (c txSupportConfirmer) submitAndConfirm(ctx context.Context, material Suppo
 		return "", err
 	}
 	confirmationID := SupportConfirmationID(material)
+	if obs.FeeRefused() {
+		return "", fmt.Errorf("%w: %s", errSupportFeeRefused, obs.RejectReason)
+	}
 	if obs.Rejected {
 		return "", fmt.Errorf("model support tx rejected: %s", obs.RejectReason)
 	}

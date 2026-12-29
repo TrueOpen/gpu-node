@@ -141,6 +141,54 @@ func TestTxSupportConfirmerPrefersItsOwnTransaction(t *testing.T) {
 	}
 }
 
+// A service address without funds renews through a Builder; any other refusal is not relayed.
+func TestTxSupportConfirmerRelaysWhenItCannotPay(t *testing.T) {
+	broke := txclient.Observation{Rejected: true, Code: txclient.CodeInsufficientFunds, RejectReason: "spendable balance 0uusdc is smaller than 900uusdc: insufficient funds"}
+	other := txclient.Observation{Rejected: true, Code: 1105, RejectReason: "failed to execute message; message index: 0: insufficient funds"}
+	builderDown := errors.New("every Builder refused")
+	for name, tc := range map[string]struct {
+		obs      txclient.Observation
+		relay    *recordingSupportRelay
+		relays   int
+		wantErrs []string
+	}{
+		"cannot pay":                    {broke, &recordingSupportRelay{}, 1, nil},
+		"cannot pay, no Builder either": {broke, &recordingSupportRelay{err: builderDown}, 1, []string{"trueopen1service", "insufficient funds", "every Builder refused"}},
+		"cannot pay, no relay":          {broke, nil, 0, []string{"trueopen1service", "insufficient funds", "no Builder relay"}},
+		"refused for something else":    {other, &recordingSupportRelay{}, 0, []string{"failed to execute message"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx := &recordingTxClient{obs: tc.obs, obsConfigured: true}
+			signatures := 0
+			options := TxSupportConfirmerOptions{
+				ChainID: "chain-1", OperatorAddress: relayOperator,
+				Signer: signer.DigestSignerFunc(func(context.Context, signer.DigestRequest) ([]byte, error) {
+					signatures++
+					return []byte(strings.Repeat("s", 64)), nil
+				}),
+				ServiceIdentity: func(context.Context) (uint64, uint64, uint64, uint64, error) { return 3, 100, 1, 199, nil },
+				SupportedModels: []string{relayModelA},
+				Workload:        func() (txclient.Client, string) { return tx, "trueopen1service" },
+			}
+			if tc.relay != nil {
+				options.Relay = tc.relay
+			}
+			_, err := NewTxSupportConfirmer(nil, options).ConfirmSupport(context.Background(), dailyMaterial(relayModelA))
+			if (err != nil) != (tc.wantErrs != nil) {
+				t.Fatalf("err = %v", err)
+			}
+			for _, want := range tc.wantErrs {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("err = %v, want %q in it", err, want)
+				}
+			}
+			if tc.relay != nil && len(tc.relay.calls) != tc.relays || len(tx.requests) != 1 || signatures != 1 {
+				t.Fatalf("relay = %+v, %d transactions, %d signatures", tc.relay, len(tx.requests), signatures)
+			}
+		})
+	}
+}
+
 func TestTxSupportConfirmerRelayNeedsAnActiveServiceKey(t *testing.T) {
 	relay := &recordingSupportRelay{}
 	confirmer := relayOnlyConfirmer(relay, signer.DigestSignerFunc(func(context.Context, signer.DigestRequest) ([]byte, error) {
