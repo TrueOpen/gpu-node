@@ -10,6 +10,13 @@ func validPayload(t testing.TB, kind Kind) []byte {
 	t.Helper()
 	hash := strings.Repeat("ab", 32)
 	sig := strings.Repeat("cd", 64)
+	if kind == MsgChallengeDispatchOmission {
+		payload, err := MarshalDispatchMessage(kind, validOmission())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
 	var value any
 	switch kind {
 	case MsgRegisterModelProfile:

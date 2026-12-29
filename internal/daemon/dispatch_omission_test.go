@@ -110,6 +110,7 @@ type omRosters struct {
 	t     *testing.T
 	resp  map[string]*nexusv1.GetDispatchRosterResponse
 	asked []string
+	onAsk func()
 }
 
 func (s *omRosters) GetDispatchRoster(_ context.Context, builder string, req *nexusv1.GetDispatchRosterRequest) (*nexusv1.GetDispatchRosterResponse, error) {
@@ -124,6 +125,9 @@ func (s *omRosters) GetDispatchRoster(_ context.Context, builder string, req *ne
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, builder)
+	if s.onAsk != nil {
+		s.onAsk()
+	}
 	if r, ok := s.resp[builder]; ok {
 		return r, nil
 	}
@@ -144,8 +148,10 @@ type omTx struct {
 	mu     sync.Mutex
 	reqs   []txclient.Request
 	reject string
+	code   uint32
 	first  int // with reject set: how many are refused, 0 for all
 	land   func(txclient.Request)
+	paid   bool // a refusal happens in a block
 	lost   bool // the Tx lands but its result is lost (a crash after broadcast)
 }
 
@@ -161,7 +167,11 @@ func (f *omTx) Submit(_ context.Context, r txclient.Request) (txclient.Observati
 	}
 	f.mu.Unlock()
 	if reject != "" {
-		return txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, RejectReason: reject, Status: txclient.LifecycleRejected}, nil
+		obs := txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, Code: f.code, RejectReason: reject, Status: txclient.LifecycleRejected}
+		if f.paid {
+			obs.IncludedHeight = 1
+		}
+		return obs, nil
 	}
 	if land != nil {
 		land(r)
@@ -419,16 +429,121 @@ func TestIneligibleLeavesNeverChallenge(t *testing.T) {
 	}
 }
 
-func TestNodeThatGotATicketSkipsTheTask(t *testing.T) {
-	x := newOmission(t, omLeaf(2, 250, "m"))
-	rec := layout.DispatchRecord{TicketHash: layout.StoredHash(bytes.Repeat([]byte{0x42}, 32)), TaskID: omTask, TaskHash: layout.StoredHash(bytes.Repeat([]byte{0x43}, 32)),
-		Builder: hrBuilderA, Ticket: []byte("ticket"), SignedOrder: []byte("order")}
+// holdTicket stores a ticket this node refused.
+func (x *omFixture) holdTicket(ticket byte, round uint32) {
+	x.t.Helper()
+	rec := layout.DispatchRecord{TicketHash: layout.StoredHash(bytes.Repeat([]byte{ticket}, 32)), TaskID: omTask, TaskHash: layout.StoredHash(bytes.Repeat([]byte{0x43}, 32)),
+		DispatchRound: round, Builder: hrBuilderA, Ticket: []byte("ticket"), SignedOrder: []byte("order")}
 	if _, _, err := layout.PutDispatchOffer(context.Background(), x.st, rec); err != nil {
-		t.Fatal(err)
+		x.t.Fatal(err)
 	}
+}
+
+// listAttempts gives round i of the record the pass and attempts by operator and ticket.
+func (x *omFixture) listAttempts(pass uint32, rounds ...[]*taskv1.DispatchAttemptV1) {
+	x.chain.record.Record = &taskv1.DispatchRecordState{}
+	for i, attempts := range rounds {
+		x.chain.record.Record.Rounds = append(x.chain.record.Record.Rounds, &taskv1.DispatchRoundV1{DispatchRound: uint32(i), Pass: pass, Attempts: attempts})
+	}
+}
+
+func omAttempt(operator string, ticket byte) []*taskv1.DispatchAttemptV1 {
+	return []*taskv1.DispatchAttemptV1{{DispatchTicketHash: bytes.Repeat([]byte{ticket}, 32), Member: &taskv1.CandidateMemberRefV1{OperatorAddress: operator}}}
+}
+
+// The ticket of an attempt that was not recorded has the round number of the
+// recorded round, as the rounds of an order sent again start from zero.
+func TestTicketOutsideTheRecordDoesNotSettleTheTask(t *testing.T) {
+	for _, round := range []uint32{0, 1} {
+		x := newOmission(t, omLeaf(2, 250, "m"))
+		x.holdTicket(0x42, round)
+		x.listAttempts(0, omAttempt(omHigh, 0x50))
+		x.observe()
+		x.sweepAt(201)
+		if reqs := x.tx.requests(); len(reqs) != 1 || omChallenge(t, reqs[0]).GetDispatchRound() != 0 {
+			t.Fatalf("ticket of round %d: requests = %+v", round, reqs)
+		}
+	}
+}
+
+// An order sent again whose only evidence is a root newer than the round's own.
+func TestTicketOutsideTheRecordWithANewerRoot(t *testing.T) {
+	x := newOmission(t, omLeaf(0, 250, "m"))
+	newer, newerRoot := omRoot(t, 180, 2, omLeaf(2, 250, "m"))
+	x.roots.roots = append([]HeldRoot{newer}, x.roots.roots...)
+	x.holdTicket(0x42, 0)
+	x.listAttempts(0, omAttempt(omHigh, 0x50))
 	x.observe()
-	if _, err := layout.GetOmissionCase(context.Background(), x.st, omTask); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal("a ticket in any round: the whole task is skipped (S8 Q1)")
+	x.sweepAt(201)
+	if reqs := x.tx.requests(); len(reqs) != 1 || !proto.Equal(omChallenge(t, reqs[0]).GetHandraiseRoot(), newerRoot) {
+		t.Fatalf("requests = %+v", reqs)
+	}
+}
+
+func TestNodeAskedInARecordedRoundIsClearForThatRound(t *testing.T) {
+	x := newOmission(t, omLeaf(2, 250, "m"))
+	x.holdTicket(0x42, 0)
+	x.listAttempts(0, omAttempt(hrCortex, 0x42))
+	x.observe()
+	x.sweepAt(201)
+	if c := x.state(); c.State != layout.OmissionClear || len(x.tx.requests()) != 0 || len(x.rosters.askedBuilders()) != 0 {
+		t.Fatalf("case = %+v", c)
+	}
+	// An attempt that names a ticket this node never got settles nothing.
+	y := newOmission(t, omLeaf(2, 250, "m"))
+	y.listAttempts(0, omAttempt(hrCortex, 0x42))
+	y.observe()
+	y.sweepAt(201)
+	if len(y.tx.requests()) != 1 {
+		t.Fatalf("requests = %+v", y.tx.requests())
+	}
+}
+
+// twoRounds records a round 0 that has this node and a round 1 whose roster is second.
+func (x *omFixture) twoRounds(second *taskv1.DispatchRosterV1) {
+	x.t.Helper()
+	first := proto.Clone(x.roster).(*taskv1.DispatchRosterV1)
+	first.Members = slices.Insert(first.Members, 1, &taskv1.DispatchRosterMemberV1{Slot: 4, SlotVersion: 1, OperatorAddress: hrCortex, CandidateWeight: 3})
+	if second == nil {
+		second = first
+	}
+	bound := x.chain.record.Rounds[0].HandraiseRootDigest
+	x.chain.record.Rounds, x.rosters.resp[hrBuilderA].Rounds = nil, nil
+	for i, roster := range []*taskv1.DispatchRosterV1{first, second} {
+		h, err := dispatchwire.RosterHash(dpChainID, roster)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		x.chain.record.Rounds = append(x.chain.record.Rounds, chainclient.DispatchRoundSnapshot{Round: uint32(i), HandraiseRootDigest: bound, RosterHash: h[:]})
+		x.rosters.resp[hrBuilderA].Rounds = append(x.rosters.resp[hrBuilderA].Rounds, &nexusv1.DispatchRosterRoundV1{DispatchRound: uint32(i), Roster: roster, HandraiseRoot: x.bound})
+	}
+}
+
+// Refusing a ticket in round 0 does not settle round 1.
+func TestRoundAfterARefusedTicketIsJudged(t *testing.T) {
+	left := newOmission(t, omLeaf(2, 250, "m"))
+	left.twoRounds(left.roster)
+	kept := newOmission(t, omLeaf(2, 250, "m"))
+	kept.twoRounds(nil)
+	grouped := newOmission(t, omLeaf(2, 250, "m")) // rounds of a pass: the chain owes no second ask
+	grouped.twoRounds(grouped.roster)
+	for _, c := range []struct {
+		name string
+		x    *omFixture
+		pass uint32
+		want int
+	}{{"left out of round 1", left, 0, 1}, {"in the roster of round 1", kept, 0, 0}, {"asked in the pass", grouped, 1, 0}} {
+		c.x.holdTicket(0x42, 0)
+		c.x.listAttempts(c.pass, omAttempt(hrCortex, 0x42), omAttempt(omHigh, 0x50))
+		c.x.observe()
+		c.x.sweepAt(201)
+		reqs := c.x.tx.requests()
+		if len(reqs) != c.want || c.want == 1 && omChallenge(t, reqs[0]).GetDispatchRound() != 1 {
+			t.Fatalf("%s: requests = %+v", c.name, reqs)
+		}
+		if s := c.x.state(); c.want == 0 && s.State != layout.OmissionClear {
+			t.Fatalf("%s: case is %v (%s)", c.name, s.State, s.Reason)
+		}
 	}
 }
 
@@ -515,6 +630,60 @@ func TestRefusedChallengeIsAbandonedButADuplicateIsOurs(t *testing.T) {
 	}
 }
 
+// A challenge that does not land, as from a service address that cannot pay, is sent less and
+// less often, and again at the usual pace at the end of the window. Sweeps skip heights.
+func TestUnsentChallengeBacksOff(t *testing.T) {
+	x := newOmission(t, omLeaf(2, 250, "m"))
+	x.chain.params.ChallengeWindowBlocks = 1_000
+	x.tx.reject, x.tx.code = "spendable balance 0uusdc is smaller than 1250uusdc: insufficient funds", txclient.CodeInsufficientFunds
+	x.observe()
+	const step = 4
+	var sent []uint64
+	for h := uint64(201); h <= 1_210; h += step {
+		before := len(x.tx.requests())
+		x.sweepAt(h)
+		if len(x.tx.requests()) != before {
+			sent = append(sent, h)
+		}
+	}
+	recheck, closing := x.w.cfg.RecheckBlocks, 200+uint64(1_000)-x.w.cfg.ChallengeMarginBlocks
+	last, tail := closing-lastTriesBlocks, 0
+	for i, h := range sent {
+		if h >= last {
+			tail++
+		}
+		if i == 0 {
+			continue
+		}
+		want := sent[i-1] + recheck
+		if sent[i-1] < last {
+			want = min(sent[i-1]+recheck<<min(i-1, 7), last)
+		}
+		if h < want || h >= want+step {
+			t.Fatalf("submissions at %v: number %d, want at %d", sent, i, want)
+		}
+	}
+	if len(sent) > 12 || tail < 2 {
+		t.Fatalf("submissions at %v, %d of them from %d on", sent, tail, last)
+	}
+}
+
+// What a node says that did not take the message is not the chain's answer: it may be behind.
+func TestChallengeTurnedAwayByANodeBehindIsSentAgain(t *testing.T) {
+	x := newOmission(t, omLeaf(2, 250, "m"))
+	x.tx.reject, x.tx.code = "insufficient fee: failed to execute message; message index: 0: DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID: evidence root", txclient.CodeInsufficientFee
+	x.tx.first = 1
+	x.observe()
+	x.sweepAt(201)
+	if c := x.state(); !c.State.Open() || len(x.tx.requests()) != 1 {
+		t.Fatalf("%d challenges, case %+v", len(x.tx.requests()), c)
+	}
+	x.sweepAt(201 + x.w.cfg.RecheckBlocks)
+	if c := x.state(); c.State != layout.OmissionResolved || len(x.tx.requests()) != 2 {
+		t.Fatalf("%d challenges, case %+v", len(x.tx.requests()), c)
+	}
+}
+
 // Some proofs are refused although another root proves the omission.
 func TestNextRootIsTriedAfterARefusedProof(t *testing.T) {
 	const refused = "failed to execute message; message index: 0: DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID: evidence root"
@@ -539,6 +708,22 @@ func TestNextRootIsTriedAfterARefusedProof(t *testing.T) {
 	}
 	if omChallenge(t, reqs[0]).GetHandraiseRoot().GetRootHeight() != 180 || omChallenge(t, reqs[1]).GetHandraiseRoot().GetRootHeight() != 182 {
 		t.Fatal("the bound root comes first, then the newest one")
+	}
+
+	// The same when the chain takes no message without a fee and the proof is judged before it is paid for.
+	v := with(2, good)
+	v.tx.reject, v.tx.code, v.tx.first = refused, txclient.CodeInsufficientFee, 1
+	v.observe()
+	v.sweepAt(201)
+	if c := v.state(); c.State != layout.OmissionResolved || len(v.tx.requests()) != 2 {
+		t.Fatalf("%d challenges, case %+v", len(v.tx.requests()), c)
+	}
+	u := with(8, good)
+	u.tx.reject, u.tx.code = refused, txclient.CodeInsufficientFee
+	u.observe()
+	u.sweepAt(201)
+	if c := u.state(); !c.State.Open() || c.Unsent != 1 || len(u.tx.requests()) != maxRefusedOmissionProofs {
+		t.Fatalf("%d challenges, case %+v", len(u.tx.requests()), c)
 	}
 
 	y := with(8, good)

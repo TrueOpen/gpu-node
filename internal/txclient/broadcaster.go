@@ -41,6 +41,16 @@ var (
 	ErrConfirmationTimeout = errors.New("Keeper confirmation timeout")
 )
 
+// UnansweredError ends a Submit whose broadcast got no answer: the chain may
+// have the transaction or not.
+type UnansweredError struct {
+	TxHash string
+	Err    error
+}
+
+func (e *UnansweredError) Error() string { return e.Err.Error() }
+func (e *UnansweredError) Unwrap() error { return e.Err }
+
 type Signer interface {
 	Address(context.Context, Kind) (string, error)
 	Sign(context.Context, SignRequest) ([]byte, error)
@@ -424,6 +434,9 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				height, _ = b.cfg.Heights.CommittedHeight(ctx)
 			}
 			state, err := b.cfg.RPC.Account(ctx, address)
+			if missing := (*HTTPStatusError)(nil); errors.As(err, &missing) && missing.Status == 404 {
+				err = fmt.Errorf("%w: %w", ErrNoAccount, err)
+			}
 			if err != nil {
 				turn.give()
 				if retryableDependencyError(err) && attempt+1 < b.cfg.MaxAttempts {
@@ -479,12 +492,12 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		timeout = account.unusedTimeout(payloadDigest, sequence, timeout)
 		price := b.gasPrice(ctx, fee.Denom)
 		exemptAt := func(gas uint64) bool {
-			return zeroFee && price != nil && price.Sign() > 0 && gas <= ProtocolFeeExemptMaxGas
+			return zeroFee && price != nil && price.Sign() > 0 && gas <= exemptMaxGas(req.Kind)
 		}
 		if !gasSized && exemptAt(0) {
 			// Not simulated yet: tx.gas_limit may be above the exempt bound, and a fee the signer
 			// cannot pay fails the simulation as well, so that the gas would stay there.
-			gasLimit = min(gasLimit, ProtocolFeeExemptMaxGas)
+			gasLimit = min(gasLimit, exemptMaxGas(req.Kind))
 		}
 		exempt := exemptAt(gasLimit)
 		paid, err := b.feeOrExempt(exempt, fee, gasLimit, feeFloor, price)
@@ -537,6 +550,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			TaskID:          req.TaskID,
 			Kind:            req.Kind,
 			TxHash:          result.TxHash,
+			Code:            result.Code,
 			RejectReason:    result.Log,
 			PayloadDigest:   payloadDigest,
 			AccountSequence: sequence,
@@ -581,8 +595,13 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		if err != nil {
 			if unanswered {
 				account.hold(sequence, timeout)() // it may still land
+				err = &UnansweredError{TxHash: obs.TxHash, Err: err}
 			}
 			return Observation{}, err
+		}
+		notRun := "" // why the node would not run a free message it refused
+		if result.Code == CodeInsufficientFee && exempt {
+			notRun = b.executionFailure(ctx, req, signed)
 		}
 		switch {
 		case result.Code == CodeOK:
@@ -639,17 +658,21 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				}
 			}
 			continue
-		case result.Code == CodeInsufficientFee && exempt && b.executionFails(ctx, signed):
+		case notRun != "":
 			// The node would not run the message either: it is behind the chain, or the message is
 			// not due yet or no longer. Paying would not change that, so it is not paid for.
 			if !b.mayWait(req, notDueWaits) {
-				return refuse(obs, result.Log)
+				obs.RejectReason = result.Log + ": " + notRun
+				return refuse(obs, obs.RejectReason)
 			}
 			pause := b.cfg.PollInterval
 			if notDueWaits >= maxNotDuePolls {
 				pause = b.cfg.FundsWait
 			}
 			notDueWaits++
+			if unsimulated {
+				gasSized = false // simulated again once the message may run
+			}
 			attempt = -1
 			lastRejected = obs
 			sequence = 0

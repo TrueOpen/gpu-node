@@ -104,22 +104,15 @@ func TestKeeperConfirmerUsesNodeLevelModelSupportKeyForBatchRefresh(t *testing.T
 	}
 }
 
-func TestKeeperConfirmerMatchesSessionScopedInferReceipt(t *testing.T) {
-	hash := strings.Repeat("ab", 32)
-	reader := &confirmationReader{task: chainclient.TaskSnapshot{
-		Assignment:   chainclient.AssignmentSnapshot{SessionID: "session-1", TaskID: hash, SelectedWorker: "trueopen1worker"},
-		InferReceipt: chainclient.InferReceiptSnapshot{OutputHash: keeperHash(t, hash)},
-	}}
+// The chain may have recorded the receipt as refused, so the inclusion is all that
+// is waited for and no task is read.
+func TestKeeperConfirmerTakesTheInclusionOfAnInferReceipt(t *testing.T) {
+	reader := &confirmationReader{}
 	confirmed, err := NewKeeperConfirmer(reader).Confirm(context.Background(),
-		Request{TaskID: hash, SessionID: "session-1", Kind: MsgSubmitInferReceipt, Payload: validPayload(t, MsgSubmitInferReceipt)},
+		Request{TaskID: strings.Repeat("ab", 32), SessionID: "session-1", Kind: MsgSubmitInferReceipt, Payload: validPayload(t, MsgSubmitInferReceipt)},
 		InclusionResult{Code: CodeOK, Height: 42})
-	if err != nil || !confirmed {
-		t.Fatalf("Confirm() = %v, %v", confirmed, err)
-	}
-	// The frozen receipt carries no session_id, so the session must come from the
-	// request envelope rather than the message body.
-	if reader.taskSession != "session-1" || reader.taskID != hash {
-		t.Fatalf("Task query = %q/%q", reader.taskSession, reader.taskID)
+	if err != nil || !confirmed || reader.taskID != "" {
+		t.Fatalf("Confirm() = %v, %v, task read %q", confirmed, err, reader.taskID)
 	}
 }
 

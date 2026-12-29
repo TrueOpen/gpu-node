@@ -23,6 +23,7 @@ import (
 const (
 	AlertDispatchFalseNotice    = "dispatch_false_reject_notice"
 	AlertDispatchClaimRefused   = "dispatch_compensation_claim_refused"
+	AlertDispatchClaimFailed    = "dispatch_compensation_claim_failed"
 	AlertDispatchClaimMissed    = "dispatch_compensation_window_missed"
 	AlertDispatchClaimDismissed = "dispatch_compensation_dismissed"
 
@@ -100,6 +101,13 @@ func (d *Dispatcher) settleDeadline(ctx context.Context, rec layout.DispatchReco
 	default:
 		return builderclient.Retryable(fmt.Errorf("query dispatch record: %w", err))
 	}
+	check, err := d.cfg.Admission.awaitedTicket(ctx, rec)
+	if err != nil {
+		return err
+	}
+	if check {
+		return d.release(ctx, rec, layout.DispatchNotClaimable, why+"; it was an admission check order, which owes nothing before its record")
+	}
 	// wire b30fba8: the claim window is the Session's frozen policy, and a
 	// claim needs the retained Session; a CLOSED one admits a claim only for
 	// max(order earliest_submit_height, ticket bound_change_height) below
@@ -129,14 +137,23 @@ func (d *Dispatcher) settleDeadline(ctx context.Context, rec layout.DispatchReco
 // orderAnchor is max(order earliest_submit_height, ticket
 // bound_change_height) from the ticket and order this node stored.
 func orderAnchor(rec layout.DispatchRecord) (uint64, error) {
-	t, so := &taskv1.DispatchTicketV1{}, &taskv1.SignedOrderV2{}
-	if err := proto.Unmarshal(rec.Ticket, t); err != nil {
-		return 0, fmt.Errorf("stored ticket %s: %w", rec.TicketHash, err)
+	t, err := storedTicket(rec)
+	if err != nil {
+		return 0, err
 	}
+	so := &taskv1.SignedOrderV2{}
 	if err := proto.Unmarshal(rec.SignedOrder, so); err != nil {
 		return 0, fmt.Errorf("stored order of ticket %s: %w", rec.TicketHash, err)
 	}
 	return max(so.GetOrder().GetEarliestSubmitHeight(), t.GetBoundChangeHeight()), nil
+}
+
+func storedTicket(rec layout.DispatchRecord) (*taskv1.DispatchTicketV1, error) {
+	t := &taskv1.DispatchTicketV1{}
+	if err := proto.Unmarshal(rec.Ticket, t); err != nil {
+		return nil, fmt.Errorf("stored ticket %s: %w", rec.TicketHash, err)
+	}
+	return t, nil
 }
 
 // conflictGrace handles a ticket the record names as winner but that cannot
@@ -269,13 +286,26 @@ func (d *Dispatcher) SweepClaims(ctx context.Context) error {
 	return joinDispatchErrs(errs)
 }
 
+// A claim that does not land is sent again after a wait that doubles up to 2^claimWaitDoublings
+// times the first, and at most maxClaimAttempts times: at the defaults the waits are 5, 10, ...,
+// 640 blocks, so a 7,200-block window sees 18 attempts.
+const (
+	claimWaitDoublings = 7
+	maxClaimAttempts   = 20
+)
+
+// claimRetryWait is the wait after the given number of attempts.
+func claimRetryWait(first uint64, attempts uint32) uint64 {
+	return first << min(max(attempts, 1)-1, claimWaitDoublings)
+}
+
 func (d *Dispatcher) advanceClaim(ctx context.Context, rec layout.DispatchRecord, height uint64) error {
 	if rec.ClaimAttemptHeight != 0 {
 		// An earlier submission may have landed though its outcome was lost.
 		if landed, err := d.syncClaim(ctx, rec); err != nil || landed {
 			return err
 		}
-		if height < hrAddSat(rec.ClaimAttemptHeight, d.cfg.ClaimRetryBlocks) {
+		if height < hrAddSat(rec.ClaimAttemptHeight, claimRetryWait(d.cfg.ClaimRetryBlocks, rec.ClaimAttempts)) {
 			return nil
 		}
 	}
@@ -284,6 +314,13 @@ func (d *Dispatcher) advanceClaim(ctx context.Context, rec layout.DispatchRecord
 		d.cfg.Logger.Error("compensation claim window missed", "alert", AlertDispatchClaimMissed, "ticket", rec.TicketHash.String())
 		_, _, err := d.updateLocked(ctx, rec.TicketHash, onlyClaimable(func(r *layout.DispatchRecord) {
 			r.State, r.StateReason = layout.DispatchNotClaimable, fmt.Sprintf("claim window closed at %d before a claim landed", rec.ClaimWindowCloseHeight)
+		}))
+		return err
+	}
+	if rec.ClaimAttempts >= maxClaimAttempts {
+		d.cfg.Logger.Error("compensation claim given up", "alert", AlertDispatchClaimMissed, "ticket", rec.TicketHash.String(), "attempts", rec.ClaimAttempts)
+		_, _, err := d.updateLocked(ctx, rec.TicketHash, onlyClaimable(func(r *layout.DispatchRecord) {
+			r.State, r.StateReason = layout.DispatchNotClaimable, fmt.Sprintf("no claim landed in %d attempts", rec.ClaimAttempts)
 		}))
 		return err
 	}
@@ -302,7 +339,7 @@ func (d *Dispatcher) advanceClaim(ctx context.Context, rec layout.DispatchRecord
 		}
 		return nil
 	}
-	if _, moved, err := d.updateLocked(ctx, rec.TicketHash, onlyClaimable(func(r *layout.DispatchRecord) { r.ClaimAttemptHeight = height })); err != nil || moved {
+	if _, moved, err := d.updateLocked(ctx, rec.TicketHash, onlyClaimable(func(r *layout.DispatchRecord) { r.ClaimAttemptHeight, r.ClaimAttempts = height, r.ClaimAttempts+1 })); err != nil || moved {
 		return err
 	}
 	obs, err := d.submitClaim(ctx, rec, tx, addr)
@@ -310,8 +347,13 @@ func (d *Dispatcher) advanceClaim(ctx context.Context, rec layout.DispatchRecord
 		return builderclient.Retryable(fmt.Errorf("submit claim: %w", err))
 	}
 	if obs.Rejected {
-		if !claimRefused(obs.RejectReason) {
-			d.cfg.Logger.Warn("compensation claim not accepted; retrying", "ticket", rec.TicketHash.String(), "reason", obs.RejectReason)
+		// A node that would not take the message may be behind the chain, so only an executed
+		// claim is a final answer.
+		if obs.Code == txclient.CodeInsufficientFee || !claimRefused(obs.RejectReason) {
+			attempts := rec.ClaimAttempts + 1
+			d.cfg.Logger.Error("compensation claim not accepted", "alert", AlertDispatchClaimFailed, "ticket", rec.TicketHash.String(),
+				"service_address", addr, "attempt", attempts, "of", maxClaimAttempts,
+				"next_at_height", hrAddSat(height, claimRetryWait(d.cfg.ClaimRetryBlocks, attempts)), "window_closes", rec.ClaimWindowCloseHeight, "reason", obs.RejectReason)
 			return nil
 		}
 		d.cfg.Logger.Error("chain refused the compensation claim", "alert", AlertDispatchClaimRefused, "ticket", rec.TicketHash.String(), "reason", obs.RejectReason)
@@ -351,7 +393,7 @@ func (d *Dispatcher) submitClaim(ctx context.Context, rec layout.DispatchRecord,
 	}
 	return tx.Submit(ctx, txclient.Request{
 		TaskID: hex.EncodeToString(rec.TaskID[:]), SessionID: hex.EncodeToString(rec.SessionID[:]),
-		Kind: txclient.MsgClaimDispatchCompensation, Payload: payload, DeadlineHeight: rec.ClaimWindowCloseHeight,
+		Kind: txclient.MsgClaimDispatchCompensation, Payload: payload, DeadlineHeight: rec.ClaimWindowCloseHeight, CallerRetries: true,
 		MaterialDigest: codec.HashWithDomain("TRUEOPEN_DISPATCH_COMPENSATION_CLAIM_V1", rec.TicketHash[:]),
 	})
 }
@@ -361,7 +403,7 @@ func (d *Dispatcher) submitClaim(ctx context.Context, rec layout.DispatchRecord,
 //
 // The chain renders the reject code by its enum name
 // (DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE: ...), so the match is on the code's
-// suffix: I4 saw a Worker refused NOT_CLAIMABLE resubmit its claim every ClaimRetryBlocks, which
+// suffix: I4 saw a Worker refused NOT_CLAIMABLE resubmit its claim, which
 // would go on, paying gas each time, until the 7,200-block claim window closed.
 func claimRefused(reason string) bool {
 	return strings.Contains(reason, "COMPENSATION_NOT_CLAIMABLE") || strings.Contains(reason, "COMPENSATION_RECORD_PRUNED")

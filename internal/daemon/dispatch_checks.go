@@ -23,6 +23,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/modelservice"
 	"github.com/TrueOpen/cortex/internal/nodewire"
 	"github.com/TrueOpen/cortex/internal/store/layout"
+	"github.com/TrueOpen/cortex/internal/v1verify"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
 
@@ -68,6 +69,9 @@ const (
 	// Builder should not have offered, so this answers an offer routed before
 	// it saw the pause.
 	classChainPaused = ChainPausedReason
+	// classAdmissionCheck: this node has not passed the admission check of the
+	// model and the chain waits for no check order of it.
+	classAdmissionCheck = "admission_check"
 	// classAuditOnly: this node serves anchor audits only and runs no model.
 	classAuditOnly = "audit_only"
 	// classDiffusionNoRequest: an image or video order whose W names no open
@@ -76,6 +80,10 @@ const (
 	// classInlineInputMismatch: DispatchOfferV1 carries non-empty inline_input
 	// whose size or SHA-256 digest does not match the ticket and signed order.
 	classInlineInputMismatch = "inline_input_hash_mismatch"
+
+	// classMediaInput: a text order whose messages carry an image, audio or a
+	// file. No verifier can recompute it (v1verify.ErrMediaInputUnsupported).
+	classMediaInput = "media_input_unsupported"
 )
 
 // AuditOnlyReason is why an audit-only node offers nothing and takes no order.
@@ -91,6 +99,17 @@ type verdict struct {
 
 func refuse(reason taskv1.DispatchRejectReasonV1, class, format string, args ...any) *verdict {
 	return &verdict{reason: reason, class: class, detail: fmt.Sprintf(format, args...)}
+}
+
+// mediaInputRefusal refuses a text order whose input is not text only, before a
+// slot or the engine is used; nil when it is.
+func mediaInputRefusal(input []byte) *verdict {
+	if !v1verify.HasMediaInput(input) {
+		return nil
+	}
+	v := refuse(reasonInvalid, classMediaInput, "the order input has content that is not text; this node serves text orders with text input only")
+	v.builderSide = true
+	return v
 }
 
 // prechecks runs CD §5.1 checks 2, 2a, 3, 4, 6 and 7 in that order, every
@@ -279,10 +298,16 @@ func (d *Dispatcher) checkNode(ctx context.Context, o *taskv1.TaskOrderV3, scope
 	// figure can only be lower than the chain's, barring a slash in between.
 	// The slash leg of the task liability is taken from active_bond, the
 	// larger figure, so the liability the chain asks once the top-up is in
-	// force is covered too.
+	// force is covered too. When the chain reports the bond it counts, that
+	// one is the base: the part a top-up adds to the available bond is never
+	// below what it adds to the liability.
 	active := bond.ActiveBond.Uint64()
 	effective := bond.EffectiveBond(height, scope.EpochLengthBlocks)
 	available := bond.AvailableBond(height, scope.EpochLengthBlocks)
+	slashBase := active
+	if bond.Admission != nil {
+		slashBase = effective
+	}
 	if stake := scope.Profile.Profile.MinStake.Uint64(); available < stake {
 		return bond, refuse(reasonNoCapacity, classWinnerIneligible, "available bond %d is below min_stake %d", available, stake), nil
 	}
@@ -291,7 +316,7 @@ func (d *Dispatcher) checkNode(ctx context.Context, o *taskv1.TaskOrderV3, scope
 		return bond, nil, builderclient.Retryable(fmt.Errorf("liability params: %w", err))
 	}
 	need, err := requiredTaskLiability(o.GetGenerationParams().GetMaxOutputTokens(), o.GetPriceBid().GetAtomicUnits(),
-		scope.Profile.Profile.PricingProfile.VerifyRatioBPS, active, lp)
+		scope.Profile.Profile.PricingProfile.VerifyRatioBPS, slashBase, lp)
 	if err != nil {
 		return bond, refuse(reasonInvalid, classOrderInvalid, "task liability: %v", err), nil
 	}
@@ -409,6 +434,9 @@ func (d *Dispatcher) checkProfile(ctx context.Context, modelHex string, version 
 	}
 	if err := d.cfg.ChainPause.Refusal(ctx); err != nil {
 		return refuse(reasonNoCapacity, classChainPaused, "%v", err), nil
+	}
+	if err := d.cfg.Admission.Refusal(ctx, modelHex); err != nil {
+		return refuse(reasonNoCapacity, classAdmissionCheck, "%v", err), nil
 	}
 	if d.cfg.AnchorAdmission != nil && profileRequiresAnchorOpening(scope.Profile) {
 		if err := d.cfg.AnchorAdmission.RefusalForTask(taskID); err != nil {

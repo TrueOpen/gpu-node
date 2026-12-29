@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -174,16 +176,48 @@ type failingSimulationRPC struct {
 
 func (r *failingSimulationRPC) Simulate(context.Context, []byte) (uint64, error) {
 	if r.simulated++; r.simulated <= r.first {
-		return 0, errors.New("failed to execute message; message index: 0: not in the reveal window")
+		return 0, &HTTPStatusError{Status: http.StatusInternalServerError, Message: "failed to execute message; message index: 0: not in the reveal window"}
 	}
 	return r.used, nil
+}
+
+// The answers of a node's /simulate, read by the client that production uses.
+func TestExecutionFailsReadsTheNodesAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"the message failed", 500, `{"code":2, "message":"failed to execute message; message index: 0: not in the reveal window [x/task/keeper/panel.go:10] with gas used: '71234'", "details":[]}`, true},
+		{"refused before the message", 500, `{"code":2, "message":"account sequence mismatch, expected 8, got 7: incorrect account sequence with gas used: '30000'", "details":[]}`, false},
+		{"a proxy's error", 502, "<html>Bad Gateway</html>", false},
+		{"it runs", 200, `{"gas_info":{"gas_wanted":"0","gas_used":"71234"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/cosmos/tx/v1beta1/simulate" {
+					t.Errorf("path %s", r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer node.Close()
+			b := NewBroadcaster(BroadcasterConfig{RPC: NewCosmosHTTPClient(CosmosHTTPConfig{Endpoint: node.URL})})
+			if got := b.executionFailure(context.Background(), Request{}, []byte("signed-tx")) != ""; got != tc.want {
+				t.Fatalf("executionFailure = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 // A zero-fee protocol message the node would not run yet is tried again without a fee first.
 func TestZeroFeeMessageNotDueYetIsNotPaidFor(t *testing.T) {
 	signer := &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}
 	refusal := BroadcastResult{Code: CodeInsufficientFee, Log: "insufficient fee"}
-	rpc := &failingSimulationRPC{first: 3, pricedRPC: &pricedRPC{price: big.NewRat(1, 200), known: true,
+	// Two refused attempts, each simulated for its gas and again after the refusal.
+	rpc := &failingSimulationRPC{first: 4, pricedRPC: &pricedRPC{price: big.NewRat(1, 200), known: true,
 		simulatingRPC: &simulatingRPC{used: 150_000, scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
 			results: []BroadcastResult{refusal, refusal, {Code: CodeOK, TxHash: "0xfree"}}}}}}
 	b := NewBroadcaster(BroadcasterConfig{ChainID: "trueopen-devnet-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000,
@@ -191,6 +225,10 @@ func TestZeroFeeMessageNotDueYetIsNotPaidFor(t *testing.T) {
 	obs, err := b.Submit(context.Background(), feeRequest(t, MsgSubmitVerifyResult, 1_000_000))
 	if err != nil || obs.Rejected || obs.Fee.Amount != 0 || len(rpc.broadcasts) != 3 {
 		t.Fatalf("Submit = %+v, %v after %d broadcasts; want the third, free", obs, err, len(rpc.broadcasts))
+	}
+	// The gas is the simulated one, not tx.gas_limit, once the message may run.
+	if last := signer.requests[len(signer.requests)-1]; last.GasLimit == 400_000 || last.GasLimit < 150_000 {
+		t.Fatalf("gas limit %d, want the simulated 150000 with its margin", last.GasLimit)
 	}
 }
 

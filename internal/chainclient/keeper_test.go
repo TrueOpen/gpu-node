@@ -411,6 +411,35 @@ func TestKeeperABCIClientReadsNodeV1ServiceBond(t *testing.T) {
 	}
 }
 
+// The reported admission is read with the bond, and an amount that is not a
+// canonical uint64 fails the read: the row alone could tell another amount.
+func TestKeeperABCIClientReadsServiceBondAdmission(t *testing.T) {
+	for _, c := range []struct {
+		effective, available string
+		ok                   bool
+	}{{"1200", "0", true}, {"18446744073709551615", "7", true}, {"", "1", false}, {"1", "", false}, {"01", "1", false}, {"1", "18446744073709551616", false}, {"1", "2", false}} {
+		server := newABCITestServer(t, func(_ string, _ string, _ []byte) (proto.Message, uint32, string) {
+			return &hubv1.QueryServiceBondResponse{
+				Bond: &hubv1.ServiceBondState{OperatorAddress: "trueopen1operator", ActiveBond: 1_000, BondVersion: 1,
+					Status: hubv1.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE},
+				Admission: &hubv1.ServiceBondAdmissionV1{EffectiveBond: &sharedv1.Amount{AtomicUnits: c.effective},
+					AvailableBond: &sharedv1.Amount{AtomicUnits: c.available}},
+			}, 0, ""
+		})
+		bond, err := NewKeeperABCIClient(server.URL).ServiceBond(context.Background(), "trueopen1operator")
+		server.Close()
+		if (err == nil) != c.ok {
+			t.Fatalf("%q/%q: err = %v", c.effective, c.available, err)
+		}
+		if !c.ok {
+			continue
+		}
+		if e, a := strconv.FormatUint(bond.EffectiveBond(1, 1), 10), strconv.FormatUint(bond.AvailableBond(1, 1), 10); e != c.effective || a != c.available || bond.ActiveBond != 1_000 {
+			t.Fatalf("effective %s available %s (%#v), want %s and %s", e, a, bond, c.effective, c.available)
+		}
+	}
+}
+
 func TestKeeperABCIClientAcceptsPostSlashReservedLiabilityAboveActiveBond(t *testing.T) {
 	server := newABCITestServer(t, func(_ string, _ string, _ []byte) (proto.Message, uint32, string) {
 		return &nodeServiceBondResponse{Bond: nodeServiceBondState{

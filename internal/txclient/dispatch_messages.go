@@ -20,6 +20,7 @@ import (
 const (
 	MsgClaimDispatchCompensation       Kind = "/task.v1.MsgClaimDispatchCompensation"
 	MsgChallengeDispatchOmission       Kind = "/task.v1.MsgChallengeDispatchOmission"
+	MsgChallengeDispatchDraw           Kind = "/task.v1.MsgChallengeDispatchDraw"
 	MsgReportDispatchRosterUnavailable Kind = "/task.v1.MsgReportDispatchRosterUnavailable"
 	// MsgSubmitSignedMaterialReceipt is the Worker's V1 material self-rescue
 	// (C4): it carries the Task Builder's signed receipt unchanged.
@@ -32,6 +33,7 @@ const (
 var dispatchKinds = map[Kind]func() proto.Message{
 	MsgClaimDispatchCompensation:       func() proto.Message { return &taskv1.MsgClaimDispatchCompensation{} },
 	MsgChallengeDispatchOmission:       func() proto.Message { return &taskv1.MsgChallengeDispatchOmission{} },
+	MsgChallengeDispatchDraw:           func() proto.Message { return &taskv1.MsgChallengeDispatchDraw{} },
 	MsgReportDispatchRosterUnavailable: func() proto.Message { return &taskv1.MsgReportDispatchRosterUnavailable{} },
 	MsgSubmitSignedMaterialReceipt:     func() proto.Message { return &taskv1.MsgSubmitSignedMaterialReceipt{} },
 	MsgRegisterAuditMaterial:           func() proto.Message { return &taskv1.MsgRegisterAuditMaterial{} },
@@ -85,6 +87,14 @@ func validateDispatchMessage(kind Kind, msg proto.Message) error {
 			return fmt.Errorf("omission challenge of round %d needs first_round_roster (KC §10.17)", m.GetDispatchRound())
 		}
 		return nil
+	case *taskv1.MsgChallengeDispatchDraw:
+		switch {
+		case len(m.GetTaskId()) != 32 || m.GetChallengerAddress() == "" || m.GetRoster() == nil:
+			return fmt.Errorf("draw challenge needs task_id, challenger_address and roster")
+		case m.GetDispatchRound() != 0 && m.GetFirstRoundRoster() == nil:
+			return fmt.Errorf("draw challenge of round %d needs first_round_roster (KC §10.17)", m.GetDispatchRound())
+		}
+		return nil
 	case *taskv1.MsgReportDispatchRosterUnavailable:
 		if len(m.GetTaskId()) != 32 || m.GetReporterAddress() == "" {
 			return fmt.Errorf("roster report needs task_id and reporter_address")
@@ -105,6 +115,9 @@ func validateDispatchMessage(kind Kind, msg proto.Message) error {
 		return nil
 	}
 	if ok, err := validateV1Message(msg); ok {
+		return err
+	}
+	if ok, err := validateJoinMessage(msg); ok {
 		return err
 	}
 	return fmt.Errorf("unsupported dispatch Msg %s", kind)

@@ -86,15 +86,19 @@ func TestClaimDispatchCompensationRefusesMismatchedParts(t *testing.T) {
 	}
 }
 
+func validOmission() *taskv1.MsgChallengeDispatchOmission {
+	member := &taskv1.DispatchRosterMemberV1{Slot: 1, SlotVersion: 1, OperatorAddress: "trueopen1a", CandidateWeight: 1}
+	return &taskv1.MsgChallengeDispatchOmission{TaskId: bytes.Repeat([]byte{3}, 32), DispatchRound: 0, ChallengerAddress: "trueopen1service",
+		Roster:        &taskv1.DispatchRosterV1{TaskId: bytes.Repeat([]byte{3}, 32), Members: []*taskv1.DispatchRosterMemberV1{member}},
+		HandraiseRoot: &taskv1.SignedHandraiseRootV1{RootHeight: 1}, InclusionProof: &taskv1.HandraiseInclusionProofV1{Leaf: &taskv1.HandraiseRootLeafV1{Admitted: true}},
+		NonInclusionProof: &taskv1.DispatchRosterNonInclusionProofV1{Predecessor: member}}
+}
+
 func TestOmissionAndRosterReportPayloads(t *testing.T) {
 	if !MsgChallengeDispatchOmission.Valid() || !MsgReportDispatchRosterUnavailable.Valid() {
 		t.Fatal("not valid kinds")
 	}
-	member := &taskv1.DispatchRosterMemberV1{Slot: 1, SlotVersion: 1, OperatorAddress: "trueopen1a", CandidateWeight: 1}
-	om := &taskv1.MsgChallengeDispatchOmission{TaskId: bytes.Repeat([]byte{3}, 32), DispatchRound: 0, ChallengerAddress: "trueopen1service",
-		Roster:        &taskv1.DispatchRosterV1{TaskId: bytes.Repeat([]byte{3}, 32), Members: []*taskv1.DispatchRosterMemberV1{member}},
-		HandraiseRoot: &taskv1.SignedHandraiseRootV1{RootHeight: 1}, InclusionProof: &taskv1.HandraiseInclusionProofV1{Leaf: &taskv1.HandraiseRootLeafV1{Admitted: true}},
-		NonInclusionProof: &taskv1.DispatchRosterNonInclusionProofV1{Predecessor: member}}
+	om := validOmission()
 	payload, err := MarshalDispatchMessage(MsgChallengeDispatchOmission, om)
 	if err != nil {
 		t.Fatal(err)
@@ -135,5 +139,25 @@ func TestOmissionAndRosterReportPayloads(t *testing.T) {
 	rep.ReporterAddress = ""
 	if _, err := MarshalDispatchMessage(MsgReportDispatchRosterUnavailable, rep); err == nil {
 		t.Fatal("a report needs its reporter")
+	}
+}
+
+func TestDrawChallengePayload(t *testing.T) {
+	roster := &taskv1.DispatchRosterV1{TaskId: bytes.Repeat([]byte{3}, 32)}
+	m := &taskv1.MsgChallengeDispatchDraw{TaskId: bytes.Repeat([]byte{3}, 32), ChallengerAddress: "trueopen1service", Roster: roster}
+	payload, err := MarshalDispatchMessage(MsgChallengeDispatchDraw, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRequest(Request{TaskID: "t", Kind: MsgChallengeDispatchDraw, Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	m.DispatchRound = 1
+	if _, err := MarshalDispatchMessage(MsgChallengeDispatchDraw, m); err == nil {
+		t.Fatal("round != 0 needs first_round_roster")
+	}
+	m.DispatchRound, m.Roster = 0, nil
+	if _, err := MarshalDispatchMessage(MsgChallengeDispatchDraw, m); err == nil {
+		t.Fatal("a draw challenge needs the roster")
 	}
 }

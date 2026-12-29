@@ -2,7 +2,9 @@ package txclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -47,6 +49,12 @@ func unpaid(code uint32, log string) bool {
 	return false
 }
 
+// ErrNoAccount: the signer has no account on the chain, so it never received anything to pay with.
+var ErrNoAccount = errors.New("the signer has no account on the chain")
+
+// FeeRefused reports a rejection for the fee: the signer cannot pay it, or offered too little.
+func (o Observation) FeeRefused() bool { return o.Rejected && unpaid(o.Code, o.RejectReason) }
+
 // mayWait reports whether a protocol message whose fee was refused is tried once more after waits
 // waits: the chain may take it free again, or its signer may be able to pay by then.
 func (b *Broadcaster) mayWait(req Request, waits int) bool {
@@ -56,17 +64,31 @@ func (b *Broadcaster) mayWait(req Request, waits int) bool {
 	return req.DeadlineHeight != 0 && b.cfg.Heights != nil || waits < maxUndatedFundsWaits
 }
 
-// executionFails reports that the node, asked to simulate signed, ran its message and failed.
-// Any other answer, or none, is false.
-func (b *Broadcaster) executionFails(ctx context.Context, signed []byte) bool {
+// executionFailure returns why the message of signed failed when the node, asked to simulate it,
+// ran it. Any other answer, or none, is "".
+func (b *Broadcaster) executionFailure(ctx context.Context, req Request, signed []byte) string {
 	sim, ok := b.cfg.RPC.(GasSimulator)
 	if !ok {
-		return false
+		return ""
 	}
 	simCtx, cancel := context.WithTimeout(ctx, simulateGasTimeout)
 	defer cancel()
 	_, err := sim.Simulate(simCtx, signed)
-	return err != nil && strings.Contains(err.Error(), executionFailedLog)
+	reason, failed := SimulatedFailure(err)
+	if failed {
+		slog.Warn("the node does not run the message now; it is not paid for", "kind", string(req.Kind), "task_id", req.TaskID, "log", reason)
+	}
+	return reason
+}
+
+// SimulatedFailure returns the chain's text when err, from Simulate, says that a
+// message ran and failed. The node's words are only in HTTPStatusError.Message.
+func SimulatedFailure(err error) (string, bool) {
+	var status *HTTPStatusError
+	if errors.As(err, &status) && strings.Contains(status.Message, executionFailedLog) {
+		return status.Message, true
+	}
+	return "", false
 }
 
 // gasPriceExpirer is a ChainGasPricer that can be told its price is out of date.

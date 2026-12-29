@@ -66,8 +66,8 @@ func checkKeeperCoreServiceKey(ctx context.Context, identity config.LocalIdentit
 			"Keeper service bond status %q does not admit work (need one of: %s)",
 			bond.Status, chainclient.CandidateEligibleBondStatuses())
 	}
-	if bond.ActiveBond.Uint64() == 0 {
-		return chainclient.ServiceKeySnapshot{}, fmt.Errorf("Keeper service bond has no active bond")
+	if !bond.HasBond() {
+		return chainclient.ServiceKeySnapshot{}, fmt.Errorf("Keeper service bond has no bond that counts")
 	}
 
 	key, err := reader.CurrentServiceKey(ctx, chainclient.ParticipantTypeCortexNode, operator, 0)

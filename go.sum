@@ -6,8 +6,8 @@ github.com/RaduBerinde/axisds v0.1.0 h1:YItk/RmU5nvlsv/awo2Fjx97Mfpt4JfgtEVAGPrL
 github.com/RaduBerinde/axisds v0.1.0/go.mod h1:UHGJonU9z4YYGKJxSaC6/TNcLOBptpmM5m2Cksbnw0Y=
 github.com/RaduBerinde/btreemap v0.0.0-20250419174037-3d62b7205d54 h1:bsU8Tzxr/PNz75ayvCnxKZWEYdLMPDkUgticP4a4Bvk=
 github.com/RaduBerinde/btreemap v0.0.0-20250419174037-3d62b7205d54/go.mod h1:0tr7FllbE9gJkHq7CVeeDDFAFKQVy5RnCSSNBOvdqbc=
-github.com/TrueOpen/wire v0.7.1-0.20261228100156-e3fe62d61d8f h1:rqt5rcbfz6tIzCMvNHifOKi/v6bVlGBwx/XvXliZVf4=
-github.com/TrueOpen/wire v0.7.1-0.20261228100156-e3fe62d61d8f/go.mod h1:AD9sloIqSOyN3URS51Lz0E5MRLJe/b7a8ejwW26Ear4=
+github.com/TrueOpen/wire v0.7.1-0.20261228155731-0e00282a9ee0 h1:7DQm9Y8VxtRrHGLVx/N01D1FMz3f0rtH3Qj8vkOQHTM=
+github.com/TrueOpen/wire v0.7.1-0.20261228155731-0e00282a9ee0/go.mod h1:AD9sloIqSOyN3URS51Lz0E5MRLJe/b7a8ejwW26Ear4=
 github.com/aclements/go-perfevent v0.0.0-20240301234650-f7843625020f h1:JjxwchlOepwsUWcQwD2mLUAGE9aCp0/ehy6yCHFBOvo=
 github.com/aclements/go-perfevent v0.0.0-20240301234650-f7843625020f/go.mod h1:tMDTce/yLLN/SK8gMOxQfnyeMeCg8KGzp0D1cbECEeo=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -529,7 +531,7 @@ func (n *feeNode) ChainGasPrice(context.Context, string) (*big.Rat, bool) {
 
 func (n *feeNode) Simulate(_ context.Context, tx []byte) (uint64, error) {
 	if _, refused, fails := n.refuses(tx); refused && fails {
-		return 0, errors.New("failed to execute message; message index: 0: not in the reveal window")
+		return 0, &HTTPStatusError{Status: http.StatusInternalServerError, Message: "failed to execute message; message index: 0: not in the reveal window"}
 	}
 	return 100_000, nil
 }
@@ -578,7 +580,7 @@ func TestATransactionRefusedForItsFeeFreesItsSequence(t *testing.T) {
 			defer node.run()()
 			included(t, outs[1], 5)
 			if c.callerRetries {
-				if r := <-outs[0]; r.err != nil || !r.obs.Rejected {
+				if r := <-outs[0]; r.err != nil || !r.obs.Rejected || c.fails != strings.Contains(r.obs.RejectReason, "not in the reveal window") {
 					t.Errorf("the first Submit = %+v, %v; want the refusal", r.obs, r.err)
 				}
 				return

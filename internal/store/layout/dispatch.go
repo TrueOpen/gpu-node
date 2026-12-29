@@ -217,12 +217,16 @@ type DispatchRecord struct {
 	Receipt         []byte `json:"receipt,omitempty"`
 	ReceiptAccepted bool   `json:"receipt_accepted,omitempty"`
 	RescueTxHash    string `json:"rescue_tx_hash,omitempty"`
+	// RescueRefusedHeight is the last height at which the chain took a
+	// self-submission and recorded the receipt as refused, or refused it after that.
+	RescueRefusedHeight uint64 `json:"rescue_refused_height,omitempty"`
 
 	// Compensation claim (S6, CD §8.6). ClaimWindowCloseHeight = D_ticket +
 	// claim_window, write-once. The chain fields mirror
 	// DispatchCompensationClaimState.
 	ClaimWindowCloseHeight uint64 `json:"claim_window_close_height,omitempty"`
 	ClaimAttemptHeight     uint64 `json:"claim_attempt_height,omitempty"`
+	ClaimAttempts          uint32 `json:"claim_attempts,omitempty"`
 	ClaimTxHash            string `json:"claim_tx_hash,omitempty"`
 	ClaimedHeight          uint64 `json:"claimed_height,omitempty"`
 	RebuttalDeadlineHeight uint64 `json:"rebuttal_deadline_height,omitempty"`

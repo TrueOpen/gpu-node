@@ -159,12 +159,11 @@ func (e keeperHandraiseEligibility) facts(ctx context.Context, modelID string, p
 	// alone would move the deadlock here rather than remove it. The stake floor
 	// below is the substantive test and is unchanged.
 	// The stake floor is tested against the bond in force this epoch, as the
-	// chain does, when the committed scope gives the epoch length. A Keeper
-	// reader without the committed scope gives no epoch length, and there the
-	// active bond is used as before: a hand-raise the chain refuses is no
-	// fault.
+	// chain does, when the chain reports it or the committed scope gives the
+	// epoch length. Without either the active bond is used as before: a
+	// hand-raise the chain refuses is no fault.
 	inForce := bond.ActiveBond.Uint64()
-	if epochLength > 0 {
+	if epochLength > 0 || bond.Admission != nil {
 		inForce = bond.EffectiveBond(height, epochLength)
 	}
 	if bond.OperatorAddress != e.cfg.OperatorAddress || !bond.CandidateEligible() || inForce < projection.Profile.MinStake.Uint64() {

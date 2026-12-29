@@ -60,6 +60,7 @@ type DispatchRosterSource interface {
 const (
 	AlertDispatchOmissionRefused  = "dispatch_omission_challenge_refused"
 	AlertDispatchOmissionConflict = "dispatch_omission_chain_conflict"
+	AlertDispatchOmissionUnsent   = "dispatch_omission_challenge_not_sent"
 )
 
 // omissionLagBlocks is the per-case backoff when the chain does not show the
@@ -81,6 +82,9 @@ type OmissionConfig struct {
 	// DispatcherConfig.Submitter). An empty address means the workload is
 	// inactive: nothing is submitted and no challenge is judged.
 	Submitter func() (txclient.Client, string)
+	// Admission tells when this node was in no roster because it waited for its
+	// admission check. Nil: never.
+	Admission *AdmissionChecks
 	// SweepEvery spaces Run's sweeps; default 2s.
 	SweepEvery time.Duration
 	// RosterGraceBlocks: blocks without any valid roster before
@@ -103,8 +107,8 @@ type OmissionConfig struct {
 type OmissionWatcher struct {
 	cfg      OmissionConfig
 	builders map[string]bool
+	rosters  *rosterFetcher
 	mu       sync.Mutex
-	nonce    uint64
 	gcAt     uint64
 }
 
@@ -146,7 +150,8 @@ func NewOmissionWatcher(cfg OmissionConfig) (*OmissionWatcher, error) {
 		cfg.Logger = slog.Default()
 	}
 	cfg.Logger = cfg.Logger.With("component", "omission")
-	w := &OmissionWatcher{cfg: cfg, builders: map[string]bool{}}
+	w := &OmissionWatcher{cfg: cfg, builders: map[string]bool{}, rosters: &rosterFetcher{chainID: cfg.ChainID, operator: cfg.Operator,
+		builders: cfg.Builders, source: cfg.Rosters, sign: cfg.Sign, now: cfg.Now, ttlBlocks: cfg.RosterRequestTTLBlocks}}
 	for _, b := range cfg.Builders {
 		w.builders[b] = true
 	}
@@ -177,16 +182,13 @@ func (w *OmissionWatcher) leafServes(l *taskv1.HandraiseRootLeafV1, p chainclien
 }
 
 // ObserveDispatchRecorded opens a case for a record this node may have been
-// left out of. Cheap and local: the rest happens in Sweep. Idempotent: a
+// left out of. A ticket this node holds for the task does not settle it: the
+// ticket may be from an attempt that was never recorded, or from another round.
+// asked compares it with the record. Cheap and local: the rest happens in Sweep. Idempotent: a
 // redelivered event finds its case and changes nothing.
 func (w *OmissionWatcher) ObserveDispatchRecorded(ctx context.Context, f DispatchRecordedFact) error {
 	if f.Winner == w.cfg.Operator || !w.builders[f.Builder] {
 		return nil
-	}
-	if local, err := layout.DispatchRecordsForTask(ctx, w.cfg.Store, f.TaskID); err != nil {
-		return builderclient.Retryable(err)
-	} else if len(local) > 0 {
-		return nil // a ticket reached this node in some round: skip the whole task (S8 Q1)
 	}
 	roots, err := w.cfg.Roots.RootsUpTo(ctx, f.Builder, f.Height, w.cfg.RootScan)
 	if err != nil {
@@ -328,6 +330,9 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 	if rec.Winner == w.cfg.Operator {
 		return w.close(ctx, c, layout.OmissionClear, "this node won the order", 0, p)
 	}
+	if rec.Record.GetAdmissionCheck() {
+		return w.close(ctx, c, layout.OmissionClear, "an admission check order follows no draw", 0, p)
+	}
 	prof, err := w.cfg.Chain.TaskProfile(ctx, c.TaskID[:])
 	if errors.Is(err, chainclient.ErrNotFound) {
 		return w.lagging(ctx, c, height, "task profile")
@@ -342,7 +347,14 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 	if len(cands) == 0 {
 		return w.close(ctx, c, layout.OmissionClear, "no held root with an admitted, free, unexpired leaf for the task's profile", 0, p)
 	}
-	rounds, miss, err := w.fetchRosters(ctx, c, rec, height)
+	awaited, err := w.cfg.Admission.Awaited(ctx, rec.CandidatePoolSnapshotID, prof.ModelID, prof.ProfileVersion)
+	if err != nil {
+		return err
+	}
+	if awaited {
+		return w.close(ctx, c, layout.OmissionClear, "the admission check kept this node out of the draw", 0, p)
+	}
+	rounds, miss, err := w.rosters.fetch(ctx, c.Builder, c.SessionID, rec, height)
 	if err != nil {
 		return err // local (signer, cancellation): never a roster miss
 	}
@@ -350,7 +362,7 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 		w.cfg.Logger.Warn("no roster for a candidate omission", "task", c.TaskID.String(), "err", miss)
 		return w.rosterMissing(ctx, c, cands[0].round, height, closeAt, p)
 	}
-	refused := ""
+	refused, notRun := "", ""
 	refusals := 0
 	for _, cand := range cands { // rounds in record order: the earliest omitted round wins (S8 Q2)
 		bound := rounds[cand.round].GetHandraiseRoot()
@@ -393,15 +405,24 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 				// bound it to the record's digest).
 				msg.BoundHandraiseRoot = proto.Clone(bound).(*taskv1.SignedHandraiseRootV1)
 			}
-			reason, err := w.challenge(ctx, c, cand.round, msg, height, closeAt, p)
+			reason, ran, err := w.challenge(ctx, c, cand.round, msg, height, closeAt, p)
 			if err != nil || reason == "" {
 				return err
 			}
 			// The chain refused this proof. Another root may still prove it.
-			if refused, refusals = reason, refusals+1; refusals == maxRefusedOmissionProofs {
+			if refused, refusals = reason, refusals+1; !ran {
+				notRun = reason
+			}
+			if refusals == maxRefusedOmissionProofs {
+				if notRun != "" {
+					return w.unsent(ctx, c, "omission challenge", notRun, height, closeAt)
+				}
 				return w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+refused, 0, p)
 			}
 		}
+	}
+	if notRun != "" {
+		return w.unsent(ctx, c, "omission challenge", notRun, height, closeAt)
 	}
 	if refused != "" {
 		return w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+refused, 0, p)
@@ -429,8 +450,15 @@ func (w *OmissionWatcher) candidates(ctx context.Context, c layout.OmissionCase,
 		}
 	}
 	pool = slices.DeleteFunc(pool, func(r HeldRoot) bool { return !serves(r) })
+	asked, err := w.asked(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
 	var out []omissionCandidate
 	for i, rd := range rec.Rounds {
+		if asked[rd.Round] {
+			continue
+		}
 		cand := omissionCandidate{round: rd.Round}
 		digest := [32]byte(rd.HandraiseRootDigest)
 		if r, ok, err := w.cfg.Roots.RootByDigest(ctx, c.Builder, digest); err != nil {
@@ -453,88 +481,36 @@ func (w *OmissionWatcher) candidates(ctx context.Context, c layout.OmissionCase,
 	return out, nil
 }
 
-// fetchRosters asks the dispatching Builder first, then the other configured
-// Builders, and keeps the first answer whose every round hashes to the
-// record's roster_hash and handraise_root_digest. miss joins the Builder-side
-// failures (transport, NotFound, a mismatching roster); err is a local
-// failure (signing, cancellation), which is never a roster miss.
-func (w *OmissionWatcher) fetchRosters(ctx context.Context, c layout.OmissionCase, rec chainclient.DispatchRecordSnapshot, height uint64) (rounds map[uint32]*nexusv1.DispatchRosterRoundV1, miss, err error) {
-	order := append([]string{c.Builder}, slices.DeleteFunc(slices.Clone(w.cfg.Builders), func(b string) bool { return b == c.Builder })...)
-	var misses []error
-	for _, b := range order {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		req, err := w.rosterRequest(ctx, b, c, height)
-		if err != nil {
-			return nil, nil, err
-		}
-		resp, err := w.cfg.Rosters.GetDispatchRoster(ctx, b, req)
-		if ctxErr := ctx.Err(); err != nil && ctxErr != nil {
-			return nil, nil, ctxErr
-		}
-		if errors.Is(err, ErrRosterSourceLocal) {
-			return nil, nil, err // this node's failure: never a roster miss
-		}
-		if err == nil {
-			if rounds, err = w.checkRosters(resp, rec); err == nil {
-				return rounds, nil, nil
+// asked returns the recorded rounds that owe this node no place in their roster
+// because it was asked. That is a round listing an attempt with a ticket this
+// node holds, and, under stakeless admission (pass is set), every round once the
+// record lists this node in any of them. A ticket the record does not list, from
+// an earlier attempt at the order or an abandoned round, excuses no round.
+func (w *OmissionWatcher) asked(ctx context.Context, rec chainclient.DispatchRecordSnapshot) (map[uint32]bool, error) {
+	out := map[uint32]bool{}
+	for _, rd := range rec.Record.GetRounds() {
+		for _, a := range rd.GetAttempts() {
+			if a.GetMember().GetOperatorAddress() != w.cfg.Operator {
+				continue
+			}
+			if rd.GetPass() != 0 {
+				for _, other := range rec.Rounds {
+					out[other.Round] = true
+				}
+				return out, nil
+			}
+			if len(a.GetDispatchTicketHash()) != len(layout.StoredHash{}) {
+				continue
+			}
+			switch _, err := layout.GetDispatchRecord(ctx, w.cfg.Store, layout.StoredHash(a.GetDispatchTicketHash())); {
+			case err == nil:
+				out[rd.GetDispatchRound()] = true
+			case !errors.Is(err, store.ErrNotFound):
+				return nil, err
 			}
 		}
-		misses = append(misses, fmt.Errorf("%s: %w", b, err))
 	}
-	return nil, errors.Join(misses...), nil
-}
-
-// checkRosters binds a GetDispatchRoster response to the chain. The response
-// is not run through dispatch.ValidateMessage: the connect client hands over
-// decoded messages, not the raw bytes, and wire has no table for the response
-// itself. Every part this node relies on is bound instead: each round's roster
-// must hash (dispatchwire.RosterHash, over its canonical encoding) to the
-// record's roster_hash, and its handraise root must digest to the round's
-// bound root. Anything else in the response is ignored.
-func (w *OmissionWatcher) checkRosters(resp *nexusv1.GetDispatchRosterResponse, rec chainclient.DispatchRecordSnapshot) (map[uint32]*nexusv1.DispatchRosterRoundV1, error) {
-	if len(resp.GetDispatchRecordHash()) != 0 && !bytes.Equal(resp.GetDispatchRecordHash(), rec.RecordHash) {
-		return nil, fmt.Errorf("roster answers another record")
-	}
-	byRound := map[uint32]*nexusv1.DispatchRosterRoundV1{}
-	for _, r := range resp.GetRounds() {
-		byRound[r.GetDispatchRound()] = r
-	}
-	for _, want := range rec.Rounds {
-		got, ok := byRound[want.Round]
-		if !ok {
-			return nil, fmt.Errorf("round %d missing", want.Round)
-		}
-		h, err := dispatchwire.RosterHash(w.cfg.ChainID, got.GetRoster())
-		if err != nil || !bytes.Equal(h[:], want.RosterHash) {
-			return nil, fmt.Errorf("round %d roster does not hash to roster_hash", want.Round)
-		}
-		d, err := dispatchwire.Digest(got.GetHandraiseRoot())
-		if err != nil || !bytes.Equal(d[:], want.HandraiseRootDigest) {
-			return nil, fmt.Errorf("round %d root is not the bound root", want.Round)
-		}
-	}
-	return byRound, nil
-}
-
-// rosterRequest signs a roster request for builder (S8 Q5). The nonce is
-// max(last+1, wall clock in ns): it stays strictly increasing within this
-// process, and across restarts only as long as the wall clock does not step
-// back past the last nonce issued (nothing persists it).
-func (w *OmissionWatcher) rosterRequest(ctx context.Context, builder string, c layout.OmissionCase, height uint64) (*nexusv1.GetDispatchRosterRequest, error) {
-	w.mu.Lock()
-	w.nonce = max(w.nonce+1, uint64(w.cfg.Now().UnixNano()))
-	nonce := w.nonce
-	w.mu.Unlock()
-	m := &nexusv1.DispatchRosterRequestV1{TaskId: bytes.Clone(c.TaskID[:]), Requester: w.cfg.Operator, Nonce: nonce,
-		ExpiryHeight: hrAddSat(height, w.cfg.RosterRequestTTLBlocks), ChainId: w.cfg.ChainID, BuilderOperator: builder}
-	if err := dispatchwire.SignRosterRequest(ctx, m, w.cfg.Sign); err != nil {
-		return nil, builderclient.Retryable(err)
-	}
-	return &nexusv1.GetDispatchRosterRequest{SessionId: builderclient.ToIngressHash32(hex.EncodeToString(c.SessionID[:])),
-		TaskId:         builderclient.ToIngressHash32(hex.EncodeToString(c.TaskID[:])),
-		Authentication: &nexusv1.GetDispatchRosterRequest_RosterRequest{RosterRequest: m}}, nil
+	return out, nil
 }
 
 // challengeProofInvalid is the chain's refusal of one proof. It says nothing
@@ -559,7 +535,7 @@ func (w *OmissionWatcher) submit(ctx context.Context, c layout.OmissionCase, kin
 		return txclient.Observation{}, errors.New("omission: workload inactive, no Tx client")
 	}
 	return tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(c.TaskID[:]), SessionID: hex.EncodeToString(c.SessionID[:]),
-		Kind: kind, Payload: payload, DeadlineHeight: deadline, MaterialDigest: codec.Hash(id)})
+		Kind: kind, Payload: payload, DeadlineHeight: deadline, CallerRetries: true, MaterialDigest: codec.Hash(id)})
 }
 
 // ownChallenge reports whether the chain already holds challenge id under
@@ -576,40 +552,60 @@ func (w *OmissionWatcher) ownChallenge(ctx context.Context, c layout.OmissionCas
 	return s.Challenger == w.addrOr() && bytes.Equal(s.TaskID, c.TaskID[:]), nil
 }
 
-// challenge submits one proof of an omission. proofRefused is the chain's reason
-// when it refused this proof; the case is then still open.
-func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, round uint32, msg *taskv1.MsgChallengeDispatchOmission, height, closeAt uint64, p chainclient.DispatchParamsSnapshot) (proofRefused string, err error) {
+// challenge submits one proof of an omission. proofRefused is the reason when this proof
+// was refused; the case is then still open. ran is false when the refusal is that of a node
+// which did not take the message: it may be behind the chain, so it is no final answer.
+func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, round uint32, msg *taskv1.MsgChallengeDispatchOmission, height, closeAt uint64, p chainclient.DispatchParamsSnapshot) (proofRefused string, ran bool, err error) {
 	id, err := dispatchwire.OmissionChallengeID(w.cfg.ChainID, c.TaskID, round, w.cfg.Operator, w.addrOr())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	obs, err := w.submit(ctx, c, txclient.MsgChallengeDispatchOmission, msg, closeAt, id)
 	if err != nil {
-		return "", builderclient.Retryable(err)
+		return "", false, builderclient.Retryable(err)
 	}
 	if obs.Rejected {
 		if own, err := w.ownChallenge(ctx, c, id); err != nil {
-			return "", err
+			return "", false, err
 		} else if !own {
-			if challengeRefused(obs.RejectReason) {
+			ran := obs.Code != txclient.CodeInsufficientFee
+			if !ran && strings.Contains(obs.RejectReason, challengeProofInvalid) {
+				return obs.RejectReason, false, nil
+			}
+			if ran && challengeRefused(obs.RejectReason) {
 				w.cfg.Logger.Error("omission challenge refused", "alert", AlertDispatchOmissionRefused, "task", c.TaskID.String(), "reason", obs.RejectReason)
 				if strings.Contains(obs.RejectReason, challengeProofInvalid) {
-					return obs.RejectReason, nil
+					return obs.RejectReason, true, nil
 				}
-				return "", w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+obs.RejectReason, 0, p)
+				return "", false, w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+obs.RejectReason, 0, p)
 			}
-			w.cfg.Logger.Warn("omission challenge not accepted; retrying", "task", c.TaskID.String(), "reason", obs.RejectReason)
-			_, err := layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) { x.NextCheckHeight = height + w.cfg.RecheckBlocks })
-			return "", err
+			return "", false, w.unsent(ctx, c, "omission challenge", obs.RejectReason, height, closeAt)
 		}
 	}
 	c, err = layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) {
 		x.State, x.Round, x.ChallengeID, x.ChallengeTx, x.NextCheckHeight = layout.OmissionChallenged, round, layout.StoredHash(id), obs.TxHash, height+w.cfg.RecheckBlocks
 	})
 	if err != nil {
-		return "", builderclient.Retryable(err)
+		return "", false, builderclient.Retryable(err)
 	}
-	return "", w.syncChallenge(ctx, c, c.ChallengeID, height, p)
+	return "", false, w.syncChallenge(ctx, c, c.ChallengeID, height, p)
+}
+
+// lastTriesBlocks is how long before the challenge window is too close to its end a
+// transaction that does not land is tried at the usual pace again.
+const lastTriesBlocks = 30
+
+// unsent backs the case off after a transaction that did not land: the wait doubles until
+// lastTriesBlocks before the last height a challenge is sent at.
+func (w *OmissionWatcher) unsent(ctx context.Context, c layout.OmissionCase, what, reason string, height, closeAt uint64) error {
+	next := hrAddSat(height, w.cfg.RecheckBlocks)
+	if last := closeAt - min(closeAt, w.cfg.ChallengeMarginBlocks+lastTriesBlocks); height < last {
+		next = min(hrAddSat(height, w.cfg.RecheckBlocks<<min(c.Unsent, 7)), last)
+	}
+	w.cfg.Logger.Error(what+" not accepted; it is sent again later", "alert", AlertDispatchOmissionUnsent, "task", c.TaskID.String(),
+		"service_address", w.addrOr(), "attempt", c.Unsent+1, "next_at_height", next, "window_closes", closeAt, "reason", reason)
+	_, err := layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) { x.NextCheckHeight, x.Unsent = next, c.Unsent+1 })
+	return err
 }
 
 // rosterMissing waits RosterGraceBlocks after the first miss, then reports
@@ -647,13 +643,11 @@ func (w *OmissionWatcher) rosterMissing(ctx context.Context, c layout.OmissionCa
 		if own, err := w.ownChallenge(ctx, c, id); err != nil {
 			return err
 		} else if !own {
-			w.cfg.Logger.Warn("roster-unavailable report not accepted", "task", c.TaskID.String(), "reason", obs.RejectReason)
-			_, err := layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) { x.NextCheckHeight = height + w.cfg.RecheckBlocks })
-			return err
+			return w.unsent(ctx, c, "roster-unavailable report", obs.RejectReason, height, closeAt)
 		}
 	}
 	_, err = layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) {
-		x.State, x.ReportID, x.ReportRound, x.ReportTx, x.NextCheckHeight = layout.OmissionReported, layout.StoredHash(id), round, obs.TxHash, height+1
+		x.State, x.ReportID, x.ReportRound, x.ReportTx, x.NextCheckHeight, x.Unsent = layout.OmissionReported, layout.StoredHash(id), round, obs.TxHash, height+1, 0
 	})
 	return err
 }

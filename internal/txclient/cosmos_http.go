@@ -24,6 +24,31 @@ var (
 
 const maxCosmosResponseBytes = 4 << 20
 
+// HTTPStatusError is an answer other than 2xx. Message is what the node said; it
+// is not part of the error text, which callers log and match.
+type HTTPStatusError struct {
+	Status  int
+	Message string
+}
+
+func (e *HTTPStatusError) retryable() bool {
+	return e.Status == http.StatusTooManyRequests || e.Status >= 500
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e.retryable() {
+		return fmt.Sprintf("%v: HTTP status %d", ErrRetryableCosmos, e.Status)
+	}
+	return fmt.Sprintf("Cosmos REST HTTP status %d", e.Status)
+}
+
+func (e *HTTPStatusError) Unwrap() error {
+	if e.retryable() {
+		return ErrRetryableCosmos
+	}
+	return nil
+}
+
 type CosmosHTTPConfig struct {
 	Endpoint   string
 	HTTPClient *http.Client
@@ -206,11 +231,12 @@ func (c *CosmosHTTPClient) do(ctx context.Context, method, path string, payload 
 		return ErrTxNotFound
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxCosmosResponseBytes))
-		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
-			return fmt.Errorf("%w: HTTP status %d", ErrRetryableCosmos, response.StatusCode)
+		var answer struct {
+			Message string `json:"message"`
 		}
-		return fmt.Errorf("Cosmos REST HTTP status %d", response.StatusCode)
+		raw, _ := io.ReadAll(io.LimitReader(response.Body, maxCosmosResponseBytes))
+		_ = json.Unmarshal(raw, &answer)
+		return &HTTPStatusError{Status: response.StatusCode, Message: answer.Message}
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, maxCosmosResponseBytes))
 	if err := decoder.Decode(output); err != nil {

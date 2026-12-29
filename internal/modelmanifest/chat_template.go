@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/TrueOpen/cortex/internal/chainclient"
@@ -19,6 +20,20 @@ import (
 // from, in order: a separate template file, or the chat_template of the
 // tokenizer configuration.
 var ChatTemplateFiles = []string{"chat_template.jinja", "chat_template.json", "tokenizer_config.json"}
+
+// NativeChatEncoderFiles are the manifest artifact paths of a chat encoder a
+// repository ships as program code instead of a template: the encoder, and the
+// tokenizer that calls it. vLLM renders such a model with this code and refuses
+// a template for it (Qwen4: tokenizer mode "qwen4"). All files must be pinned.
+var NativeChatEncoderFiles = [][]string{{"encoding_qwen4.py", "tokenization_qwen4.py"}}
+
+// ErrChatEncoderTimeDependent is a native chat encoder that can read the clock,
+// so that the same order input may render differently by date.
+var ErrChatEncoderTimeDependent = errors.New("the model's chat encoder can read the clock")
+
+// clockImport matches the ways a Python source gets at the clock or at code
+// this check does not see.
+var clockImport = regexp.MustCompile(`(?m)^\s*(?:import|from)\s+(?:[\w.]+\s*,\s*)*(?:datetime|time|calendar|zoneinfo|random|secrets|importlib)\b|\b(?:strftime|__import__|eval|exec)\s*\(`)
 
 // MaxChatTemplateFileBytes bounds a chat template file read.
 const MaxChatTemplateFileBytes = 8 << 20
@@ -39,7 +54,8 @@ var ErrChatTemplateAbsent = errors.New("the model's chat template file is missin
 // or holds no template. ErrChatTemplateAbsent becomes one when it lasts. Any
 // other failure says nothing about the template.
 func ChatTemplateUnusable(err error) bool {
-	return errors.Is(err, ErrNoChatTemplate) || errors.Is(err, ErrChatTemplateMismatch) || errors.Is(err, ErrInvalid)
+	return errors.Is(err, ErrNoChatTemplate) || errors.Is(err, ErrChatTemplateMismatch) ||
+		errors.Is(err, ErrChatEncoderTimeDependent) || errors.Is(err, ErrInvalid)
 }
 
 // ChatTemplate returns the chat template text the profile's manifest pins
@@ -48,6 +64,10 @@ func ChatTemplateUnusable(err error) bool {
 // loaded, and accepted only when it hashes to the manifest's digest. A V1
 // Verifier checks it for clock dependence before it declares verification
 // support (package C round 5; wire dispatch.ChatTemplateTimeDependent).
+//
+// A manifest that pins a native chat encoder (NativeChatEncoderFiles) gets the
+// encoder's sources instead: they are what the engine renders with, whatever
+// template the repository keeps for other programs.
 func (f *Fetcher) ChatTemplate(ctx context.Context, profile chainclient.CurrentProfileSnapshot) (string, error) {
 	var files []ArtifactFile
 	var source struct{ RepoID, RepoType, Revision string }
@@ -75,19 +95,51 @@ func (f *Fetcher) ChatTemplate(ctx context.Context, profile chainclient.CurrentP
 	}); err != nil {
 		return "", err
 	}
-	for _, name := range ChatTemplateFiles {
+	ref := TokenizerRef{RepoID: source.RepoID, RepoType: source.RepoType, Revision: source.Revision}
+	read := func(name string) ([]byte, bool, error) {
 		for _, file := range files {
 			if file.Path != name {
 				continue
 			}
 			digestHex, ok := strings.CutPrefix(file.Digest, "sha256:")
 			if !ok || !isLowerHex(digestHex, 64) {
-				return "", fmt.Errorf("%w: %s digest %q is not sha256:<64 hex>", ErrInvalid, name, file.Digest)
+				return nil, true, fmt.Errorf("%w: %s digest %q is not sha256:<64 hex>", ErrInvalid, name, file.Digest)
 			}
-			body, err := f.pinnedFile(digestHex, name, TokenizerRef{RepoID: source.RepoID, RepoType: source.RepoType, Revision: source.Revision})
+			body, err := f.pinnedFile(digestHex, name, ref)
+			return body, true, err
+		}
+		return nil, false, nil
+	}
+	for _, names := range NativeChatEncoderFiles {
+		var sources []string
+		for _, name := range names {
+			body, pinned, err := read(name)
 			if err != nil {
 				return "", err
 			}
+			if pinned {
+				sources = append(sources, string(body))
+			}
+		}
+		switch len(sources) {
+		case 0:
+			continue
+		case len(names):
+		default:
+			return "", fmt.Errorf("%w: a native chat encoder needs %s", ErrNoChatTemplate, strings.Join(names, " and "))
+		}
+		text := strings.Join(sources, "\n")
+		if at := clockImport.FindString(text); at != "" {
+			return "", fmt.Errorf("%w: %q", ErrChatEncoderTimeDependent, strings.TrimSpace(at))
+		}
+		return text, nil
+	}
+	for _, name := range ChatTemplateFiles {
+		body, pinned, err := read(name)
+		if err != nil {
+			return "", err
+		}
+		if pinned {
 			return ExtractChatTemplate(name, body)
 		}
 	}

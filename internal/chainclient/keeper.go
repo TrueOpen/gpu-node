@@ -309,10 +309,32 @@ func (c *KeeperABCIClient) serviceBondAt(ctx context.Context, operatorAddress st
 		Status:                status,
 		NodeJailCount:         Uint64String(response.Bond.JailCount),
 	}
+	if view := response.GetAdmission(); view != nil {
+		effective, err := bondAmount("effective_bond", view.GetEffectiveBond().GetAtomicUnits())
+		if err != nil {
+			return ServiceBondSnapshot{}, err
+		}
+		available, err := bondAmount("available_bond", view.GetAvailableBond().GetAtomicUnits())
+		if err != nil {
+			return ServiceBondSnapshot{}, err
+		}
+		if available.Uint64() > effective.Uint64() {
+			return ServiceBondSnapshot{}, fmt.Errorf("Keeper service bond admission: available_bond %d is above effective_bond %d", available.Uint64(), effective.Uint64())
+		}
+		snapshot.Admission = &BondAdmissionSnapshot{EffectiveBond: effective, AvailableBond: available}
+	}
 	if snapshot.OperatorAddress != operatorAddress {
 		return ServiceBondSnapshot{}, fmt.Errorf("Keeper service bond response does not match query identity")
 	}
 	return snapshot, snapshot.Validate()
+}
+
+func bondAmount(name, units string) (Uint64String, error) {
+	value, err := strconv.ParseUint(units, 10, 64)
+	if err != nil || strconv.FormatUint(value, 10) != units {
+		return 0, fmt.Errorf("Keeper service bond admission %s %q is not a canonical uint64", name, units)
+	}
+	return Uint64String(value), nil
 }
 
 // CurrentServiceKey reads the current service key. snapshotHeight 0 reads the

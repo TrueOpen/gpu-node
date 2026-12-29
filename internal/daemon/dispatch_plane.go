@@ -52,6 +52,7 @@ type DispatchPlaneConfig struct {
 	DispatchChain  DispatchChainView
 	VerifierChain  VerifierStreamChain
 	OmissionChain  OmissionChainView    // nil: no omission challenges
+	DrawChain      DrawChainView        // nil: no draw challenges
 	Rosters        DispatchRosterSource // nil: no omission challenges
 
 	Now    func() time.Time
@@ -68,6 +69,9 @@ type DispatchPlaneConfig struct {
 	// ChainPause is the chain's pause of dispatch to this Worker (nil: not
 	// asked); see StandingHandraiseConfig.ChainPause.
 	ChainPause *ChainPause
+	// Admission is this node's admission checks (nil: the chain has none); the
+	// plane runs it with the workload.
+	Admission *AdmissionChecks
 	// Panel answers OPEN_VERIFY for Verifier panel rounds of anchor audits
 	// (nil: such rounds are refused as before); see VerifierStreamConfig.Panel.
 	Panel *PanelHandraiser
@@ -95,6 +99,7 @@ type DispatchPlane struct {
 	dispatcher *Dispatcher
 	verifier   *VerifierStream
 	omission   *OmissionWatcher
+	draw       *DrawWatcher
 	records    DispatchRecordObservers
 	events     DispatchEventObservers
 }
@@ -144,7 +149,7 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 		InlineInputMaxBytes:     d.InlineInputMaxBytes,
 		AsyncInlineInputCommit:  d.AsyncInlineInputCommit,
 		AnchorMaxSequenceTokens: d.AnchorMaxSequenceTokens, AnchorInputBytesPerToken: d.AnchorInputBytesPerToken, AnchorRequireSequenceLimit: true,
-		SweepEvery: cfg.SweepEvery, Chain: cfg.DispatchChain, Local: cfg.Local, Anchor: cfg.Anchor, AnchorAdmission: cfg.AnchorAdmission, ChainPause: cfg.ChainPause, AuditOnly: cfg.AuditOnly, Diffusion: cfg.Diffusion, AuditMaterial: cfg.AuditMaterial, MaterialRoom: cfg.MaterialRoom, MaterialReservationGraceBlocks: cfg.MaterialReservationGraceBlocks, Handraise: hr, Leases: leases,
+		SweepEvery: cfg.SweepEvery, Chain: cfg.DispatchChain, Local: cfg.Local, Anchor: cfg.Anchor, AnchorAdmission: cfg.AnchorAdmission, ChainPause: cfg.ChainPause, Admission: cfg.Admission, AuditOnly: cfg.AuditOnly, Diffusion: cfg.Diffusion, AuditMaterial: cfg.AuditMaterial, MaterialRoom: cfg.MaterialRoom, MaterialReservationGraceBlocks: cfg.MaterialReservationGraceBlocks, Handraise: hr, Leases: leases,
 		Infer: cfg.Runner, Inputs: cfg.Evidence, Evidence: cfg.Evidence, OutputConfirmation: storedOutputConfirmation(cfg.Evidence), TrashGrace: cfg.TrashGrace, Sign: cfg.Sign, Store: cfg.Store, Builders: dEnq,
 		Submitter: cfg.Submitter, ReceiptRescueMarginBlocks: d.ReceiptRescueMarginBlocks, ConcurrentRescue: cfg.ConcurrentRescue, Retiring: s.retiring,
 		Now: cfg.Now, Logger: cfg.Logger,
@@ -161,7 +166,7 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 		records: DispatchRecordObservers{disp}, events: DispatchEventObservers{disp}}
 	if cfg.Submitter != nil && cfg.OmissionChain != nil && cfg.Rosters != nil && d.Omission.RosterGraceBlocks > 0 && d.Omission.ChallengeMarginBlocks > 0 {
 		om, err := NewOmissionWatcher(OmissionConfig{ChainID: cfg.ChainID, Operator: cfg.Operator, Builders: s.order,
-			Chain: cfg.OmissionChain, Roots: hr, Rosters: cfg.Rosters, Sign: cfg.Sign, Store: cfg.Store, Submitter: cfg.Submitter,
+			Chain: cfg.OmissionChain, Roots: hr, Rosters: cfg.Rosters, Sign: cfg.Sign, Store: cfg.Store, Submitter: cfg.Submitter, Admission: cfg.Admission,
 			RosterGraceBlocks: d.Omission.RosterGraceBlocks, ChallengeMarginBlocks: d.Omission.ChallengeMarginBlocks,
 			SweepEvery: cfg.SweepEvery, Now: cfg.Now, Logger: cfg.Logger})
 		if err != nil {
@@ -172,6 +177,19 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 		p.events = append(p.events, om)
 	} else {
 		cfg.Logger.Warn("omission challenges are off: no submitter (tx.enabled), roster source, chain view or omission pacing")
+	}
+	if d.DrawChallenge.Enabled && cfg.Submitter != nil && cfg.DrawChain != nil && cfg.Rosters != nil {
+		dw, err := NewDrawWatcher(DrawConfig{ChainID: cfg.ChainID, Operator: cfg.Operator, Builders: s.order, Chain: cfg.DrawChain, Rosters: cfg.Rosters,
+			Sign: cfg.Sign, Store: cfg.Store, Submitter: cfg.Submitter, RosterGraceBlocks: d.Omission.RosterGraceBlocks, ChallengeMarginBlocks: d.Omission.ChallengeMarginBlocks,
+			MaxPerDay: d.DrawChallenge.PerDay(), SweepEvery: cfg.SweepEvery, Now: cfg.Now, Logger: cfg.Logger})
+		if err != nil {
+			return nil, err
+		}
+		p.draw = dw
+		p.records = append(p.records, dw)
+		p.events = append(p.events, dw)
+	} else if d.DrawChallenge.Enabled {
+		cfg.Logger.Warn("dispatch.draw_challenge is enabled but off: no submitter (tx.enabled), roster source or chain view")
 	}
 	s.router.handraise.Store(hr)
 	s.router.dispatch.Store(disp)
@@ -193,8 +211,14 @@ func (p *DispatchPlane) ServesPanelRounds() bool { return p != nil && p.cfg.Pane
 // node that is not ready sends no handraise (CD §4.2.2).
 func (p *DispatchPlane) Runners() []func(context.Context) error {
 	out := []func(context.Context) error{p.runStreams, p.handraiser.Run, p.dispatcher.Run, p.dispatcher.RunWarm}
+	if p.cfg.Admission != nil {
+		out = append(out, p.cfg.Admission.Run)
+	}
 	if p.omission != nil {
 		out = append(out, p.omission.Run)
+	}
+	if p.draw != nil {
+		out = append(out, p.draw.Run)
 	}
 	if p.cfg.Panel != nil {
 		out = append(out, p.cfg.Panel.Run)

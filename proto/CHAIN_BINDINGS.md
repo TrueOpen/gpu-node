@@ -3,10 +3,11 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`7b66d99e3f57e3c2c68f09f3af019716286a888197a6b176ca0437f153a23b81`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire#106 at `e3fe62d61d8f`, which is
-`release/v0.7-usdc` with the field that says how a replaced service key ended.
-go.mod pins the same commit; it is not a release tag.
+`775ded1c5b0f49567ebf34bc07537cc704332d9461cdb5b0517f347ecf104b4c`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire `release/v0.7-usdc` at
+`0e00282a9ee0`, which adds the service of nodes without a bond and the admission
+check of Workers (wire #125) to `a6ccffc09026`. go.mod pins the same commit; it
+is not a release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 
@@ -254,7 +255,14 @@ URLs and decode their payloads as ProtoJSON of the generated `task.v1` types
 `/task.v1.MsgClaimDispatchCompensation`, `/task.v1.MsgChallengeDispatchOmission`,
 `/task.v1.MsgReportDispatchRosterUnavailable`. Each is submitted with the
 current service address as submitter, the same address the broadcaster signs as.
-A node without `tx.enabled` submits none of them.
+A node without `tx.enabled` submits none of them. With
+`dispatch.draw_challenge.enabled` it also needs
+`/task.v1.MsgChallengeDispatchDraw`, and the node reads
+`/task.v1.Query/TaskFrozenParams` and `/hub.v1.Query/{CandidatePoolSnapshot,
+CandidatePoolMembers,CandidatePoolSnapshotMember}`. A roster a Builder answers
+a report with is not kept in state: the node reads it from the
+`/task.v1.MsgRespondDispatchChallenge` of the block that dismissed the report,
+through the RPC method `block`.
 
 The signing service must decode them at b30fba8 too:
 `MsgChallengeDispatchOmission` gained `bound_handraise_root` (field 9).

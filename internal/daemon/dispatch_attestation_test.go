@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -745,5 +746,32 @@ func TestSweepLetsInputCommitsGoFirst(t *testing.T) {
 	x.d.waitInputCommits()
 	if !x.record(t).InputCommitted {
 		t.Fatal("the input was not committed")
+	}
+}
+
+// A text order with an image in it is refused as the Builder's fault before the
+// engine sees it, whether its input came with the offer or was read.
+func TestMediaInputIsRefusedAtTheOffer(t *testing.T) {
+	media := []byte(`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:,x"}}]}]}`)
+	for name, offer := range map[string]func(*testing.T, *attestHarness){
+		"inline": func(t *testing.T, h *attestHarness) { h.offerInline(t) },
+		"read": func(t *testing.T, h *attestHarness) {
+			h.offer(t)
+			h.deliver(t, h.fx.input)
+			h.answered(t)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newAttestHarness(t, modeRow(2))
+			sum := sha256.Sum256(media)
+			h.fx.input = media
+			h.fx.order.Order.InputHash, h.fx.order.Order.InputSizeBytes = sum[:], uint64(len(media))
+			h.fx.seal()
+			offer(t, h)
+			h.requireRefused(t, reasonInvalid, classMediaInput)
+			if !h.record(t).RejectBuilderSide || h.stored() {
+				t.Fatal("refused media input counts against this node or was stored")
+			}
+		})
 	}
 }

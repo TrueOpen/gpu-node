@@ -37,6 +37,10 @@ const (
 	// has as many transactions of one account in flight, and the chain takes as
 	// many free ones of one signer per block.
 	maxConcurrentRescues = 16
+	// refusedRescueRetryBlocks is how many blocks after the chain recorded a
+	// receipt as refused it is sent again: room under the Worker's quota appears
+	// when a Task Builder confirms one of its other receipts.
+	refusedRescueRetryBlocks = 10
 )
 
 // rescueMargin is how many blocks before its deadline a receipt is
@@ -70,7 +74,9 @@ func (d *Dispatcher) receiptRescueMargin() uint64 {
 // is within receiptRescueMargin (CD §5.2 W13, §8.2). The receipt goes
 // out exactly as signed; only the outer Tx signer differs (CD §8.3). One
 // rescue per receipt; one the chain or the node refused is tried again by the
-// next sweep until the deadline. The caller holds the work lock.
+// next sweep until the deadline. The chain may also take the transaction and
+// record the receipt as refused; it is then sent again every
+// refusedRescueRetryBlocks. The caller holds the work lock.
 //
 // With ConcurrentRescue each receipt is sent on its own goroutine, without the
 // work lock, so neither the next receipt nor an offer waits for the block that
@@ -100,6 +106,9 @@ func (d *Dispatcher) rescueReceipts(ctx context.Context, height uint64) error {
 	var errs []error
 	for _, rec := range recs {
 		if rec.RescueTxHash != "" || height > rec.InferDeadlineHeight || height+margin < rec.InferDeadlineHeight {
+			continue
+		}
+		if rec.RescueRefusedHeight != 0 && height < rec.RescueRefusedHeight+refusedRescueRetryBlocks {
 			continue
 		}
 		if !d.cfg.ConcurrentRescue {
@@ -166,7 +175,32 @@ func (d *Dispatcher) rescueReceipt(ctx context.Context, rec layout.DispatchRecor
 		return fmt.Errorf("ticket %s rescue: %w", rec.TicketHash, err)
 	}
 	if obs.Rejected {
-		return fmt.Errorf("ticket %s rescue refused: %s", rec.TicketHash, strings.TrimSpace(obs.RejectReason))
+		err := fmt.Errorf("ticket %s rescue refused: %s", rec.TicketHash, strings.TrimSpace(obs.RejectReason))
+		// The next sweep would meet the same refusal: over the quota, or an image
+		// or video receipt the chain takes from a Task Builder only.
+		if rec.RescueRefusedHeight != 0 || fileReceipt(rec) {
+			err = errors.Join(err, d.rescueRefused(ctx, rec, height, ""))
+		}
+		return err
+	}
+	if obs.IncludedHeight != 0 {
+		// A transaction that succeeded may have recorded a refusal.
+		a, err := d.assignmentFrom(ctx, rec.TaskID[:], obs.IncludedHeight)
+		if err != nil {
+			return fmt.Errorf("ticket %s after its rescue: %w", rec.TicketHash, err)
+		}
+		if !a.ReceiptAccepted {
+			// Only a Task Builder can deliver the receipt of an image or video
+			// order now. The receipt and the output stay for it.
+			final := ""
+			if fileReceipt(rec) {
+				final = cmp.Or(obs.TxHash, "submitted")
+			}
+			d.cfg.Logger.Warn("the chain recorded the self-submitted infer receipt as refused", "alert", "infer_receipt_rescue_refused",
+				"ticket", rec.TicketHash.String(), "height", obs.IncludedHeight, "infer_deadline_height", rec.InferDeadlineHeight,
+				"tx", obs.TxHash, "sent_again", final == "")
+			return d.rescueRefused(ctx, rec, obs.IncludedHeight, final)
+		}
 	}
 	hash := obs.TxHash
 	if hash == "" {
@@ -179,6 +213,52 @@ func (d *Dispatcher) rescueReceipt(ctx context.Context, rec layout.DispatchRecor
 	d.cfg.Logger.Warn("infer receipt self-rescued", "alert", "infer_receipt_self_rescue", "ticket", rec.TicketHash.String(),
 		"height", height, "infer_deadline_height", rec.InferDeadlineHeight, "tx", hash)
 	return err
+}
+
+const (
+	rescueReads    = 10
+	rescueReadWait = 100 * time.Millisecond
+)
+
+// assignmentFrom reads the assignment at height or later. A node that has not committed that
+// height yet is asked a few times: a receipt that is taken for missing would be sent again.
+func (d *Dispatcher) assignmentFrom(ctx context.Context, taskID []byte, height uint64) (a chainclient.DispatchAssignmentSnapshot, err error) {
+	ctx = chainclient.WithMinCommittedHeight(ctx, height)
+	for read := 1; ; read++ {
+		a, err = d.cfg.Chain.DispatchAssignment(ctx, taskID)
+		if err == nil && a.Height < height {
+			err = fmt.Errorf("the chain is read at height %d, before %d", a.Height, height)
+		}
+		if err == nil || read == rescueReads {
+			return a, err
+		}
+		select {
+		case <-ctx.Done():
+			return a, ctx.Err()
+		case <-time.After(rescueReadWait):
+		}
+	}
+}
+
+// rescueRefused records the height a receipt was refused at. A txHash ends its
+// rescue: it is not sent again.
+func (d *Dispatcher) rescueRefused(ctx context.Context, rec layout.DispatchRecord, height uint64, txHash string) error {
+	_, err := layout.UpdateDispatch(ctx, d.cfg.Store, rec.TicketHash, func(r *layout.DispatchRecord) error {
+		r.RescueRefusedHeight, r.RescueTxHash = height, txHash
+		return nil
+	})
+	return err
+}
+
+// fileReceipt reports whether the stored receipt is that of an image or video
+// order, whose only evidence commitment is the anchor opening.
+func fileReceipt(rec layout.DispatchRecord) bool {
+	var receipt builderclient.SignedInferReceipt
+	if err := json.Unmarshal(rec.Receipt, &receipt); err != nil {
+		return false
+	}
+	c := receipt.RequiredEvidenceCommitments
+	return len(c) == 1 && c[0].EvidenceKind == nodewire.EvidenceKindWorkerAnchorOpening
 }
 
 func (d *Dispatcher) submitRescue(ctx context.Context, rec layout.DispatchRecord, tx txclient.Client, addr string) (txclient.Observation, error) {
