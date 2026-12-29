@@ -156,6 +156,7 @@ type recordingTx struct {
 	x              *dispatchHarness
 	sent           int
 	accept, reject bool
+	behind         int // reads after a receipt that still show the chain before it
 }
 
 func (f *recordingTx) Submit(_ context.Context, r txclient.Request) (txclient.Observation, error) {
@@ -166,6 +167,8 @@ func (f *recordingTx) Submit(_ context.Context, r txclient.Request) (txclient.Ob
 		return obs, nil
 	}
 	f.x.chain.with(func(c *fakeDispatchChain) {
+		c.earlier, c.earlierReads = c.assignment, f.behind
+		c.earlier.Height = c.height - 1
 		c.assignment.Height, c.assignment.ReceiptAccepted = c.height, f.accept
 		obs.IncludedHeight = c.height
 	})
@@ -199,6 +202,28 @@ func TestARecordedRefusalIsSentAgain(t *testing.T) {
 	tx.reject, tx.accept = false, true
 	sweep(141, 3, 131, "AB12")
 	sweep(149, 3, 131, "AB12")
+}
+
+// A node that has not committed the block of the receipt yet is read again; the receipt is
+// not sent again.
+func TestAnAcceptedRescueReadTooEarlyIsNotSentAgain(t *testing.T) {
+	ctx := context.Background()
+	tx := &recordingTx{accept: true, behind: 3}
+	x, _, _ := seedDispatchedInferWith(t, func(c *DispatcherConfig) { c.Tx, c.ServiceAddress, c.ReceiptRescueMarginBlocks = tx, hrCortex, 40 })
+	tx.x = x
+	rec := x.record(t)
+	if err := (dispatchGate{st: x.st}).ReceiptSigned(ctx, codec.Hash(rec.TicketHash), dpSignedReceipt(t, rec)); err != nil {
+		t.Fatal(err)
+	}
+	x.chain.with(func(f *fakeDispatchChain) { f.height = 121 })
+	for range 3 {
+		if err := x.d.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := x.record(t); tx.sent != 1 || got.RescueTxHash != "AB12" {
+		t.Fatalf("%d sent, record %+v", tx.sent, got)
+	}
 }
 
 // The receipt of an image or video order is not sent again after such a record.

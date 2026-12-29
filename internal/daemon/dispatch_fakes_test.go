@@ -279,6 +279,8 @@ type fakeDispatchChain struct {
 	recordErr     error
 	recordQueries int
 	assignment    chainclient.DispatchAssignmentSnapshot
+	earlier       chainclient.DispatchAssignmentSnapshot // what the next earlierReads reads get
+	earlierReads  int
 	assignmentErr error
 	// S6 compensation reads: an unset claim or marker answers ErrNotFound.
 	claims         map[[32]byte]chainclient.DispatchClaimSnapshot
@@ -515,6 +517,10 @@ func (f *fakeDispatchChain) DispatchAssignment(context.Context, []byte) (chaincl
 	}
 	if f.assignment.TaskID == nil {
 		return chainclient.DispatchAssignmentSnapshot{}, chainclient.ErrNotFound
+	}
+	if f.earlierReads > 0 {
+		f.earlierReads--
+		return f.earlier, nil
 	}
 	return f.assignment, nil
 }

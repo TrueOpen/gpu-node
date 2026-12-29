@@ -185,12 +185,9 @@ func (d *Dispatcher) rescueReceipt(ctx context.Context, rec layout.DispatchRecor
 	}
 	if obs.IncludedHeight != 0 {
 		// A transaction that succeeded may have recorded a refusal.
-		a, err := d.cfg.Chain.DispatchAssignment(ctx, rec.TaskID[:])
+		a, err := d.assignmentFrom(ctx, rec.TaskID[:], obs.IncludedHeight)
 		if err != nil {
 			return fmt.Errorf("ticket %s after its rescue: %w", rec.TicketHash, err)
-		}
-		if a.Height < obs.IncludedHeight {
-			return fmt.Errorf("ticket %s after its rescue: the chain is read at height %d, before %d", rec.TicketHash, a.Height, obs.IncludedHeight)
 		}
 		if !a.ReceiptAccepted {
 			// Only a Task Builder can deliver the receipt of an image or video
@@ -216,6 +213,31 @@ func (d *Dispatcher) rescueReceipt(ctx context.Context, rec layout.DispatchRecor
 	d.cfg.Logger.Warn("infer receipt self-rescued", "alert", "infer_receipt_self_rescue", "ticket", rec.TicketHash.String(),
 		"height", height, "infer_deadline_height", rec.InferDeadlineHeight, "tx", hash)
 	return err
+}
+
+const (
+	rescueReads    = 10
+	rescueReadWait = 100 * time.Millisecond
+)
+
+// assignmentFrom reads the assignment at height or later. A node that has not committed that
+// height yet is asked a few times: a receipt that is taken for missing would be sent again.
+func (d *Dispatcher) assignmentFrom(ctx context.Context, taskID []byte, height uint64) (a chainclient.DispatchAssignmentSnapshot, err error) {
+	ctx = chainclient.WithMinCommittedHeight(ctx, height)
+	for read := 1; ; read++ {
+		a, err = d.cfg.Chain.DispatchAssignment(ctx, taskID)
+		if err == nil && a.Height < height {
+			err = fmt.Errorf("the chain is read at height %d, before %d", a.Height, height)
+		}
+		if err == nil || read == rescueReads {
+			return a, err
+		}
+		select {
+		case <-ctx.Done():
+			return a, ctx.Err()
+		case <-time.After(rescueReadWait):
+		}
+	}
 }
 
 // rescueRefused records the height a receipt was refused at. A txHash ends its
