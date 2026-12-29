@@ -39,13 +39,24 @@ def engine_id(root: str) -> str:
 def variables(cfg: Dict[str, Any]) -> Dict[str, str]:
     """What the engine's programs are told. No thread counts: they can change the results, so they are the engine's business."""
     root, rows, ports = cfg["root"], cfg["rows"], cfg["ports"]
-    return {
+    out = {
         **cfg["telemetry_env"],
-        "TRUEOPEN_ENGINE_WEIGHTS": f"{root}/weights", "TRUEOPEN_ENGINE_REGISTRY": f"{root}/registry", "TRUEOPEN_ENGINE_ENTRIES": ",".join(r["registry_entry"] for r in rows),
+        "TRUEOPEN_ENGINE_WEIGHTS": f"{root}/weights", "TRUEOPEN_ENGINE_REGISTRY": f"{root}/registry",
+        "TRUEOPEN_ENGINE_ENTRIES": ",".join(r["registry_entry"] or "" for r in rows),
         "TRUEOPEN_ENGINE_CHAIN_MODEL_IDS": ",".join("0x" + r["chain_model_id"] for r in rows), "TRUEOPEN_ENGINE_LISTEN": f"127.0.0.1:{ports['engine']}",
         "TRUEOPEN_ENGINE_AUX_LISTEN": f"127.0.0.1:{ports['engine_aux']}", "TRUEOPEN_ENGINE_ID": engine_id(root),
         "TRUEOPEN_ENGINE_SECRETS": f"{root}/secrets", "TRUEOPEN_ENGINE_DATA": f"{root}/data/engine", "TRUEOPEN_ENGINE_CHAIN_REST": cfg["net"]["rest_endpoint"],
         "CUDA_VISIBLE_DEVICES": str(cfg["gpu"]), "HOME": f"{root}/data/engine"}
+    msrc = cfg.get("manifest_source")
+    if msrc:
+        out.update({
+            "TRUEOPEN_ENGINE_MANIFEST": f"{root}/registry/manifest.canonical.json",
+            "TRUEOPEN_ENGINE_HF_HUB_CACHE": f"{root}/weights/hf-hub",
+            "TRUEOPEN_ENGINE_MODEL_DIR": f"{root}/weights/{msrc['model_root']}/snapshots/{msrc['revision']}",
+            "TRUEOPEN_ENGINE_SERVED_MODEL": msrc["repo_id"],
+            "TRUEOPEN_ENGINE_API_KEY_FILE": f"{root}/secrets/api_key",
+        })
+    return out
 
 
 def _folders(cfg: Dict[str, Any]) -> Tuple[str, str, str]:
@@ -64,6 +75,51 @@ def fetch_package(cfg: Dict[str, Any], repair: bool = False) -> Archive:
     archive = os.path.join(cfg["root"], "cache", "engine.tar.gz")
     fetch.fetch_or_copy(package, archive, f"engine {cfg['engine']} {package['version']}")
     return Archive(archive, fetch.declaration_of(archive))
+
+
+def _prepare_safe_runtime_dir(root: str, uid: Optional[int], gid: Optional[int]) -> str:
+    """Creates <root>/run/engine-rt without following symlinks and applies ownership/mode via O_NOFOLLOW + fchown/fchmod."""
+    run_dir = os.path.join(root, "run")
+    try:
+        rst = os.lstat(run_dir)
+    except OSError as err:
+        raise Refused(f"Cannot stat runtime parent directory {run_dir}: {err}", f"Cannot stat runtime parent directory {run_dir}: {err}") from None
+    if stat.S_ISLNK(rst.st_mode) or not stat.S_ISDIR(rst.st_mode):
+        raise Refused(f"Refusing symlink or non-directory runtime parent: {run_dir}", f"Refusing symlink or non-directory runtime parent: {run_dir}")
+    run_real = os.path.realpath(run_dir)
+    rt_dir = os.path.join(run_dir, "engine-rt")
+    if os.path.islink(rt_dir):
+        raise Refused(f"Refusing symlink runtime directory: {rt_dir}", f"Refusing symlink runtime directory: {rt_dir}")
+    try:
+        st = os.lstat(rt_dir)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise Refused(f"Refusing symlink or non-directory runtime path: {rt_dir}", f"Refusing symlink or non-directory runtime path: {rt_dir}")
+    except FileNotFoundError:
+        try:
+            os.mkdir(rt_dir, 0o700)
+        except FileExistsError:
+            pass
+        except OSError as err:
+            raise Refused(f"Cannot create runtime directory {rt_dir}: {err}", f"Cannot create runtime directory {rt_dir}: {err}") from None
+    except OSError as err:
+        raise Refused(f"Cannot stat runtime directory {rt_dir}: {err}", f"Cannot stat runtime directory {rt_dir}: {err}") from None
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(rt_dir, flags)
+    except OSError as err:
+        raise Refused(f"Refusing unsafe runtime directory {rt_dir}: {err}", f"Refusing unsafe runtime directory {rt_dir}: {err}") from None
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISDIR(fst.st_mode):
+            raise Refused(f"Runtime path is not a directory: {rt_dir}", f"Runtime path is not a directory: {rt_dir}")
+        if not os.path.realpath(rt_dir).startswith(run_real + os.sep):
+            raise Refused(f"Runtime directory escapes {run_dir}: {rt_dir}", f"Runtime directory escapes {run_dir}: {rt_dir}")
+        if uid is not None and gid is not None and os.geteuid() == 0:
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+    return rt_dir
 
 
 def install(cfg: Dict[str, Any], archive: Archive, journal: Journal, repair: bool = False) -> None:
@@ -102,6 +158,22 @@ def install(cfg: Dict[str, Any], archive: Archive, journal: Journal, repair: boo
     say("Installing the engine; its own progress follows. If it is interrupted, run this again and it continues.", "Installing the engine; its own progress follows. If it is interrupted, run this again and it continues.")
     # As root, so it sees nothing of the owner's shell but how to reach the network.
     env = {**BASE_ENV, **{k: os.environ[k] for k in PASSED if k in os.environ}, **variables(cfg), "HOME": cache, "TRUEOPEN_ENGINE_CACHE": cache}
+    if cfg.get("container_runtime"):
+        rt = hostinfo.container_runtime_status(cfg.get("user", "trueopen"))
+        if rt["available"] and rt["kind"]:
+            env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
+        if rt["available"] and rt["rootless"]:
+            env["TRUEOPEN_ENGINE_CONTAINER_ROOTLESS"] = "1"
+            uid: Optional[int] = None
+            gid: Optional[int] = None
+            try:
+                u = pwd.getpwnam(cfg["user"])
+                uid, gid = u.pw_uid, u.pw_gid
+                env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(uid)
+                env["TRUEOPEN_ENGINE_CONTAINER_GID"] = str(gid)
+            except KeyError:
+                pass
+            env["XDG_RUNTIME_DIR"] = _prepare_safe_runtime_dir(cfg["root"], uid, gid)
     code = subprocess.run([os.path.join(here, "bin", "install"), here], env=env, stdin=subprocess.DEVNULL).returncode
     if code != 0:
         again_zh, again_en = ("Running it again does not help; settle what it says above first", "Running it again does not help; settle what it says above first") if code in FINAL_EXITS else ("It can simply be run again", "It can simply be run again")
@@ -129,7 +201,8 @@ def _state(cfg: Dict[str, Any]) -> Tuple[str, str]:
     """(file that keeps the result, what the result is valid for)."""
     # The driver belongs to it: another one can compute something else.
     card = [[g["name"], g["driver"]] for g in hostinfo.gpus() if g["index"] == cfg["gpu"]]
-    what = [cfg["engine_package"]["sha256"], cfg["gpu"], [[r["registry_sha256"], r["registry_entry"], r["chain_model_id"]] for r in cfg["rows"]], card]
+    what = [cfg["engine_package"]["sha256"], cfg["gpu"],
+            [[r["registry_sha256"], r["registry_entry"], r.get("manifest_sha256"), r.get("profile_version"), r["chain_model_id"]] for r in cfg["rows"]], card]
     return os.path.join(cfg["root"], "state", "selftest"), hashlib.sha256(json.dumps(what).encode()).hexdigest()
 
 
@@ -153,12 +226,12 @@ def _cases(cfg: Dict[str, Any], maker: Dict[str, Any], user: pwd.struct_passwd) 
     cases = [c for c in (test or {}).get("cases", []) if c["variant"] in names]
     if not cases:
         return []
-    base = maker["base"] or packages.REGISTRY  # the inputs are pinned by hash
+    base = maker["base"] or (cfg["rows"][0]["manifest_url"].rsplit("/", 1)[0] if not cfg["rows"][0].get("registry_url") and cfg["rows"][0].get("manifest_url") else packages.REGISTRY)
     folder = os.path.join(cfg["root"], "data", "selftest")
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
     listing = []
-    entries = {r["model"]: r["registry_entry"] for r in cfg["rows"]}
+    entries = {r["model"]: r["registry_entry"] or r["model"] for r in cfg["rows"]}
     for case in cases:
         files = []
         for pin in [case["request"], *case["inputs"]]:
@@ -200,9 +273,21 @@ def selftest(cfg: Dict[str, Any], maker: Dict[str, Any]) -> bool:
     env = {**BASE_ENV, **variables(cfg)}
     if cases:
         env["TRUEOPEN_ENGINE_SELFTEST"] = os.path.join(cfg["root"], "data", "selftest")
+    run_uid, run_gid = user.pw_uid, user.pw_gid
+    if cfg.get("container_runtime"):
+        rt = hostinfo.container_runtime_status(cfg.get("user", "trueopen"))
+        if rt["available"] and rt["kind"]:
+            env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
+        if rt["available"] and rt["rootless"]:
+            env["XDG_RUNTIME_DIR"] = _prepare_safe_runtime_dir(cfg["root"], user.pw_uid, user.pw_gid)
+        elif rt["available"] and not rt["rootless"] and os.geteuid() == 0:
+            # Route B: rootful Docker fallback runs the narrow wrapper as root while keeping the container itself at trueopen uid/gid.
+            run_uid, run_gid = 0, 0
+            env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(user.pw_uid)
+            env["TRUEOPEN_ENGINE_CONTAINER_GID"] = str(user.pw_gid)
     last = ""
     child = subprocess.Popen([os.path.join(cfg["root"], "engine", "bin", "selftest")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, errors="replace", cwd=cfg["root"],
-                             env=env, user=user.pw_uid, group=user.pw_gid, extra_groups=[])
+                             env=env, user=run_uid, group=run_gid, extra_groups=[])
     try:
         for line in child.stdout or ():
             sys.stdout.write("   " + line)

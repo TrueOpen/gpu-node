@@ -1,0 +1,3 @@
+# Track engine package executables under engines/*/bin/ despite repo-root bin/ ignore.
+!*/bin/
+!*/bin/*

@@ -67,6 +67,8 @@ def missing(cfg: Dict[str, Any], registration: Dict[str, Any], bond: int) -> Tup
     if state.get("role_lock") != WORKER:
         now.append({"@type": "/hub.v1.MsgSwitchServiceRoleLock", "operator_address": op, "new_role": WORKER})
     for r in rows:
+        if not r["env_class_id"]:
+            continue
         env = chain.env_class(op, r["chain_model_id"])
         if (env.get("state") or {}).get("env_class_id") != r["env_class_id"]:
             now.append({"@type": "/task.v1.MsgDeclareOperatorEnvClass", "operator_address": op, "env_class_id": r["env_class_id"], "model_id": b64(r["chain_model_id"])})

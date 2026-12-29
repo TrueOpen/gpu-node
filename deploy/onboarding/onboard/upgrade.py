@@ -15,7 +15,7 @@ import pathlib
 import shutil
 from typing import Any, Dict, Optional
 
-from . import engine, fetch, services
+from . import engine, fetch, packages, services
 from .journal import Journal
 from .ui import Refused, say
 
@@ -167,6 +167,9 @@ def restore_last_good(root: str, journal: Journal) -> Dict[str, Any]:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(source, dest + ".new")
             os.replace(dest + ".new", dest)
+    if old.get("manifest_source"):
+        msrc = old["manifest_source"]
+        packages.write_hf_ref(os.path.join(root, "weights"), msrc["model_root"], msrc["revision"])
     services.manager(old).install(journal)
     return old
 
@@ -194,6 +197,9 @@ def undo(root: str, journal: Journal) -> Optional[Dict[str, Any]]:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(source, dest + ".new")
             os.replace(dest + ".new", dest)
+    if old.get("manifest_source"):
+        msrc = old["manifest_source"]
+        packages.write_hf_ref(os.path.join(root, "weights"), msrc["model_root"], msrc["revision"])
     services.manager(old).install(journal)
     finish(root)
     return old

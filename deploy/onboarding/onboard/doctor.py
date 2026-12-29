@@ -245,12 +245,21 @@ def check_on_chain(t: Target) -> List[Row]:
         return []
     out, chain = [], Chain(t.net)
     for r in fitting_rows(t):
-        if not r["manifest_url"] or not r["registry_url"]:
+        if not r["manifest_url"]:
             continue
         try:
             raw = fetch.small({"url": r["manifest_url"], "sha256": r["manifest_sha256"]}, "manifest", packages.MAX_BYTES)
-            named = json.loads(raw)["ivc_registry"]
-            differs = [key for key, theirs in (("registry_sha256", bare(named["registry_sha256"])), ("env_class_id", named["env_class_id"]), ("registry_entry", named["entry"])) if r[key] != theirs]
+            doc = json.loads(raw)
+            if r["registry_url"]:
+                named = doc["ivc_registry"]
+                differs = [key for key, theirs in (("registry_sha256", bare(named["registry_sha256"])), ("env_class_id", named["env_class_id"]), ("registry_entry", named["entry"])) if r[key] != theirs]
+            else:
+                ident = doc["identity"]
+                differs = []
+                if bare(str(ident["model_id"])) != r["chain_model_id"]:
+                    differs.append("model_id")
+                if ident["profile_version"] != r["profile_version"]:
+                    differs.append("profile_version")
             if bare(chain.profile(r["chain_model_id"], r["profile_version"]).get("manifest_hash") or "") != packages.manifest_hash(raw):
                 differs.append("manifest_hash")
         except (Refused, ChainError, KeyError, ValueError, TypeError, AttributeError) as err:
@@ -332,6 +341,23 @@ def read_engine_needs(t: Target, package: Dict[str, Any]) -> List[Row]:
         zh, en = (err.zh, err.en) if isinstance(err, Refused) else (str(err), str(err))
         return [Row(FAIL, "engine-needs", f"The engine package cannot be used: {en}", f"The engine package cannot be used: {en}")]
     return []
+
+
+def check_container_runtime(t: Target) -> List[Row]:
+    """When an engine package declares container_runtime, require Podman/Docker + NVIDIA Container Toolkit or CDI."""
+    if not t.engine_needs.get("container_runtime"):
+        return []
+    st = hostinfo.container_runtime_status()
+    if not st["available"] or not st["nvidia_toolkit"]:
+        return [Row(FAIL, "container-runtime", f"Container runtime check failed: {st['detail']}.",
+                    f"Container runtime check failed: {st['detail']}.",
+                    "Install rootless Podman (recommended) or Docker with the NVIDIA Container Toolkit / CDI; never add the service user to the host docker group.",
+                    "Install rootless Podman (recommended) or Docker with the NVIDIA Container Toolkit / CDI; never add the service user to the host docker group.")]
+    if not st["rootless"]:
+        return [Row(WARN, "container-runtime", f"Container runtime ready ({st['detail']}): rootful daemon detected; the installer will isolate the engine in a narrow root-owned unit and never add the service user to the docker group.",
+                    f"Container runtime ready ({st['detail']}): rootful daemon detected; the installer will isolate the engine in a narrow root-owned unit and never add the service user to the docker group.")]
+    return [Row(PASS, "container-runtime", f"Rootless container runtime ready ({st['detail']}).",
+                f"Rootless container runtime ready ({st['detail']}).")]
 
 
 def check_memory_disk(t: Target) -> List[Row]:
@@ -672,28 +698,29 @@ def check_registration(net: Dict[str, Any], operator: str, service: str, rows: L
             out.append(Row(PASS if fresh else WARN if lapsed else FAIL, "model-support", f"{name}: {'declared' if fresh else 'the declaration has lapsed; no orders come' if lapsed else 'support is not declared'}",
                            f"{name}: {'declared' if fresh else 'the declaration has lapsed; no orders come' if lapsed else 'support is not declared'}",
                            "" if fresh else "Declare it (./node.sh next-steps).", "" if fresh else "Declare it (./node.sh next-steps)."))
-            env = chain.env_class(operator, r["chain_model_id"])
-            state = env.get("state") or {}
-            ok = bool(env.get("declared")) and state.get("env_class_id") == r["env_class_id"] and bool(env.get("allowed_for_model"))
-            out.append(Row(PASS if ok else FAIL, "env-class", f"{name}: environment class {'matches' if ok else 'not declared or different; the node would never take orders and would not say why'}",
-                           f"{name}: environment class {'matches' if ok else 'not declared or different; the node would never take orders and would not say why'}",
-                           "" if ok else "Declare it as shown by ./node.sh next-steps.", "" if ok else "Declare it as shown by ./node.sh next-steps."))
+            if r["env_class_id"]:
+                env = chain.env_class(operator, r["chain_model_id"])
+                state = env.get("state") or {}
+                ok = bool(env.get("declared")) and state.get("env_class_id") == r["env_class_id"] and bool(env.get("allowed_for_model"))
+                out.append(Row(PASS if ok else FAIL, "env-class", f"{name}: environment class {'matches' if ok else 'not declared or different; the node would never take orders and would not say why'}",
+                               f"{name}: environment class {'matches' if ok else 'not declared or different; the node would never take orders and would not say why'}",
+                               "" if ok else "Declare it as shown by ./node.sh next-steps.", "" if ok else "Declare it as shown by ./node.sh next-steps."))
     except (ChainError, KeyError, ValueError) as err:
         out.append(Row(FAIL, "registration", f"Could not read the registration: {err}", f"Could not read the registration: {err}"))
     return out
 
 
 # check_engine comes first: it reads what the engine asks of the machine.
-CHECKS: List[Callable[[Target], List[Row]]] = [check_engine, check_licences, check_system, check_gpu, check_resources, check_memory_disk, check_ports, check_network, check_on_chain]
+CHECKS: List[Callable[[Target], List[Row]]] = [check_engine, check_container_runtime, check_licences, check_system, check_gpu, check_resources, check_memory_disk, check_ports, check_network, check_on_chain]
 
 
 def groups(t: Target) -> Dict[Any, List[Dict[str, Any]]]:
     """The rows that fit this machine, by what one node can run together: one engine package, one registration
-    file and one environment class, because the chain keeps a single class per operator."""
+    file (or manifest), and one environment class, because the chain keeps a single class per operator."""
     out: Dict[Any, List[Dict[str, Any]]] = {}
     for r in fitting_rows(t):
         package = packages.engine_package(t.table, r)[0]
-        out.setdefault((r["package"], r["registry_sha256"], r["env_class_id"], package and package["sha256"]), []).append(r)
+        out.setdefault((r["package"], r["registry_sha256"], r["manifest_sha256"], r["profile_version"], r["env_class_id"], package and package["sha256"]), []).append(r)
     return out
 
 
@@ -701,7 +728,7 @@ def settle_models(t: Target) -> None:
     """Without --models: what is open to everybody and can be installed here, if that is a single choice."""
     if t.models:
         return
-    free = [g for key, rows in groups(t).items() if key[3] for g in [[r for r in rows if not why_not_open(t.table, r)]] if g]
+    free = [g for key, rows in groups(t).items() if key[5] for g in [[r for r in rows if not why_not_open(t.table, r)]] if g]
     if len(free) == 1:
         t.models = sorted({r["model"] for r in free[0]})
 

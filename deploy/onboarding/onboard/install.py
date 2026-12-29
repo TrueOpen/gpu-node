@@ -145,10 +145,18 @@ def node_config(cfg: Dict[str, Any], pin: str) -> Dict[str, Any]:
     node: Dict[str, Any] = {"rpc_endpoint": net["rpc_endpoint"], "rest_endpoint": net["rest_endpoint"]}
     if net.get("node_tls_pubkey_hash"):
         node["tls"] = {"pubkey_hash": net["node_tls_pubkey_hash"]}
-    diffusion: Dict[str, Any] = {
-        "registry_path": f"{root}/registry/registry.json", "registry_sha256": rows[0]["registry_sha256"], "state_dir": f"{data}/diffusion",
-        "generate_queue_wait_ms": 120000, "opening_poll_ms": 3000}
-    diffusion.update(connection.node_settings(cfg["connection"], root, cfg["ports"], pin, cfg["max_opening_bytes"]))
+    is_model_mgmt = connection.target(cfg["connection"]) == connection.MODEL_MANAGEMENT
+    model_manifest: Dict[str, Any] = {"cache_dir": f"{data}/manifests"}
+    if is_model_mgmt:
+        model_manifest["hf_hub_cache"] = f"{root}/weights/hf-hub"
+        model_management = connection.model_management_settings(cfg["connection"], root, cfg["ports"], cfg.get("max_concurrency", 1))
+        diffusion: Dict[str, Any] = {}
+    else:
+        model_management = {"max_concurrency": 1}
+        diffusion = {
+            "registry_path": f"{root}/registry/registry.json", "registry_sha256": rows[0]["registry_sha256"], "state_dir": f"{data}/diffusion",
+            "generate_queue_wait_ms": 120000, "opening_poll_ms": 3000}
+        diffusion.update(connection.node_settings(cfg["connection"], root, cfg["ports"], pin, cfg["max_opening_bytes"]))
     relay_cfg = cfg.get("outbound_relay")
     if relay_cfg and relay_cfg.get("enabled"):
         audit_material: Dict[str, Any] = {
@@ -172,25 +180,27 @@ def node_config(cfg: Dict[str, Any], pin: str) -> Dict[str, Any]:
             "key_service_listen": f"0.0.0.0:{cfg['ports']['keys']}",
             "key_service_endpoint": f"https://{cfg['public_host']}:{cfg['public_port']}",
         }
-    return {
+    out: Dict[str, Any] = {
         "mode": "real", "chain_id": net["chain_id"], "admin": {"uds_path": f"{root}/run/cortexd.sock"}, "node": node,
         "keeper": {"poll_interval_ms": 500, "event_fetch_concurrency": 4, "max_lag_blocks": 40, "read_behind_blocks": 1, "fast_join_lookback_blocks": 7200},
         "task_execution": {"retry_delay_ms": 2000, "max_retry_delay_ms": 15000, "max_retry_attempts": 1000, "max_output_bytes": 67108864, "input_resolver": "nexus"},
         "nexus": {"allow_insecure_descriptor": False},
         "tx": {"enabled": True, "max_fee_amount": 2000000, "fee_denom": net.get("fee_denom", "uusdc"), "max_attempts": 5, "poll_attempts": 450, "gas_limit": 2000000},
-        "artifacts": {"root": f"{data}/evidence"}, "store": {"path": f"{data}/store"}, "model_manifest": {"cache_dir": f"{data}/manifests"},
+        "artifacts": {"root": f"{data}/evidence"}, "store": {"path": f"{data}/store"}, "model_manifest": model_manifest,
         "signer": {"uri": f"file://{root}/keys", "password_file": f"{root}/keys/password", "readiness_proof_interval_ms": 30000},
         "self_rescue": {"enabled": False}, "challenge_verifier": {"enabled": False}, "health": {"bind": f"127.0.0.1:{cfg['ports']['health']}"},
         "local_identity": {"operator_address": cfg["operator"], "service_key_ref": "service.json", "model_service_id": f"onboarding-{cfg['engine']}",
                            "supported_model_profiles": [f"{x}={r['profile_kind']}" for x, r in zip(ref, rows)]},
-        "model_management": {"max_concurrency": 1},
+        "model_management": model_management,
         "dispatch": {
             "builders": cfg["builders"], "retiring_builders": [], "evidence_retention_blocks": 201600,
             "handraise": {"heartbeat_ms": 10000, "ttl_ms": 30000, "min_change_interval_ms": 500}, "min_price_bid": {x: r["min_price_bid"] for x, r in zip(ref, rows)},
             "stream": {"keepalive_ms": 15000, "max_missed": 3}, "receipt_rescue_margin_blocks": 20, "omission": {"roster_grace_blocks": 20, "challenge_margin_blocks": 5},
             "honour_chain_pause": True, "intake_gate": {"file": f"{root}/run/intake.json", "max_age_s": 15}},
-        "diffusion": diffusion,
         "audit_material": audit_material}
+    if not is_model_mgmt:
+        out["diffusion"] = diffusion
+    return out
 
 
 def stunnel_config(cfg: Dict[str, Any]) -> str:
@@ -216,7 +226,29 @@ TIMEOUTidle = 720
 
 def service_specs(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     root, link = cfg["root"], "engine"
-    out = [{"name": "engine", "argv": [f"{root}/engine/bin/start"], "env": engine.variables(cfg), "after": [], "writable": [f"{root}/data", "/dev/shm"], "final_exits": engine.FINAL_EXITS}]
+    eng_env = engine.variables(cfg)
+    eng_spec: Dict[str, Any] = {"name": "engine", "argv": [f"{root}/engine/bin/start"], "env": eng_env, "after": [], "writable": [f"{root}/data", "/dev/shm"], "final_exits": engine.FINAL_EXITS}
+    if cfg.get("container_runtime"):
+        rt = hostinfo.container_runtime_status(cfg.get("user", SERVICE_USER))
+        if rt["available"] and rt["rootless"]:
+            # Route A: rootless Podman/Docker owned by trueopen (keeps writable XDG_RUNTIME_DIR under root/run).
+            eng_spec["container_rootless"] = True
+            eng_spec["writable"] = [f"{root}/data", f"{root}/run", "/dev/shm"]
+            eng_env["XDG_RUNTIME_DIR"] = f"{root}/run/engine-rt"
+            if rt["kind"]:
+                eng_env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
+        elif rt["available"] and not rt["rootless"]:
+            # Route B: isolate rootful Docker daemon behind a narrow root-owned unit; never add trueopen to host docker group.
+            eng_spec["run_as_root_container_wrapper"] = True
+            if rt["kind"]:
+                eng_env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
+            try:
+                u = pwd.getpwnam(cfg.get("user", SERVICE_USER))
+                eng_env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(u.pw_uid)
+                eng_env["TRUEOPEN_ENGINE_CONTAINER_GID"] = str(u.pw_gid)
+            except KeyError:
+                pass
+    out = [eng_spec]
     if connection.tunnelled(cfg["connection"]):
         link = "tunnel"
         out.append({"name": "tunnel", "argv": [shutil.which("stunnel4") or shutil.which("stunnel") or "stunnel", f"{root}/etc/stunnel.conf"], "env": {}, "after": ["engine"], "writable": [f"{root}/run"]})
@@ -346,7 +378,9 @@ def replace(target: Target, cfg: Dict[str, Any], maker: Dict[str, Any], programs
     # Before anything large is downloaded: the engine package, and what it asks of the machine.
     archive = engine.fetch_package(cfg, repair=repair_engine)
     target.engine_needs = archive.needs
-    late = [r for r in doctor.check_gpu(target) + doctor.check_memory_disk(target) if r.level == doctor.FAIL]
+    cfg["max_concurrency"] = archive.needs.get("max_concurrency", 1)
+    cfg["container_runtime"] = bool(archive.needs.get("container_runtime"))
+    late = [r for r in doctor.check_gpu(target) + doctor.check_memory_disk(target) + doctor.check_container_runtime(target) if r.level == doctor.FAIL]
     if late:
         doctor.show(late)
         raise Refused("The engine package asks for something this machine lacks; nothing large was downloaded.", "The engine package asks for something this machine lacks; nothing large was downloaded.")
@@ -358,11 +392,21 @@ def replace(target: Target, cfg: Dict[str, Any], maker: Dict[str, Any], programs
         os.chmod(dest, 0o755)
 
     step("4/8 Registration file and model files (may take long; run again if interrupted)", "4/8 Registration file and model files (may take long; run again if interrupted)")
-    registry = os.path.join(root, "registry", "registry.json")
-    fetch.fetch_or_copy({"url": rows[0]["registry_url"], "sha256": rows[0]["registry_sha256"]}, registry, "registry.json")
-    entries = json.loads(pathlib.Path(registry).read_text())["models"]
-    items = list(dict.fromkeys(i for r in rows for i in packages.weight_items(target.table, r, entries[r["registry_entry"]])))
-    fetch.fetch_weights(items, os.path.join(root, "weights"), os.path.join(root, "weights.previous") if upgrade.pending(root) else "")
+    weights_prev = os.path.join(root, "weights.previous") if upgrade.pending(root) else ""
+    if rows[0]["registry_url"]:
+        registry = os.path.join(root, "registry", "registry.json")
+        fetch.fetch_or_copy({"url": rows[0]["registry_url"], "sha256": rows[0]["registry_sha256"]}, registry, "registry.json")
+        entries = json.loads(pathlib.Path(registry).read_text())["models"]
+        items = list(dict.fromkeys(i for r in rows for i in packages.weight_items(target.table, r, entries[r["registry_entry"]])))
+        fetch.fetch_weights(items, os.path.join(root, "weights"), weights_prev)
+    else:
+        manifest_path = os.path.join(root, "registry", "manifest.canonical.json")
+        fetch.fetch_or_copy({"url": rows[0]["manifest_url"], "sha256": rows[0]["manifest_sha256"]}, manifest_path, "manifest.canonical.json")
+        manifest_doc = json.loads(pathlib.Path(manifest_path).read_text())
+        items, msrc = packages.manifest_weight_items(target.table, rows[0], manifest_doc)
+        cfg["manifest_source"] = msrc
+        fetch.fetch_weights(items, os.path.join(root, "weights"), weights_prev)
+        packages.write_hf_ref(os.path.join(root, "weights"), msrc["model_root"], msrc["revision"])
 
     step("5/8 Inference engine", "5/8 Inference engine")
     engine.install(cfg, archive, journal, repair=repair_engine)

@@ -31,6 +31,11 @@ All three get these variables:
 | `TRUEOPEN_ENGINE_DATA` | directory the service user can write |
 | `TRUEOPEN_ENGINE_ID` | 12 hex digits, one value per node; see `/dev/shm` below |
 | `TRUEOPEN_ENGINE_CHAIN_REST` | chain REST endpoint |
+| `TRUEOPEN_ENGINE_MANIFEST` | pure-manifest packages only: path to verified `manifest.canonical.json` |
+| `TRUEOPEN_ENGINE_HF_HUB_CACHE` | pure-manifest packages only: `<root>/weights/hf-hub` |
+| `TRUEOPEN_ENGINE_MODEL_DIR` | pure-manifest packages only: verified snapshot directory under `hf-hub` |
+| `TRUEOPEN_ENGINE_SERVED_MODEL` | pure-manifest packages only: `manifest.source.repo_id` expected on `/v1/models` |
+| `TRUEOPEN_ENGINE_API_KEY_FILE` | pure-manifest packages only: `<root>/secrets/api_key` (mode 600) |
 | `TRUEOPEN_ENGINE_CACHE` | `bin/install` only: a directory that outlives interrupted and later installations |
 | `TRUEOPEN_ENGINE_SELFTEST` | `bin/selftest` only, if the model package has test cases |
 
@@ -80,6 +85,8 @@ not know is refused. It is read before anything large is downloaded.
 | `one_card_visible` | true: refuse a machine on which more than one card is visible |
 | `shm_min_gb` | least size of `/dev/shm`, whole GB |
 | `swap_off` | true: refuse while swap is on, instead of a warning |
+| `container_runtime` | true: require rootless Podman or Docker + NVIDIA Container Toolkit/CDI (never adds the service user to the host `docker` group) |
+| `max_concurrency` | positive integer: `model_management.max_concurrency` written to `cortexd.yaml` (default 1) |
 
 ## Memory directory
 
