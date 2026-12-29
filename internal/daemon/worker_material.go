@@ -241,7 +241,7 @@ type materialRuleReader interface {
 // 1 the node takes no new orders until it is there.
 func (p *AuditMaterialPlane) CheckMaterialEndpoint(ctx context.Context) error {
 	reader, ok := p.cfg.Keeper.(ServiceDescriptorReader)
-	if !ok || strings.TrimSpace(p.cfg.KeyListen) == "" {
+	if !ok || !p.hasKeyTransport() {
 		<-ctx.Done()
 		return nil
 	}
