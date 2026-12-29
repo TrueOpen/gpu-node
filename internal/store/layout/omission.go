@@ -74,8 +74,11 @@ type OmissionCase struct {
 	ReportOutcome   int32  `json:"report_outcome,omitempty"`
 	RosterMissSince uint64 `json:"roster_miss_since,omitempty"`
 	NextCheckHeight uint64 `json:"next_check_height,omitempty"`
-	Outcome         int32  `json:"outcome,omitempty"`
-	RetainUntil     uint64 `json:"retain_until,omitempty"`
+	// Unsent counts the transactions in a row that did not land for a reason
+	// other than the evidence.
+	Unsent      uint32 `json:"unsent,omitempty"`
+	Outcome     int32  `json:"outcome,omitempty"`
+	RetainUntil uint64 `json:"retain_until,omitempty"`
 }
 
 func putOmission(b *store.Batch, c OmissionCase) error {

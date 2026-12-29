@@ -60,6 +60,7 @@ type DispatchRosterSource interface {
 const (
 	AlertDispatchOmissionRefused  = "dispatch_omission_challenge_refused"
 	AlertDispatchOmissionConflict = "dispatch_omission_chain_conflict"
+	AlertDispatchOmissionUnsent   = "dispatch_omission_challenge_not_sent"
 )
 
 // omissionLagBlocks is the per-case backoff when the chain does not show the
@@ -525,7 +526,7 @@ func (w *OmissionWatcher) submit(ctx context.Context, c layout.OmissionCase, kin
 		return txclient.Observation{}, errors.New("omission: workload inactive, no Tx client")
 	}
 	return tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(c.TaskID[:]), SessionID: hex.EncodeToString(c.SessionID[:]),
-		Kind: kind, Payload: payload, DeadlineHeight: deadline, MaterialDigest: codec.Hash(id)})
+		Kind: kind, Payload: payload, DeadlineHeight: deadline, CallerRetries: true, MaterialDigest: codec.Hash(id)})
 }
 
 // ownChallenge reports whether the chain already holds challenge id under
@@ -557,16 +558,16 @@ func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, 
 		if own, err := w.ownChallenge(ctx, c, id); err != nil {
 			return "", err
 		} else if !own {
-			if challengeRefused(obs.RejectReason) {
+			// A node that would not take the message may be behind the chain, so only an
+			// executed challenge is a final answer.
+			if obs.Code != txclient.CodeInsufficientFee && challengeRefused(obs.RejectReason) {
 				w.cfg.Logger.Error("omission challenge refused", "alert", AlertDispatchOmissionRefused, "task", c.TaskID.String(), "reason", obs.RejectReason)
 				if strings.Contains(obs.RejectReason, challengeProofInvalid) {
 					return obs.RejectReason, nil
 				}
 				return "", w.close(ctx, c, layout.OmissionAbandoned, "the chain refused the omission challenge: "+obs.RejectReason, 0, p)
 			}
-			w.cfg.Logger.Warn("omission challenge not accepted; retrying", "task", c.TaskID.String(), "reason", obs.RejectReason)
-			_, err := layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) { x.NextCheckHeight = height + w.cfg.RecheckBlocks })
-			return "", err
+			return "", w.unsent(ctx, c, "omission challenge", obs.RejectReason, height, closeAt)
 		}
 	}
 	c, err = layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) {
@@ -576,6 +577,19 @@ func (w *OmissionWatcher) challenge(ctx context.Context, c layout.OmissionCase, 
 		return "", builderclient.Retryable(err)
 	}
 	return "", w.syncChallenge(ctx, c, c.ChallengeID, height, p)
+}
+
+// unsent backs the case off after a transaction that did not land: the wait doubles, and the
+// last try is just before the window is too close to its end.
+func (w *OmissionWatcher) unsent(ctx context.Context, c layout.OmissionCase, what, reason string, height, closeAt uint64) error {
+	next := hrAddSat(height, w.cfg.RecheckBlocks<<min(c.Unsent, 7))
+	if margin := w.cfg.ChallengeMarginBlocks + 1; closeAt > margin {
+		next = min(next, max(height+1, closeAt-margin))
+	}
+	w.cfg.Logger.Error(what+" not accepted; it is sent again later", "alert", AlertDispatchOmissionUnsent, "task", c.TaskID.String(),
+		"service_address", w.addrOr(), "attempt", c.Unsent+1, "next_at_height", next, "window_closes", closeAt, "reason", reason)
+	_, err := layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) { x.NextCheckHeight, x.Unsent = next, c.Unsent+1 })
+	return err
 }
 
 // rosterMissing waits RosterGraceBlocks after the first miss, then reports
@@ -613,13 +627,11 @@ func (w *OmissionWatcher) rosterMissing(ctx context.Context, c layout.OmissionCa
 		if own, err := w.ownChallenge(ctx, c, id); err != nil {
 			return err
 		} else if !own {
-			w.cfg.Logger.Warn("roster-unavailable report not accepted", "task", c.TaskID.String(), "reason", obs.RejectReason)
-			_, err := layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) { x.NextCheckHeight = height + w.cfg.RecheckBlocks })
-			return err
+			return w.unsent(ctx, c, "roster-unavailable report", obs.RejectReason, height, closeAt)
 		}
 	}
 	_, err = layout.UpdateOmissionCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.OmissionCase) {
-		x.State, x.ReportID, x.ReportRound, x.ReportTx, x.NextCheckHeight = layout.OmissionReported, layout.StoredHash(id), round, obs.TxHash, height+1
+		x.State, x.ReportID, x.ReportRound, x.ReportTx, x.NextCheckHeight, x.Unsent = layout.OmissionReported, layout.StoredHash(id), round, obs.TxHash, height+1, 0
 	})
 	return err
 }

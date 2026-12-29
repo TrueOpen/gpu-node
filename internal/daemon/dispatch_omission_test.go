@@ -148,6 +148,7 @@ type omTx struct {
 	mu     sync.Mutex
 	reqs   []txclient.Request
 	reject string
+	code   uint32
 	first  int // with reject set: how many are refused, 0 for all
 	land   func(txclient.Request)
 	paid   bool // a refusal happens in a block
@@ -166,7 +167,7 @@ func (f *omTx) Submit(_ context.Context, r txclient.Request) (txclient.Observati
 	}
 	f.mu.Unlock()
 	if reject != "" {
-		obs := txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, RejectReason: reject, Status: txclient.LifecycleRejected}
+		obs := txclient.Observation{TaskID: r.TaskID, Kind: r.Kind, Rejected: true, Code: f.code, RejectReason: reject, Status: txclient.LifecycleRejected}
 		if f.paid {
 			obs.IncludedHeight = 1
 		}
@@ -626,6 +627,48 @@ func TestRefusedChallengeIsAbandonedButADuplicateIsOurs(t *testing.T) {
 	z.sweepAt(211)
 	if c := z.state(); c.State != layout.OmissionResolved || len(z.tx.requests()) != 2 {
 		t.Fatalf("any other refusal retries: %+v", c)
+	}
+}
+
+// A challenge that does not land, as from a service address that cannot pay, is sent less and
+// less often until just before the window ends.
+func TestUnsentChallengeBacksOff(t *testing.T) {
+	x := newOmission(t, omLeaf(2, 250, "m"))
+	x.chain.params.ChallengeWindowBlocks = 1_000
+	x.tx.reject, x.tx.code = "spendable balance 0uusdc is smaller than 1250uusdc: insufficient funds", txclient.CodeInsufficientFunds
+	x.observe()
+	var sent []uint64
+	for h := uint64(201); h <= 1_210; h++ {
+		before := len(x.tx.requests())
+		x.sweepAt(h)
+		if len(x.tx.requests()) != before {
+			sent = append(sent, h)
+		}
+	}
+	recheck, end := x.w.cfg.RecheckBlocks, 200+uint64(1_000)-x.w.cfg.ChallengeMarginBlocks-1
+	for i := 1; i < len(sent); i++ {
+		if want := min(sent[i-1]+recheck<<min(i-1, 7), end); sent[i] != want {
+			t.Fatalf("submissions at %v: number %d, want at %d", sent, i, want)
+		}
+	}
+	if len(sent) < 6 || sent[len(sent)-1] != end {
+		t.Fatalf("submissions at %v, want the last at %d", sent, end)
+	}
+}
+
+// What a node says that did not take the message is not the chain's answer: it may be behind.
+func TestChallengeTurnedAwayByANodeBehindIsSentAgain(t *testing.T) {
+	x := newOmission(t, omLeaf(2, 250, "m"))
+	x.tx.reject, x.tx.code = "insufficient fee: failed to execute message; message index: 0: DISPATCH_REJECT_CODE_V1_CHALLENGE_PROOF_INVALID: evidence root", txclient.CodeInsufficientFee
+	x.tx.first = 1
+	x.observe()
+	x.sweepAt(201)
+	if c := x.state(); !c.State.Open() || len(x.tx.requests()) != 1 {
+		t.Fatalf("%d challenges, case %+v", len(x.tx.requests()), c)
+	}
+	x.sweepAt(201 + x.w.cfg.RecheckBlocks)
+	if c := x.state(); c.State != layout.OmissionResolved || len(x.tx.requests()) != 2 {
+		t.Fatalf("%d challenges, case %+v", len(x.tx.requests()), c)
 	}
 }
 

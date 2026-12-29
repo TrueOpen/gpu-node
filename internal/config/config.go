@@ -952,7 +952,7 @@ type DispatchOmissionConfig struct {
 type DrawChallengeConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// MaxPerDay bounds the transactions the check sends in one UTC day, each of
-	// which costs its fee. 0 is DefaultDrawChallengesPerDay.
+	// which costs its fee or the node's challenge allowance. 0 is DefaultDrawChallengesPerDay.
 	MaxPerDay uint64 `yaml:"max_per_day"`
 }
 

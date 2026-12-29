@@ -86,15 +86,19 @@ func TestClaimDispatchCompensationRefusesMismatchedParts(t *testing.T) {
 	}
 }
 
+func validOmission() *taskv1.MsgChallengeDispatchOmission {
+	member := &taskv1.DispatchRosterMemberV1{Slot: 1, SlotVersion: 1, OperatorAddress: "trueopen1a", CandidateWeight: 1}
+	return &taskv1.MsgChallengeDispatchOmission{TaskId: bytes.Repeat([]byte{3}, 32), DispatchRound: 0, ChallengerAddress: "trueopen1service",
+		Roster:        &taskv1.DispatchRosterV1{TaskId: bytes.Repeat([]byte{3}, 32), Members: []*taskv1.DispatchRosterMemberV1{member}},
+		HandraiseRoot: &taskv1.SignedHandraiseRootV1{RootHeight: 1}, InclusionProof: &taskv1.HandraiseInclusionProofV1{Leaf: &taskv1.HandraiseRootLeafV1{Admitted: true}},
+		NonInclusionProof: &taskv1.DispatchRosterNonInclusionProofV1{Predecessor: member}}
+}
+
 func TestOmissionAndRosterReportPayloads(t *testing.T) {
 	if !MsgChallengeDispatchOmission.Valid() || !MsgReportDispatchRosterUnavailable.Valid() {
 		t.Fatal("not valid kinds")
 	}
-	member := &taskv1.DispatchRosterMemberV1{Slot: 1, SlotVersion: 1, OperatorAddress: "trueopen1a", CandidateWeight: 1}
-	om := &taskv1.MsgChallengeDispatchOmission{TaskId: bytes.Repeat([]byte{3}, 32), DispatchRound: 0, ChallengerAddress: "trueopen1service",
-		Roster:        &taskv1.DispatchRosterV1{TaskId: bytes.Repeat([]byte{3}, 32), Members: []*taskv1.DispatchRosterMemberV1{member}},
-		HandraiseRoot: &taskv1.SignedHandraiseRootV1{RootHeight: 1}, InclusionProof: &taskv1.HandraiseInclusionProofV1{Leaf: &taskv1.HandraiseRootLeafV1{Admitted: true}},
-		NonInclusionProof: &taskv1.DispatchRosterNonInclusionProofV1{Predecessor: member}}
+	om := validOmission()
 	payload, err := MarshalDispatchMessage(MsgChallengeDispatchOmission, om)
 	if err != nil {
 		t.Fatal(err)
