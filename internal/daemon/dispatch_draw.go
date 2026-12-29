@@ -270,6 +270,9 @@ func (w *DrawWatcher) examine(ctx context.Context, c layout.DrawCase, height uin
 	if !bytes.Equal(rec.RecordHash, c.RecordHash[:]) || !bytes.Equal(rec.TaskID, c.TaskID[:]) || rec.Builder != c.Builder || rec.RecordedHeight != c.RecordedHeight {
 		return w.done(ctx, c, "the record event disagrees with the record")
 	}
+	if rec.Record.GetAdmissionCheck() {
+		return w.done(ctx, c, "an admission check order follows no draw")
+	}
 	profile, err := w.cfg.Chain.TaskProfile(ctx, c.TaskID[:])
 	if err != nil {
 		return err

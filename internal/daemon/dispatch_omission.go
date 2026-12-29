@@ -81,6 +81,9 @@ type OmissionConfig struct {
 	// DispatcherConfig.Submitter). An empty address means the workload is
 	// inactive: nothing is submitted and no challenge is judged.
 	Submitter func() (txclient.Client, string)
+	// Admission tells when this node was in no roster because it waited for its
+	// admission check. Nil: never.
+	Admission *AdmissionChecks
 	// SweepEvery spaces Run's sweeps; default 2s.
 	SweepEvery time.Duration
 	// RosterGraceBlocks: blocks without any valid roster before
@@ -326,6 +329,9 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 	if rec.Winner == w.cfg.Operator {
 		return w.close(ctx, c, layout.OmissionClear, "this node won the order", 0, p)
 	}
+	if rec.Record.GetAdmissionCheck() {
+		return w.close(ctx, c, layout.OmissionClear, "an admission check order follows no draw", 0, p)
+	}
 	prof, err := w.cfg.Chain.TaskProfile(ctx, c.TaskID[:])
 	if errors.Is(err, chainclient.ErrNotFound) {
 		return w.lagging(ctx, c, height, "task profile")
@@ -339,6 +345,13 @@ func (w *OmissionWatcher) examine(ctx context.Context, c layout.OmissionCase, he
 	}
 	if len(cands) == 0 {
 		return w.close(ctx, c, layout.OmissionClear, "no held root with an admitted, free, unexpired leaf for the task's profile", 0, p)
+	}
+	awaited, err := w.cfg.Admission.Awaited(ctx, rec.CandidatePoolSnapshotID, prof.ModelID, prof.ProfileVersion)
+	if err != nil {
+		return err
+	}
+	if awaited {
+		return w.close(ctx, c, layout.OmissionClear, "the admission check kept this node out of the draw", 0, p)
 	}
 	rounds, miss, err := w.rosters.fetch(ctx, c.Builder, c.SessionID, rec, height)
 	if err != nil {

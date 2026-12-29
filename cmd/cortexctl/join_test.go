@@ -43,6 +43,8 @@ type joinFakeChain struct {
 	envClass    string
 	notAllowed  bool
 	live        bool
+	check       chainclient.AdmissionCheckView
+	checkErr    error
 	descriptor  []chainclient.ServiceEndpointSnapshot
 	claimable   uint64
 	balance     int64
@@ -80,8 +82,12 @@ func (c *joinFakeChain) OperatorEnvClass(context.Context, string, []byte) (*task
 	return &taskv1.QueryOperatorEnvClassResponse{Declared: true, AllowedForModel: !c.notAllowed, State: &taskv1.OperatorEnvClassState{EnvClassId: c.envClass}}, nil
 }
 
-func (c *joinFakeChain) InferenceSupportLive(context.Context, string, string) (bool, error) {
+func (c *joinFakeChain) ModelSupportLive(context.Context, string, string, bool) (bool, error) {
 	return c.live, c.readErr
+}
+
+func (c *joinFakeChain) AdmissionCheck(context.Context, string, []byte) (chainclient.AdmissionCheckView, error) {
+	return c.check, c.checkErr
 }
 
 func (c *joinFakeChain) ServiceDescriptor(_ context.Context, participant, operator string, _ uint64) (chainclient.ServiceDescriptorSnapshot, error) {
@@ -390,12 +396,26 @@ func TestJoinDeclare(t *testing.T) {
 	if res.EnvClassID != joinTestEnv || !slices.Equal(chain.sent, []txclient.Kind{txclient.MsgDeclareOperatorEnvClass, txclient.MsgDeclareModelSupport}) {
 		t.Fatalf("%+v sent %v", res, chain.sent)
 	}
+	// A text node declares verification too, a node of image or audio models does not.
+	wantVerification := func(want bool) {
+		t.Helper()
+		var msg txclient.DeclareModelSupportMessage
+		if err := json.Unmarshal(chain.payloads[txclient.MsgDeclareModelSupport], &msg); err != nil {
+			t.Fatal(err)
+		}
+		if !msg.InferenceCapability || msg.VerificationCapability != want {
+			t.Fatalf("declared %+v", msg)
+		}
+	}
+	wantVerification(true)
 	chain.sent, chain.envClass, chain.live = nil, joinTestEnv, true
 	if res = declare(); res.State != stateDone || res.Changed || len(chain.sent) != 0 {
 		t.Fatalf("%+v sent %v", res, chain.sent)
 	}
 	chain.live = false // expired
+	j.cfg.Diffusion.ServiceURL = "http://127.0.0.1:8090"
 	declare()
+	wantVerification(false)
 	if !slices.Equal(chain.sent, []txclient.Kind{txclient.MsgDeclareModelSupport}) {
 		t.Fatalf("sent %v", chain.sent)
 	}
@@ -554,4 +574,122 @@ func TestJoinPayout(t *testing.T) {
 	}
 	j.account.Payout.Address = j.account.ServiceAddress
 	wantResult(t, j.again(j.payout(ctx)), stateRefused, "PAYOUT_ADDRESS_INVALID")
+}
+
+func TestJoinStatusAndRequestCheck(t *testing.T) {
+	j, chain := newJoinTest(t)
+	ctx := context.Background()
+	j.submitter = j.account.ServiceAddress // the operator key is elsewhere
+	own := &hubv1.ServiceEndpointV1{EndpointKind: hubv1.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL,
+		Uri: "https://203.0.113.5:18464", ProtocolVersion: "v2", TlsPubkeyHash: bytes.Repeat([]byte{7}, 32)}
+	j.endpoint = func(context.Context, config.Config) (*hubv1.ServiceEndpointV1, error) { return own, nil }
+	status := func() *joinResult { return j.again(j.status(ctx, []string{joinTestModel})) }
+	request := func() *joinResult {
+		return j.again(j.requestCheck(ctx, joinTestModel))
+	}
+	wantStep := func(step string) {
+		t.Helper()
+		res := status()
+		wantResult(t, res, stateIncomplete, "STEP_MISSING")
+		if res.NextStep != step {
+			t.Fatalf("next step %q, want %q", res.NextStep, step)
+		}
+	}
+	set := func(s hubv1.AdmissionCheckStatus) {
+		chain.check = chainclient.AdmissionCheckView{Rule: 1, State: &hubv1.AdmissionCheckState{Status: s, RetryHeight: 77,
+			Reason: hubv1.AdmissionCheckReason_ADMISSION_CHECK_REASON_NO_RESULT}}
+	}
+
+	wantStep("register")
+	chain.register(j.account.ServiceAddress, 0)
+	wantStep("register") // the role lock
+	chain.role = hubv1.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
+	wantStep("declare")
+	chain.check.Rule = 1
+	wantResult(t, request(), stateRefused, "NOT_DECLARED")
+	chain.envClass, chain.live = joinTestEnv, true
+	wantStep("publish-endpoint")
+	chain.register(j.account.ServiceAddress, 1)
+	chain.descriptor = []chainclient.ServiceEndpointSnapshot{{Kind: chainclient.EndpointKindWorkerMaterial, URI: own.Uri, ProtocolVersion: "v2",
+		TLSPubkeyHash: chainclient.NewOptionalHash32(chainclient.HexHash(own.TlsPubkeyHash))}}
+
+	wantResult(t, status(), stateWaiting, "CHECK_NOT_REQUESTED")
+	if len(chain.sent) != 0 {
+		t.Fatalf("status sent %v", chain.sent)
+	}
+	wantResult(t, request(), stateWaiting, "CHECK_RUNNING")
+	var msg hubv1.MsgRequestAdmissionCheck
+	if err := protojson.Unmarshal(chain.payloads[txclient.MsgRequestAdmissionCheck], &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.GetSubmitterAddress() != j.account.ServiceAddress || msg.GetOperatorAddress() != j.account.OperatorAddress {
+		t.Fatalf("message %v", &msg)
+	}
+
+	// While a check runs, has passed or may not be repeated yet, nothing is sent.
+	chain.sent = nil
+	set(hubv1.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_TESTING)
+	wantResult(t, status(), stateWaiting, "CHECK_RUNNING")
+	wantResult(t, request(), stateWaiting, "CHECK_RUNNING")
+	set(hubv1.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_FAILED)
+	res := status()
+	wantResult(t, res, stateRefused, "CHECK_FAILED")
+	if m := res.Models[0]; m.Reason != "no_result" || m.RetryHeight != 77 || m.TakesOrders {
+		t.Fatalf("%+v", m)
+	}
+	wantResult(t, request(), stateRefused, "CHECK_FAILED")
+	set(hubv1.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_PASSED)
+	wantResult(t, request(), stateDone, "")
+	if res = status(); res.State != stateDone || res.Models[0].TakesOrders {
+		t.Fatalf("passed in this epoch: %+v", res)
+	}
+	chain.check.InForce = true
+	if res = status(); res.State != stateDone || !res.Models[0].TakesOrders {
+		t.Fatalf("%+v", res)
+	}
+	set(99)
+	wantResult(t, status(), stateWaiting, "CHECK_RUNNING")
+	chain.check = chainclient.AdmissionCheckView{}
+	if res = request(); res.State != stateDone || len(chain.sent) != 0 {
+		t.Fatalf("%+v sent %v", res, chain.sent)
+	}
+	if res = status(); res.State != stateDone || !res.Models[0].TakesOrders {
+		t.Fatalf("%+v", res)
+	}
+	// Not read is not passed.
+	chain.checkErr = errors.New("no answer")
+	if res = status(); res.State != stateWaiting || res.Models[0].Admission != admissionUnknown || res.Models[0].TakesOrders {
+		t.Fatalf("%+v", res)
+	}
+	chain.checkErr = nil
+	set(hubv1.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_FAILED)
+	chain.check.Retry = true
+	if res = status(); res.Code != "CHECK_FAILED" || res.NextStep != "request-check" {
+		t.Fatalf("%+v", res)
+	}
+	wantResult(t, request(), stateWaiting, "CHECK_RUNNING")
+	if len(chain.sent) != 1 {
+		t.Fatalf("sent %v", chain.sent)
+	}
+
+	// Written for another machine, nothing is sent.
+	j.tx, j.out = nil, t.TempDir()
+	if res = request(); res.State != stateNeedsSignature || len(res.UnsignedFiles) != 1 || len(chain.sent) != 1 {
+		t.Fatalf("%+v sent %v", res, chain.sent)
+	}
+	j.tx = chain
+	chain.submitErr[txclient.MsgRequestAdmissionCheck] = daemon.ErrNoAccount
+	if res = request(); res.Code != "ACCOUNT_NOT_FOUND" || !strings.Contains(res.MessageEN, "--unsigned-out") {
+		t.Fatalf("%+v", res)
+	}
+	chain.submitErr[txclient.MsgRequestAdmissionCheck] = &daemon.RefusedError{Reason: "refused"}
+	wantResult(t, request(), stateRefused, "CHAIN_REJECTED")
+
+	j.endpoint = func(context.Context, config.Config) (*hubv1.ServiceEndpointV1, error) {
+		return nil, errors.New("unread")
+	}
+	chain.check = chainclient.AdmissionCheckView{}
+	if res = status(); res.State != stateDone || !slices.Equal(res.Warnings, []string{"ENDPOINT_NOT_COMPARED"}) {
+		t.Fatalf("%+v", res)
+	}
 }

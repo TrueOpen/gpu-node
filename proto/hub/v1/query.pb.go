@@ -25,7 +25,7 @@ var File_hub_v1_query_proto protoreflect.FileDescriptor
 
 const file_hub_v1_query_proto_rawDesc = "" +
 	"\n" +
-	"\x12hub/v1/query.proto\x12\x06hub.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x15hub/v1/dispatch.proto\x1a\x1ahub/v1/msg_tx_policy.proto\x1a\x19hub/v1/query_bridge.proto\x1a\x1bhub/v1/query_registry.proto\x1a\x1ahub/v1/query_rewards.proto2\xce7\n" +
+	"\x12hub/v1/query.proto\x12\x06hub.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x16hub/v1/admission.proto\x1a\x15hub/v1/dispatch.proto\x1a\x1ahub/v1/msg_tx_policy.proto\x1a\x19hub/v1/query_bridge.proto\x1a\x1bhub/v1/query_registry.proto\x1a\x1ahub/v1/query_rewards.proto2\x85:\n" +
 	"\x05Query\x12h\n" +
 	"\x06Params\x12\x1d.hub.v1.QueryHubParamsRequest\x1a\x1e.hub.v1.QueryHubParamsResponse\"\x1f\x82\xd3\xe4\x93\x02\x19\x12\x17/TrueOpen/hub/v1/params\x12k\n" +
 	"\x06Beacon\x12\x1a.hub.v1.QueryBeaconRequest\x1a\x1b.hub.v1.QueryBeaconResponse\"(\x82\xd3\xe4\x93\x02\"\x12 /TrueOpen/hub/v1/beacon/{height}\x12v\n" +
@@ -74,7 +74,9 @@ const file_hub_v1_query_proto_rawDesc = "" +
 	"\x1bCandidatePoolSnapshotMember\x12/.hub.v1.QueryCandidatePoolSnapshotMemberRequest\x1a0.hub.v1.QueryCandidatePoolSnapshotMemberResponse\"c\x82\xd3\xe4\x93\x02]\x12[/TrueOpen/trueopenhub/v1/candidate_pool/{snapshot_id}/member_by_operator/{operator_address}\x12\xc6\x01\n" +
 	"\x1aBuilderCompensationAccount\x12..hub.v1.QueryBuilderCompensationAccountRequest\x1a/.hub.v1.QueryBuilderCompensationAccountResponse\"G\x82\xd3\xe4\x93\x02A\x12?/TrueOpen/trueopenhub/v1/builder_compensation/{builder_address}\x12k\n" +
 	"\bTxPolicy\x12\x1c.hub.v1.QueryTxPolicyRequest\x1a\x1d.hub.v1.QueryTxPolicyResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/TrueOpen/hub/v1/tx_policy\x12\x9e\x01\n" +
-	"\rProtocolQuota\x12!.hub.v1.QueryProtocolQuotaRequest\x1a\".hub.v1.QueryProtocolQuotaResponse\"F\x82\xd3\xe4\x93\x02@\x12>/TrueOpen/hub/v1/protocol_quota/{holder_address}/{bucket_kind}B&Z$github.com/TrueOpen/node/x/hub/typesb\x06proto3"
+	"\rProtocolQuota\x12!.hub.v1.QueryProtocolQuotaRequest\x1a\".hub.v1.QueryProtocolQuotaResponse\"F\x82\xd3\xe4\x93\x02@\x12>/TrueOpen/hub/v1/protocol_quota/{holder_address}/{bucket_kind}\x12\xa1\x01\n" +
+	"\x0eAdmissionCheck\x12\".hub.v1.QueryAdmissionCheckRequest\x1a#.hub.v1.QueryAdmissionCheckResponse\"F\x82\xd3\xe4\x93\x02@\x12>/TrueOpen/hub/v1/admission_check/{operator_address}/{model_id}\x12\x90\x01\n" +
+	"\x0fAdmissionChecks\x12#.hub.v1.QueryAdmissionChecksRequest\x1a$.hub.v1.QueryAdmissionChecksResponse\"2\x82\xd3\xe4\x93\x02,\x12*/TrueOpen/hub/v1/admission_checks/{status}B&Z$github.com/TrueOpen/node/x/hub/typesb\x06proto3"
 
 var file_hub_v1_query_proto_goTypes = []any{
 	(*QueryHubParamsRequest)(nil),                    // 0: hub.v1.QueryHubParamsRequest
@@ -123,52 +125,56 @@ var file_hub_v1_query_proto_goTypes = []any{
 	(*QueryBuilderCompensationAccountRequest)(nil),   // 43: hub.v1.QueryBuilderCompensationAccountRequest
 	(*QueryTxPolicyRequest)(nil),                     // 44: hub.v1.QueryTxPolicyRequest
 	(*QueryProtocolQuotaRequest)(nil),                // 45: hub.v1.QueryProtocolQuotaRequest
-	(*QueryHubParamsResponse)(nil),                   // 46: hub.v1.QueryHubParamsResponse
-	(*QueryBeaconResponse)(nil),                      // 47: hub.v1.QueryBeaconResponse
-	(*QueryVrfKeyResponse)(nil),                      // 48: hub.v1.QueryVrfKeyResponse
-	(*QueryBuilderSetResponse)(nil),                  // 49: hub.v1.QueryBuilderSetResponse
-	(*QueryBuilderResponse)(nil),                     // 50: hub.v1.QueryBuilderResponse
-	(*QueryBuildersResponse)(nil),                    // 51: hub.v1.QueryBuildersResponse
-	(*QueryFaultResponse)(nil),                       // 52: hub.v1.QueryFaultResponse
-	(*QueryEarningsResponse)(nil),                    // 53: hub.v1.QueryEarningsResponse
-	(*QueryModelResponse)(nil),                       // 54: hub.v1.QueryModelResponse
-	(*QueryModelsResponse)(nil),                      // 55: hub.v1.QueryModelsResponse
-	(*QueryProfileResponse)(nil),                     // 56: hub.v1.QueryProfileResponse
-	(*QueryCortexNodeResponse)(nil),                  // 57: hub.v1.QueryCortexNodeResponse
-	(*QueryServiceBondResponse)(nil),                 // 58: hub.v1.QueryServiceBondResponse
-	(*QueryWorkerQuotaResponse)(nil),                 // 59: hub.v1.QueryWorkerQuotaResponse
-	(*QueryPerformanceCounterResponse)(nil),          // 60: hub.v1.QueryPerformanceCounterResponse
-	(*QueryPerformanceScorePreviewResponse)(nil),     // 61: hub.v1.QueryPerformanceScorePreviewResponse
-	(*QueryPerformanceBucketTotalsResponse)(nil),     // 62: hub.v1.QueryPerformanceBucketTotalsResponse
-	(*QueryPerformanceBucketIDResponse)(nil),         // 63: hub.v1.QueryPerformanceBucketIDResponse
-	(*QueryPenaltyStateResponse)(nil),                // 64: hub.v1.QueryPenaltyStateResponse
-	(*QueryPerformanceScoresResponse)(nil),           // 65: hub.v1.QueryPerformanceScoresResponse
-	(*QueryCandidateSlotWaitlistResponse)(nil),       // 66: hub.v1.QueryCandidateSlotWaitlistResponse
-	(*QueryServiceUnbondingsResponse)(nil),           // 67: hub.v1.QueryServiceUnbondingsResponse
-	(*QueryCurrentServiceKeyResponse)(nil),           // 68: hub.v1.QueryCurrentServiceKeyResponse
-	(*QueryServiceDescriptorResponse)(nil),           // 69: hub.v1.QueryServiceDescriptorResponse
-	(*QueryServiceLifecycleResponse)(nil),            // 70: hub.v1.QueryServiceLifecycleResponse
-	(*QueryModelCapabilityResponse)(nil),             // 71: hub.v1.QueryModelCapabilityResponse
-	(*QueryModelSupportResponse)(nil),                // 72: hub.v1.QueryModelSupportResponse
-	(*QueryDailySupportResponse)(nil),                // 73: hub.v1.QueryDailySupportResponse
-	(*QueryCurrentCandidatePoolResponse)(nil),        // 74: hub.v1.QueryCurrentCandidatePoolResponse
-	(*QueryCandidatePoolSnapshotResponse)(nil),       // 75: hub.v1.QueryCandidatePoolSnapshotResponse
-	(*QueryCandidatePoolMemberResponse)(nil),         // 76: hub.v1.QueryCandidatePoolMemberResponse
-	(*QueryCandidatePoolMembersResponse)(nil),        // 77: hub.v1.QueryCandidatePoolMembersResponse
-	(*QueryCompetitionEpochResponse)(nil),            // 78: hub.v1.QueryCompetitionEpochResponse
-	(*QueryRewardEpochCursorResponse)(nil),           // 79: hub.v1.QueryRewardEpochCursorResponse
-	(*QueryRewardEpochAuditResponse)(nil),            // 80: hub.v1.QueryRewardEpochAuditResponse
-	(*QueryTreasuryResponse)(nil),                    // 81: hub.v1.QueryTreasuryResponse
-	(*QueryBridgeStatusResponse)(nil),                // 82: hub.v1.QueryBridgeStatusResponse
-	(*QueryValidatorBridgeSignerResponse)(nil),       // 83: hub.v1.QueryValidatorBridgeSignerResponse
-	(*QueryFreezeSignalResponse)(nil),                // 84: hub.v1.QueryFreezeSignalResponse
-	(*QueryFreezeSignalsResponse)(nil),               // 85: hub.v1.QueryFreezeSignalsResponse
-	(*QueryEmergencyFreezeVotesResponse)(nil),        // 86: hub.v1.QueryEmergencyFreezeVotesResponse
-	(*QueryTimeoutBucketResponse)(nil),               // 87: hub.v1.QueryTimeoutBucketResponse
-	(*QueryCandidatePoolSnapshotMemberResponse)(nil), // 88: hub.v1.QueryCandidatePoolSnapshotMemberResponse
-	(*QueryBuilderCompensationAccountResponse)(nil),  // 89: hub.v1.QueryBuilderCompensationAccountResponse
-	(*QueryTxPolicyResponse)(nil),                    // 90: hub.v1.QueryTxPolicyResponse
-	(*QueryProtocolQuotaResponse)(nil),               // 91: hub.v1.QueryProtocolQuotaResponse
+	(*QueryAdmissionCheckRequest)(nil),               // 46: hub.v1.QueryAdmissionCheckRequest
+	(*QueryAdmissionChecksRequest)(nil),              // 47: hub.v1.QueryAdmissionChecksRequest
+	(*QueryHubParamsResponse)(nil),                   // 48: hub.v1.QueryHubParamsResponse
+	(*QueryBeaconResponse)(nil),                      // 49: hub.v1.QueryBeaconResponse
+	(*QueryVrfKeyResponse)(nil),                      // 50: hub.v1.QueryVrfKeyResponse
+	(*QueryBuilderSetResponse)(nil),                  // 51: hub.v1.QueryBuilderSetResponse
+	(*QueryBuilderResponse)(nil),                     // 52: hub.v1.QueryBuilderResponse
+	(*QueryBuildersResponse)(nil),                    // 53: hub.v1.QueryBuildersResponse
+	(*QueryFaultResponse)(nil),                       // 54: hub.v1.QueryFaultResponse
+	(*QueryEarningsResponse)(nil),                    // 55: hub.v1.QueryEarningsResponse
+	(*QueryModelResponse)(nil),                       // 56: hub.v1.QueryModelResponse
+	(*QueryModelsResponse)(nil),                      // 57: hub.v1.QueryModelsResponse
+	(*QueryProfileResponse)(nil),                     // 58: hub.v1.QueryProfileResponse
+	(*QueryCortexNodeResponse)(nil),                  // 59: hub.v1.QueryCortexNodeResponse
+	(*QueryServiceBondResponse)(nil),                 // 60: hub.v1.QueryServiceBondResponse
+	(*QueryWorkerQuotaResponse)(nil),                 // 61: hub.v1.QueryWorkerQuotaResponse
+	(*QueryPerformanceCounterResponse)(nil),          // 62: hub.v1.QueryPerformanceCounterResponse
+	(*QueryPerformanceScorePreviewResponse)(nil),     // 63: hub.v1.QueryPerformanceScorePreviewResponse
+	(*QueryPerformanceBucketTotalsResponse)(nil),     // 64: hub.v1.QueryPerformanceBucketTotalsResponse
+	(*QueryPerformanceBucketIDResponse)(nil),         // 65: hub.v1.QueryPerformanceBucketIDResponse
+	(*QueryPenaltyStateResponse)(nil),                // 66: hub.v1.QueryPenaltyStateResponse
+	(*QueryPerformanceScoresResponse)(nil),           // 67: hub.v1.QueryPerformanceScoresResponse
+	(*QueryCandidateSlotWaitlistResponse)(nil),       // 68: hub.v1.QueryCandidateSlotWaitlistResponse
+	(*QueryServiceUnbondingsResponse)(nil),           // 69: hub.v1.QueryServiceUnbondingsResponse
+	(*QueryCurrentServiceKeyResponse)(nil),           // 70: hub.v1.QueryCurrentServiceKeyResponse
+	(*QueryServiceDescriptorResponse)(nil),           // 71: hub.v1.QueryServiceDescriptorResponse
+	(*QueryServiceLifecycleResponse)(nil),            // 72: hub.v1.QueryServiceLifecycleResponse
+	(*QueryModelCapabilityResponse)(nil),             // 73: hub.v1.QueryModelCapabilityResponse
+	(*QueryModelSupportResponse)(nil),                // 74: hub.v1.QueryModelSupportResponse
+	(*QueryDailySupportResponse)(nil),                // 75: hub.v1.QueryDailySupportResponse
+	(*QueryCurrentCandidatePoolResponse)(nil),        // 76: hub.v1.QueryCurrentCandidatePoolResponse
+	(*QueryCandidatePoolSnapshotResponse)(nil),       // 77: hub.v1.QueryCandidatePoolSnapshotResponse
+	(*QueryCandidatePoolMemberResponse)(nil),         // 78: hub.v1.QueryCandidatePoolMemberResponse
+	(*QueryCandidatePoolMembersResponse)(nil),        // 79: hub.v1.QueryCandidatePoolMembersResponse
+	(*QueryCompetitionEpochResponse)(nil),            // 80: hub.v1.QueryCompetitionEpochResponse
+	(*QueryRewardEpochCursorResponse)(nil),           // 81: hub.v1.QueryRewardEpochCursorResponse
+	(*QueryRewardEpochAuditResponse)(nil),            // 82: hub.v1.QueryRewardEpochAuditResponse
+	(*QueryTreasuryResponse)(nil),                    // 83: hub.v1.QueryTreasuryResponse
+	(*QueryBridgeStatusResponse)(nil),                // 84: hub.v1.QueryBridgeStatusResponse
+	(*QueryValidatorBridgeSignerResponse)(nil),       // 85: hub.v1.QueryValidatorBridgeSignerResponse
+	(*QueryFreezeSignalResponse)(nil),                // 86: hub.v1.QueryFreezeSignalResponse
+	(*QueryFreezeSignalsResponse)(nil),               // 87: hub.v1.QueryFreezeSignalsResponse
+	(*QueryEmergencyFreezeVotesResponse)(nil),        // 88: hub.v1.QueryEmergencyFreezeVotesResponse
+	(*QueryTimeoutBucketResponse)(nil),               // 89: hub.v1.QueryTimeoutBucketResponse
+	(*QueryCandidatePoolSnapshotMemberResponse)(nil), // 90: hub.v1.QueryCandidatePoolSnapshotMemberResponse
+	(*QueryBuilderCompensationAccountResponse)(nil),  // 91: hub.v1.QueryBuilderCompensationAccountResponse
+	(*QueryTxPolicyResponse)(nil),                    // 92: hub.v1.QueryTxPolicyResponse
+	(*QueryProtocolQuotaResponse)(nil),               // 93: hub.v1.QueryProtocolQuotaResponse
+	(*QueryAdmissionCheckResponse)(nil),              // 94: hub.v1.QueryAdmissionCheckResponse
+	(*QueryAdmissionChecksResponse)(nil),             // 95: hub.v1.QueryAdmissionChecksResponse
 }
 var file_hub_v1_query_proto_depIdxs = []int32{
 	0,  // 0: hub.v1.Query.Params:input_type -> hub.v1.QueryHubParamsRequest
@@ -217,54 +223,58 @@ var file_hub_v1_query_proto_depIdxs = []int32{
 	43, // 43: hub.v1.Query.BuilderCompensationAccount:input_type -> hub.v1.QueryBuilderCompensationAccountRequest
 	44, // 44: hub.v1.Query.TxPolicy:input_type -> hub.v1.QueryTxPolicyRequest
 	45, // 45: hub.v1.Query.ProtocolQuota:input_type -> hub.v1.QueryProtocolQuotaRequest
-	46, // 46: hub.v1.Query.Params:output_type -> hub.v1.QueryHubParamsResponse
-	47, // 47: hub.v1.Query.Beacon:output_type -> hub.v1.QueryBeaconResponse
-	48, // 48: hub.v1.Query.VrfKey:output_type -> hub.v1.QueryVrfKeyResponse
-	49, // 49: hub.v1.Query.BuilderSet:output_type -> hub.v1.QueryBuilderSetResponse
-	50, // 50: hub.v1.Query.Builder:output_type -> hub.v1.QueryBuilderResponse
-	51, // 51: hub.v1.Query.Builders:output_type -> hub.v1.QueryBuildersResponse
-	52, // 52: hub.v1.Query.Fault:output_type -> hub.v1.QueryFaultResponse
-	53, // 53: hub.v1.Query.Earnings:output_type -> hub.v1.QueryEarningsResponse
-	54, // 54: hub.v1.Query.Model:output_type -> hub.v1.QueryModelResponse
-	55, // 55: hub.v1.Query.Models:output_type -> hub.v1.QueryModelsResponse
-	56, // 56: hub.v1.Query.Profile:output_type -> hub.v1.QueryProfileResponse
-	57, // 57: hub.v1.Query.CortexNode:output_type -> hub.v1.QueryCortexNodeResponse
-	58, // 58: hub.v1.Query.ServiceBond:output_type -> hub.v1.QueryServiceBondResponse
-	59, // 59: hub.v1.Query.WorkerQuota:output_type -> hub.v1.QueryWorkerQuotaResponse
-	60, // 60: hub.v1.Query.PerformanceCounter:output_type -> hub.v1.QueryPerformanceCounterResponse
-	61, // 61: hub.v1.Query.PerformanceScorePreview:output_type -> hub.v1.QueryPerformanceScorePreviewResponse
-	62, // 62: hub.v1.Query.PerformanceBucketTotals:output_type -> hub.v1.QueryPerformanceBucketTotalsResponse
-	63, // 63: hub.v1.Query.PerformanceBucketID:output_type -> hub.v1.QueryPerformanceBucketIDResponse
-	64, // 64: hub.v1.Query.PenaltyState:output_type -> hub.v1.QueryPenaltyStateResponse
-	65, // 65: hub.v1.Query.PerformanceScores:output_type -> hub.v1.QueryPerformanceScoresResponse
-	66, // 66: hub.v1.Query.CandidateSlotWaitlist:output_type -> hub.v1.QueryCandidateSlotWaitlistResponse
-	67, // 67: hub.v1.Query.ServiceUnbondings:output_type -> hub.v1.QueryServiceUnbondingsResponse
-	68, // 68: hub.v1.Query.CurrentServiceKey:output_type -> hub.v1.QueryCurrentServiceKeyResponse
-	69, // 69: hub.v1.Query.ServiceDescriptor:output_type -> hub.v1.QueryServiceDescriptorResponse
-	70, // 70: hub.v1.Query.ServiceLifecycle:output_type -> hub.v1.QueryServiceLifecycleResponse
-	71, // 71: hub.v1.Query.ModelCapability:output_type -> hub.v1.QueryModelCapabilityResponse
-	72, // 72: hub.v1.Query.ModelSupport:output_type -> hub.v1.QueryModelSupportResponse
-	73, // 73: hub.v1.Query.DailySupport:output_type -> hub.v1.QueryDailySupportResponse
-	74, // 74: hub.v1.Query.CurrentCandidatePool:output_type -> hub.v1.QueryCurrentCandidatePoolResponse
-	75, // 75: hub.v1.Query.CandidatePoolSnapshot:output_type -> hub.v1.QueryCandidatePoolSnapshotResponse
-	76, // 76: hub.v1.Query.CandidatePoolMember:output_type -> hub.v1.QueryCandidatePoolMemberResponse
-	77, // 77: hub.v1.Query.CandidatePoolMembers:output_type -> hub.v1.QueryCandidatePoolMembersResponse
-	78, // 78: hub.v1.Query.CompetitionEpoch:output_type -> hub.v1.QueryCompetitionEpochResponse
-	79, // 79: hub.v1.Query.RewardEpochCursor:output_type -> hub.v1.QueryRewardEpochCursorResponse
-	80, // 80: hub.v1.Query.RewardEpochAudit:output_type -> hub.v1.QueryRewardEpochAuditResponse
-	81, // 81: hub.v1.Query.Treasury:output_type -> hub.v1.QueryTreasuryResponse
-	82, // 82: hub.v1.Query.BridgeStatus:output_type -> hub.v1.QueryBridgeStatusResponse
-	83, // 83: hub.v1.Query.ValidatorBridgeSigner:output_type -> hub.v1.QueryValidatorBridgeSignerResponse
-	84, // 84: hub.v1.Query.FreezeSignal:output_type -> hub.v1.QueryFreezeSignalResponse
-	85, // 85: hub.v1.Query.FreezeSignals:output_type -> hub.v1.QueryFreezeSignalsResponse
-	86, // 86: hub.v1.Query.EmergencyFreezeVotes:output_type -> hub.v1.QueryEmergencyFreezeVotesResponse
-	87, // 87: hub.v1.Query.TimeoutBucket:output_type -> hub.v1.QueryTimeoutBucketResponse
-	88, // 88: hub.v1.Query.CandidatePoolSnapshotMember:output_type -> hub.v1.QueryCandidatePoolSnapshotMemberResponse
-	89, // 89: hub.v1.Query.BuilderCompensationAccount:output_type -> hub.v1.QueryBuilderCompensationAccountResponse
-	90, // 90: hub.v1.Query.TxPolicy:output_type -> hub.v1.QueryTxPolicyResponse
-	91, // 91: hub.v1.Query.ProtocolQuota:output_type -> hub.v1.QueryProtocolQuotaResponse
-	46, // [46:92] is the sub-list for method output_type
-	0,  // [0:46] is the sub-list for method input_type
+	46, // 46: hub.v1.Query.AdmissionCheck:input_type -> hub.v1.QueryAdmissionCheckRequest
+	47, // 47: hub.v1.Query.AdmissionChecks:input_type -> hub.v1.QueryAdmissionChecksRequest
+	48, // 48: hub.v1.Query.Params:output_type -> hub.v1.QueryHubParamsResponse
+	49, // 49: hub.v1.Query.Beacon:output_type -> hub.v1.QueryBeaconResponse
+	50, // 50: hub.v1.Query.VrfKey:output_type -> hub.v1.QueryVrfKeyResponse
+	51, // 51: hub.v1.Query.BuilderSet:output_type -> hub.v1.QueryBuilderSetResponse
+	52, // 52: hub.v1.Query.Builder:output_type -> hub.v1.QueryBuilderResponse
+	53, // 53: hub.v1.Query.Builders:output_type -> hub.v1.QueryBuildersResponse
+	54, // 54: hub.v1.Query.Fault:output_type -> hub.v1.QueryFaultResponse
+	55, // 55: hub.v1.Query.Earnings:output_type -> hub.v1.QueryEarningsResponse
+	56, // 56: hub.v1.Query.Model:output_type -> hub.v1.QueryModelResponse
+	57, // 57: hub.v1.Query.Models:output_type -> hub.v1.QueryModelsResponse
+	58, // 58: hub.v1.Query.Profile:output_type -> hub.v1.QueryProfileResponse
+	59, // 59: hub.v1.Query.CortexNode:output_type -> hub.v1.QueryCortexNodeResponse
+	60, // 60: hub.v1.Query.ServiceBond:output_type -> hub.v1.QueryServiceBondResponse
+	61, // 61: hub.v1.Query.WorkerQuota:output_type -> hub.v1.QueryWorkerQuotaResponse
+	62, // 62: hub.v1.Query.PerformanceCounter:output_type -> hub.v1.QueryPerformanceCounterResponse
+	63, // 63: hub.v1.Query.PerformanceScorePreview:output_type -> hub.v1.QueryPerformanceScorePreviewResponse
+	64, // 64: hub.v1.Query.PerformanceBucketTotals:output_type -> hub.v1.QueryPerformanceBucketTotalsResponse
+	65, // 65: hub.v1.Query.PerformanceBucketID:output_type -> hub.v1.QueryPerformanceBucketIDResponse
+	66, // 66: hub.v1.Query.PenaltyState:output_type -> hub.v1.QueryPenaltyStateResponse
+	67, // 67: hub.v1.Query.PerformanceScores:output_type -> hub.v1.QueryPerformanceScoresResponse
+	68, // 68: hub.v1.Query.CandidateSlotWaitlist:output_type -> hub.v1.QueryCandidateSlotWaitlistResponse
+	69, // 69: hub.v1.Query.ServiceUnbondings:output_type -> hub.v1.QueryServiceUnbondingsResponse
+	70, // 70: hub.v1.Query.CurrentServiceKey:output_type -> hub.v1.QueryCurrentServiceKeyResponse
+	71, // 71: hub.v1.Query.ServiceDescriptor:output_type -> hub.v1.QueryServiceDescriptorResponse
+	72, // 72: hub.v1.Query.ServiceLifecycle:output_type -> hub.v1.QueryServiceLifecycleResponse
+	73, // 73: hub.v1.Query.ModelCapability:output_type -> hub.v1.QueryModelCapabilityResponse
+	74, // 74: hub.v1.Query.ModelSupport:output_type -> hub.v1.QueryModelSupportResponse
+	75, // 75: hub.v1.Query.DailySupport:output_type -> hub.v1.QueryDailySupportResponse
+	76, // 76: hub.v1.Query.CurrentCandidatePool:output_type -> hub.v1.QueryCurrentCandidatePoolResponse
+	77, // 77: hub.v1.Query.CandidatePoolSnapshot:output_type -> hub.v1.QueryCandidatePoolSnapshotResponse
+	78, // 78: hub.v1.Query.CandidatePoolMember:output_type -> hub.v1.QueryCandidatePoolMemberResponse
+	79, // 79: hub.v1.Query.CandidatePoolMembers:output_type -> hub.v1.QueryCandidatePoolMembersResponse
+	80, // 80: hub.v1.Query.CompetitionEpoch:output_type -> hub.v1.QueryCompetitionEpochResponse
+	81, // 81: hub.v1.Query.RewardEpochCursor:output_type -> hub.v1.QueryRewardEpochCursorResponse
+	82, // 82: hub.v1.Query.RewardEpochAudit:output_type -> hub.v1.QueryRewardEpochAuditResponse
+	83, // 83: hub.v1.Query.Treasury:output_type -> hub.v1.QueryTreasuryResponse
+	84, // 84: hub.v1.Query.BridgeStatus:output_type -> hub.v1.QueryBridgeStatusResponse
+	85, // 85: hub.v1.Query.ValidatorBridgeSigner:output_type -> hub.v1.QueryValidatorBridgeSignerResponse
+	86, // 86: hub.v1.Query.FreezeSignal:output_type -> hub.v1.QueryFreezeSignalResponse
+	87, // 87: hub.v1.Query.FreezeSignals:output_type -> hub.v1.QueryFreezeSignalsResponse
+	88, // 88: hub.v1.Query.EmergencyFreezeVotes:output_type -> hub.v1.QueryEmergencyFreezeVotesResponse
+	89, // 89: hub.v1.Query.TimeoutBucket:output_type -> hub.v1.QueryTimeoutBucketResponse
+	90, // 90: hub.v1.Query.CandidatePoolSnapshotMember:output_type -> hub.v1.QueryCandidatePoolSnapshotMemberResponse
+	91, // 91: hub.v1.Query.BuilderCompensationAccount:output_type -> hub.v1.QueryBuilderCompensationAccountResponse
+	92, // 92: hub.v1.Query.TxPolicy:output_type -> hub.v1.QueryTxPolicyResponse
+	93, // 93: hub.v1.Query.ProtocolQuota:output_type -> hub.v1.QueryProtocolQuotaResponse
+	94, // 94: hub.v1.Query.AdmissionCheck:output_type -> hub.v1.QueryAdmissionCheckResponse
+	95, // 95: hub.v1.Query.AdmissionChecks:output_type -> hub.v1.QueryAdmissionChecksResponse
+	48, // [48:96] is the sub-list for method output_type
+	0,  // [0:48] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
@@ -275,6 +285,7 @@ func file_hub_v1_query_proto_init() {
 	if File_hub_v1_query_proto != nil {
 		return
 	}
+	file_hub_v1_admission_proto_init()
 	file_hub_v1_dispatch_proto_init()
 	file_hub_v1_msg_tx_policy_proto_init()
 	file_hub_v1_query_bridge_proto_init()

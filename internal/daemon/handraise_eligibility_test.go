@@ -175,6 +175,9 @@ func TestKeeperHandraiseEligibilityRejectsCurrentNodeAdmissionMismatches(t *test
 		{name: "node status", mutate: func(keeper *handraiseKeeper) { keeper.node.Status = "TOMBSTONED" }},
 		{name: "bond status", mutate: func(keeper *handraiseKeeper) { keeper.bond.Status = "UNBONDING" }},
 		{name: "bond below min stake", mutate: func(keeper *handraiseKeeper) { keeper.bond.ActiveBond = chainclient.NewUint64String(49) }},
+		{name: "reported bond below min stake", mutate: func(keeper *handraiseKeeper) {
+			keeper.bond.Admission = &chainclient.BondAdmissionSnapshot{EffectiveBond: 49, AvailableBond: 49}
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			keeper := activeHandraiseKeeper()

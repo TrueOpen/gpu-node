@@ -131,7 +131,7 @@ func newJoinKeysCommand(stdout io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&o.payout.Address, "payout-address", "", "address that receives the earnings; required without --operator")
 	cmd.Flags().Uint64Var(&o.payout.MinAmount, "payout-min", 1_000_000, "least amount to transfer, in millionths of a USDC")
 	cmd.Flags().Uint64Var(&o.payout.Reserve, "payout-reserve", 1_000_000, "amount kept on the operator address for fees, in millionths of a USDC")
-	cmd.Flags().Uint64Var(&o.payout.IntervalSeconds, "payout-interval", 600, "seconds between two looks of `join payout --watch`")
+	cmd.Flags().Uint64Var(&o.payout.IntervalSeconds, "payout-interval", 600, "seconds between two looks of join payout --watch")
 	cmd.Flags().BoolVar(&o.replacePayout, "replace-payout", false, "replace the payout settings that are there")
 	cmd.Flags().StringVar(&o.hrp, "address-prefix", "trueopen", "address prefix of the chain")
 	for _, name := range []string{"chain-id", "key-dir", "password-file"} {

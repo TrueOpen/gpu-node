@@ -61,8 +61,13 @@ type HubParamsV2 struct {
 	// 3600 to 2592000. Intended genesis value 432000 (5 days). It must be zero when
 	// schema_version is below 4, and is framed in params_hash from version 4 on.
 	MaxEndBlockStepFailureSeconds uint64 `protobuf:"varint,19,opt,name=max_end_block_step_failure_seconds,json=maxEndBlockStepFailureSeconds,proto3" json:"max_end_block_step_failure_seconds,omitempty"`
-	unknownFields                 protoimpl.UnknownFields
-	sizeCache                     protoimpl.SizeCache
+	// Service without a bond, and the admission check. Unset keeps the older rules:
+	// every Worker needs its bond and no check. It must be unset when schema_version
+	// is below 4 and when every field of it is zero. Framed in params_hash only when
+	// set.
+	NoBond        *NoBondParamsV1 `protobuf:"bytes,21,opt,name=no_bond,json=noBond,proto3" json:"no_bond,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HubParamsV2) Reset() {
@@ -228,6 +233,95 @@ func (x *HubParamsV2) GetMaxEndBlockStepFailureSeconds() uint64 {
 	return 0
 }
 
+func (x *HubParamsV2) GetNoBond() *NoBondParamsV1 {
+	if x != nil {
+		return x.NoBond
+	}
+	return nil
+}
+
+// NoBondParamsV1 lets GPU nodes serve without a bond, and checks a Worker with one
+// order before it takes part in dispatch.
+type NoBondParamsV1 struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Credited to every registered GPU node on top of its own bond wherever a bond
+	// admits it: registration, model support, candidate pool, stake score, liability
+	// and quota. Nobody owns it, it cannot be withdrawn or slashed, and no penalty is
+	// computed from it. It gives no seat on a verification panel. Set it to at least
+	// the bond at which the stake score is full, so that every node weighs the same.
+	// Zero: a node needs its own bond. Set at genesis or by a software upgrade, because
+	// the stored support of every model counts it.
+	WaivedBond *v1.Amount `protobuf:"bytes,1,opt,name=waived_bond,json=waivedBond,proto3" json:"waived_bond,omitempty"`
+	// 0: off. 1: a Worker gets orders of a model only once its admission check
+	// (AdmissionCheckState) has passed, with or without a bond. Set at genesis or by a
+	// software upgrade, because Workers already in service have no check yet.
+	AdmissionCheckRule uint32 `protobuf:"varint,2,opt,name=admission_check_rule,json=admissionCheckRule,proto3" json:"admission_check_rule,omitempty"`
+	// Blocks from the record of the check order to its deadline.
+	AdmissionCheckDeadlineBlocks uint64 `protobuf:"varint,3,opt,name=admission_check_deadline_blocks,json=admissionCheckDeadlineBlocks,proto3" json:"admission_check_deadline_blocks,omitempty"`
+	// Blocks a Worker waits after a failed check before it may ask again.
+	AdmissionCheckRetryBlocks uint64 `protobuf:"varint,4,opt,name=admission_check_retry_blocks,json=admissionCheckRetryBlocks,proto3" json:"admission_check_retry_blocks,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *NoBondParamsV1) Reset() {
+	*x = NoBondParamsV1{}
+	mi := &file_hub_v1_params_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NoBondParamsV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NoBondParamsV1) ProtoMessage() {}
+
+func (x *NoBondParamsV1) ProtoReflect() protoreflect.Message {
+	mi := &file_hub_v1_params_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NoBondParamsV1.ProtoReflect.Descriptor instead.
+func (*NoBondParamsV1) Descriptor() ([]byte, []int) {
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *NoBondParamsV1) GetWaivedBond() *v1.Amount {
+	if x != nil {
+		return x.WaivedBond
+	}
+	return nil
+}
+
+func (x *NoBondParamsV1) GetAdmissionCheckRule() uint32 {
+	if x != nil {
+		return x.AdmissionCheckRule
+	}
+	return 0
+}
+
+func (x *NoBondParamsV1) GetAdmissionCheckDeadlineBlocks() uint64 {
+	if x != nil {
+		return x.AdmissionCheckDeadlineBlocks
+	}
+	return 0
+}
+
+func (x *NoBondParamsV1) GetAdmissionCheckRetryBlocks() uint64 {
+	if x != nil {
+		return x.AdmissionCheckRetryBlocks
+	}
+	return 0
+}
+
 // EconomicsParamsV1 groups the Hub side of the TO1 economic model.
 type EconomicsParamsV1 struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -258,13 +352,18 @@ type EconomicsParamsV1 struct {
 	// Intended genesis value 2592000 (30 days): long enough that one deposit cannot
 	// be reused for a series of registrations.
 	ModelDepositHoldSeconds uint64 `protobuf:"varint,6,opt,name=model_deposit_hold_seconds,json=modelDepositHoldSeconds,proto3" json:"model_deposit_hold_seconds,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Most the treasury refunds per UTC day for fees charged above a channel quota that
+	// could not be read. It counts neither as a MsgTreasurySpend nor against
+	// treasury_annual_spend_cap; what is over it waits for the next day. Zero refunds
+	// nothing. Framed in the params hash only when set.
+	OverchargeRefundDailyCap *v1.Amount `protobuf:"bytes,7,opt,name=overcharge_refund_daily_cap,json=overchargeRefundDailyCap,proto3" json:"overcharge_refund_daily_cap,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *EconomicsParamsV1) Reset() {
 	*x = EconomicsParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[1]
+	mi := &file_hub_v1_params_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -276,7 +375,7 @@ func (x *EconomicsParamsV1) String() string {
 func (*EconomicsParamsV1) ProtoMessage() {}
 
 func (x *EconomicsParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[1]
+	mi := &file_hub_v1_params_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -289,7 +388,7 @@ func (x *EconomicsParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EconomicsParamsV1.ProtoReflect.Descriptor instead.
 func (*EconomicsParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{1}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *EconomicsParamsV1) GetServiceUnbondingSeconds() uint64 {
@@ -334,6 +433,13 @@ func (x *EconomicsParamsV1) GetModelDepositHoldSeconds() uint64 {
 	return 0
 }
 
+func (x *EconomicsParamsV1) GetOverchargeRefundDailyCap() *v1.Amount {
+	if x != nil {
+		return x.OverchargeRefundDailyCap
+	}
+	return nil
+}
+
 // HubParamsMetaState is the authoritative Hub params version pointer. It is a
 // singleton written atomically with HubParamsV2 so MsgUpdateHubParams can reject
 // a stale expected_version and so QueryParams can return the frozen
@@ -356,7 +462,7 @@ type HubParamsMetaState struct {
 
 func (x *HubParamsMetaState) Reset() {
 	*x = HubParamsMetaState{}
-	mi := &file_hub_v1_params_proto_msgTypes[2]
+	mi := &file_hub_v1_params_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -368,7 +474,7 @@ func (x *HubParamsMetaState) String() string {
 func (*HubParamsMetaState) ProtoMessage() {}
 
 func (x *HubParamsMetaState) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[2]
+	mi := &file_hub_v1_params_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -381,7 +487,7 @@ func (x *HubParamsMetaState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HubParamsMetaState.ProtoReflect.Descriptor instead.
 func (*HubParamsMetaState) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{2}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *HubParamsMetaState) GetParamsVersion() uint64 {
@@ -417,7 +523,7 @@ type EpochParamsV1 struct {
 
 func (x *EpochParamsV1) Reset() {
 	*x = EpochParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[3]
+	mi := &file_hub_v1_params_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -429,7 +535,7 @@ func (x *EpochParamsV1) String() string {
 func (*EpochParamsV1) ProtoMessage() {}
 
 func (x *EpochParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[3]
+	mi := &file_hub_v1_params_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -442,7 +548,7 @@ func (x *EpochParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpochParamsV1.ProtoReflect.Descriptor instead.
 func (*EpochParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{3}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *EpochParamsV1) GetEpochLengthBlocks() uint64 {
@@ -494,7 +600,7 @@ type SupportParamsV1 struct {
 
 func (x *SupportParamsV1) Reset() {
 	*x = SupportParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[4]
+	mi := &file_hub_v1_params_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -506,7 +612,7 @@ func (x *SupportParamsV1) String() string {
 func (*SupportParamsV1) ProtoMessage() {}
 
 func (x *SupportParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[4]
+	mi := &file_hub_v1_params_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -519,7 +625,7 @@ func (x *SupportParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SupportParamsV1.ProtoReflect.Descriptor instead.
 func (*SupportParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{4}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SupportParamsV1) GetSupportWindowEpochs() uint32 {
@@ -644,7 +750,7 @@ type ModelParamsV1 struct {
 
 func (x *ModelParamsV1) Reset() {
 	*x = ModelParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[5]
+	mi := &file_hub_v1_params_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -656,7 +762,7 @@ func (x *ModelParamsV1) String() string {
 func (*ModelParamsV1) ProtoMessage() {}
 
 func (x *ModelParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[5]
+	mi := &file_hub_v1_params_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -669,7 +775,7 @@ func (x *ModelParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelParamsV1.ProtoReflect.Descriptor instead.
 func (*ModelParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{5}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ModelParamsV1) GetSupportedToolCallParsers() []*v1.ParserRefV1 {
@@ -775,7 +881,7 @@ type CandidatePoolParamsV1 struct {
 
 func (x *CandidatePoolParamsV1) Reset() {
 	*x = CandidatePoolParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[6]
+	mi := &file_hub_v1_params_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -787,7 +893,7 @@ func (x *CandidatePoolParamsV1) String() string {
 func (*CandidatePoolParamsV1) ProtoMessage() {}
 
 func (x *CandidatePoolParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[6]
+	mi := &file_hub_v1_params_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -800,7 +906,7 @@ func (x *CandidatePoolParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CandidatePoolParamsV1.ProtoReflect.Descriptor instead.
 func (*CandidatePoolParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{6}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CandidatePoolParamsV1) GetCandidateSlotHardCapacity() uint32 {
@@ -944,7 +1050,7 @@ type ServiceParamsV1 struct {
 
 func (x *ServiceParamsV1) Reset() {
 	*x = ServiceParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[7]
+	mi := &file_hub_v1_params_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -956,7 +1062,7 @@ func (x *ServiceParamsV1) String() string {
 func (*ServiceParamsV1) ProtoMessage() {}
 
 func (x *ServiceParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[7]
+	mi := &file_hub_v1_params_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -969,7 +1075,7 @@ func (x *ServiceParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceParamsV1.ProtoReflect.Descriptor instead.
 func (*ServiceParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{7}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ServiceParamsV1) GetServiceUnbondingPeriodBlocks() uint64 {
@@ -1208,7 +1314,7 @@ type WorkerBondFloorV1 struct {
 
 func (x *WorkerBondFloorV1) Reset() {
 	*x = WorkerBondFloorV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[8]
+	mi := &file_hub_v1_params_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1220,7 +1326,7 @@ func (x *WorkerBondFloorV1) String() string {
 func (*WorkerBondFloorV1) ProtoMessage() {}
 
 func (x *WorkerBondFloorV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[8]
+	mi := &file_hub_v1_params_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1233,7 +1339,7 @@ func (x *WorkerBondFloorV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerBondFloorV1.ProtoReflect.Descriptor instead.
 func (*WorkerBondFloorV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{8}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WorkerBondFloorV1) GetResourceTier() uint32 {
@@ -1269,7 +1375,7 @@ type BuilderParamsV1 struct {
 
 func (x *BuilderParamsV1) Reset() {
 	*x = BuilderParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[9]
+	mi := &file_hub_v1_params_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1281,7 +1387,7 @@ func (x *BuilderParamsV1) String() string {
 func (*BuilderParamsV1) ProtoMessage() {}
 
 func (x *BuilderParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[9]
+	mi := &file_hub_v1_params_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1294,7 +1400,7 @@ func (x *BuilderParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuilderParamsV1.ProtoReflect.Descriptor instead.
 func (*BuilderParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{9}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *BuilderParamsV1) GetBuilderSetCap() uint32 {
@@ -1383,7 +1489,7 @@ type RewardParamsV1 struct {
 
 func (x *RewardParamsV1) Reset() {
 	*x = RewardParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[10]
+	mi := &file_hub_v1_params_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1395,7 +1501,7 @@ func (x *RewardParamsV1) String() string {
 func (*RewardParamsV1) ProtoMessage() {}
 
 func (x *RewardParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[10]
+	mi := &file_hub_v1_params_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1408,7 +1514,7 @@ func (x *RewardParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RewardParamsV1.ProtoReflect.Descriptor instead.
 func (*RewardParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{10}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RewardParamsV1) GetMaxOrderValueHistogramBuckets() uint32 {
@@ -1480,7 +1586,7 @@ type FreezeParamsV1 struct {
 
 func (x *FreezeParamsV1) Reset() {
 	*x = FreezeParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[11]
+	mi := &file_hub_v1_params_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1492,7 +1598,7 @@ func (x *FreezeParamsV1) String() string {
 func (*FreezeParamsV1) ProtoMessage() {}
 
 func (x *FreezeParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[11]
+	mi := &file_hub_v1_params_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1505,7 +1611,7 @@ func (x *FreezeParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FreezeParamsV1.ProtoReflect.Descriptor instead.
 func (*FreezeParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{11}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FreezeParamsV1) GetFreezeRiskWindowBlocks() uint64 {
@@ -1601,7 +1707,7 @@ type TreasuryParamsV1 struct {
 
 func (x *TreasuryParamsV1) Reset() {
 	*x = TreasuryParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[12]
+	mi := &file_hub_v1_params_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1613,7 +1719,7 @@ func (x *TreasuryParamsV1) String() string {
 func (*TreasuryParamsV1) ProtoMessage() {}
 
 func (x *TreasuryParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[12]
+	mi := &file_hub_v1_params_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1626,7 +1732,7 @@ func (x *TreasuryParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreasuryParamsV1.ProtoReflect.Descriptor instead.
 func (*TreasuryParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{12}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TreasuryParamsV1) GetGovernanceActionReplayWindowBlocks() uint64 {
@@ -1691,7 +1797,7 @@ type ParameterBucketParamsV1 struct {
 
 func (x *ParameterBucketParamsV1) Reset() {
 	*x = ParameterBucketParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[13]
+	mi := &file_hub_v1_params_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1703,7 +1809,7 @@ func (x *ParameterBucketParamsV1) String() string {
 func (*ParameterBucketParamsV1) ProtoMessage() {}
 
 func (x *ParameterBucketParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[13]
+	mi := &file_hub_v1_params_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1716,7 +1822,7 @@ func (x *ParameterBucketParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParameterBucketParamsV1.ProtoReflect.Descriptor instead.
 func (*ParameterBucketParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{13}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ParameterBucketParamsV1) GetMaxParameterBucketEntries() uint32 {
@@ -1761,7 +1867,7 @@ type QueryEventParamsV1 struct {
 
 func (x *QueryEventParamsV1) Reset() {
 	*x = QueryEventParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[14]
+	mi := &file_hub_v1_params_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1773,7 +1879,7 @@ func (x *QueryEventParamsV1) String() string {
 func (*QueryEventParamsV1) ProtoMessage() {}
 
 func (x *QueryEventParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[14]
+	mi := &file_hub_v1_params_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1786,7 +1892,7 @@ func (x *QueryEventParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryEventParamsV1.ProtoReflect.Descriptor instead.
 func (*QueryEventParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{14}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *QueryEventParamsV1) GetMaxQueryPageTokenBytes() uint32 {
@@ -1840,7 +1946,7 @@ type PriceParamsV1 struct {
 
 func (x *PriceParamsV1) Reset() {
 	*x = PriceParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[15]
+	mi := &file_hub_v1_params_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1852,7 +1958,7 @@ func (x *PriceParamsV1) String() string {
 func (*PriceParamsV1) ProtoMessage() {}
 
 func (x *PriceParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[15]
+	mi := &file_hub_v1_params_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1865,7 +1971,7 @@ func (x *PriceParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceParamsV1.ProtoReflect.Descriptor instead.
 func (*PriceParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{15}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PriceParamsV1) GetPriceStepPpm() uint32 {
@@ -1921,7 +2027,7 @@ type BeaconParamsV1 struct {
 
 func (x *BeaconParamsV1) Reset() {
 	*x = BeaconParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[16]
+	mi := &file_hub_v1_params_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1933,7 +2039,7 @@ func (x *BeaconParamsV1) String() string {
 func (*BeaconParamsV1) ProtoMessage() {}
 
 func (x *BeaconParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[16]
+	mi := &file_hub_v1_params_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1946,7 +2052,7 @@ func (x *BeaconParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeaconParamsV1.ProtoReflect.Descriptor instead.
 func (*BeaconParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{16}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *BeaconParamsV1) GetBeaconRetentionBlocks() uint64 {
@@ -2010,7 +2116,7 @@ type Phase0ParamsV1 struct {
 
 func (x *Phase0ParamsV1) Reset() {
 	*x = Phase0ParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[17]
+	mi := &file_hub_v1_params_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2022,7 +2128,7 @@ func (x *Phase0ParamsV1) String() string {
 func (*Phase0ParamsV1) ProtoMessage() {}
 
 func (x *Phase0ParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[17]
+	mi := &file_hub_v1_params_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2035,7 +2141,7 @@ func (x *Phase0ParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Phase0ParamsV1.ProtoReflect.Descriptor instead.
 func (*Phase0ParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{17}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Phase0ParamsV1) GetBusinessDenom() string {
@@ -2124,7 +2230,7 @@ type BridgeParamsV1 struct {
 
 func (x *BridgeParamsV1) Reset() {
 	*x = BridgeParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[18]
+	mi := &file_hub_v1_params_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2136,7 +2242,7 @@ func (x *BridgeParamsV1) String() string {
 func (*BridgeParamsV1) ProtoMessage() {}
 
 func (x *BridgeParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[18]
+	mi := &file_hub_v1_params_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2149,7 +2255,7 @@ func (x *BridgeParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeParamsV1.ProtoReflect.Descriptor instead.
 func (*BridgeParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{18}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *BridgeParamsV1) GetBridgeLimitHardMax() *v1.Amount {
@@ -2286,7 +2392,7 @@ type DispatchWeightParamsV1 struct {
 
 func (x *DispatchWeightParamsV1) Reset() {
 	*x = DispatchWeightParamsV1{}
-	mi := &file_hub_v1_params_proto_msgTypes[19]
+	mi := &file_hub_v1_params_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2298,7 +2404,7 @@ func (x *DispatchWeightParamsV1) String() string {
 func (*DispatchWeightParamsV1) ProtoMessage() {}
 
 func (x *DispatchWeightParamsV1) ProtoReflect() protoreflect.Message {
-	mi := &file_hub_v1_params_proto_msgTypes[19]
+	mi := &file_hub_v1_params_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2311,7 +2417,7 @@ func (x *DispatchWeightParamsV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchWeightParamsV1.ProtoReflect.Descriptor instead.
 func (*DispatchWeightParamsV1) Descriptor() ([]byte, []int) {
-	return file_hub_v1_params_proto_rawDescGZIP(), []int{19}
+	return file_hub_v1_params_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DispatchWeightParamsV1) GetWeightRuleVersion() uint32 {
@@ -2570,7 +2676,7 @@ var File_hub_v1_params_proto protoreflect.FileDescriptor
 
 const file_hub_v1_params_proto_rawDesc = "" +
 	"\n" +
-	"\x13hub/v1/params.proto\x12\x06hub.v1\x1a\x11amino/amino.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/model_profile.proto\x1a\x1dshared/v1/rest_encoding.proto\"\x88\t\n" +
+	"\x13hub/v1/params.proto\x12\x06hub.v1\x1a\x11amino/amino.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/model_profile.proto\x1a\x1dshared/v1/rest_encoding.proto\"\xb9\t\n" +
 	"\vHubParamsV2\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x121\n" +
 	"\x05epoch\x18\x02 \x01(\v2\x15.hub.v1.EpochParamsV1B\x04\xc8\xde\x1f\x00R\x05epoch\x127\n" +
@@ -2592,14 +2698,22 @@ const file_hub_v1_params_proto_rawDesc = "" +
 	"\x05model\x18\x10 \x01(\v2\x15.hub.v1.ModelParamsV1B\x04\xc8\xde\x1f\x00R\x05model\x12M\n" +
 	"\x0fdispatch_weight\x18\x11 \x01(\v2\x1e.hub.v1.DispatchWeightParamsV1B\x04\xc8\xde\x1f\x00R\x0edispatchWeight\x127\n" +
 	"\teconomics\x18\x12 \x01(\v2\x19.hub.v1.EconomicsParamsV1R\teconomics\x12I\n" +
-	"\"max_end_block_step_failure_seconds\x18\x13 \x01(\x04R\x1dmaxEndBlockStepFailureSeconds:#\xe8\xa0\x1f\x01\x8a\xe7\xb0*\x1atrueopen/x/hub/HubParamsV2\"\xd6\x03\n" +
+	"\"max_end_block_step_failure_seconds\x18\x13 \x01(\x04R\x1dmaxEndBlockStepFailureSeconds\x12/\n" +
+	"\ano_bond\x18\x15 \x01(\v2\x16.hub.v1.NoBondParamsV1R\x06noBond:#\xe8\xa0\x1f\x01\x8a\xe7\xb0*\x1atrueopen/x/hub/HubParamsV2\"\x8a\x02\n" +
+	"\x0eNoBondParamsV1\x128\n" +
+	"\vwaived_bond\x18\x01 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\n" +
+	"waivedBond\x120\n" +
+	"\x14admission_check_rule\x18\x02 \x01(\rR\x12admissionCheckRule\x12E\n" +
+	"\x1fadmission_check_deadline_blocks\x18\x03 \x01(\x04R\x1cadmissionCheckDeadlineBlocks\x12?\n" +
+	"\x1cadmission_check_retry_blocks\x18\x04 \x01(\x04R\x19admissionCheckRetryBlocks:\x04\xe8\xa0\x1f\x01\"\xa8\x04\n" +
 	"\x11EconomicsParamsV1\x12:\n" +
 	"\x19service_unbonding_seconds\x18\x01 \x01(\x04R\x17serviceUnbondingSeconds\x12U\n" +
 	"\x1amodel_registration_deposit\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x18modelRegistrationDeposit\x12R\n" +
 	"\x19treasury_annual_spend_cap\x18\x03 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x16treasuryAnnualSpendCap\x12V\n" +
 	"\x1btreasury_large_spend_amount\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x18treasuryLargeSpendAmount\x12?\n" +
 	"\x1crole_fault_retention_seconds\x18\x05 \x01(\x04R\x19roleFaultRetentionSeconds\x12;\n" +
-	"\x1amodel_deposit_hold_seconds\x18\x06 \x01(\x04R\x17modelDepositHoldSeconds:\x04\xe8\xa0\x1f\x01\"\x8f\x01\n" +
+	"\x1amodel_deposit_hold_seconds\x18\x06 \x01(\x04R\x17modelDepositHoldSeconds\x12P\n" +
+	"\x1bovercharge_refund_daily_cap\x18\a \x01(\v2\x11.shared.v1.AmountR\x18overchargeRefundDailyCap:\x04\xe8\xa0\x1f\x01\"\x8f\x01\n" +
 	"\x12HubParamsMetaState\x12%\n" +
 	"\x0eparams_version\x18\x01 \x01(\x04R\rparamsVersion\x12%\n" +
 	"\vparams_hash\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\n" +
@@ -2824,75 +2938,79 @@ func file_hub_v1_params_proto_rawDescGZIP() []byte {
 	return file_hub_v1_params_proto_rawDescData
 }
 
-var file_hub_v1_params_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_hub_v1_params_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_hub_v1_params_proto_goTypes = []any{
 	(*HubParamsV2)(nil),             // 0: hub.v1.HubParamsV2
-	(*EconomicsParamsV1)(nil),       // 1: hub.v1.EconomicsParamsV1
-	(*HubParamsMetaState)(nil),      // 2: hub.v1.HubParamsMetaState
-	(*EpochParamsV1)(nil),           // 3: hub.v1.EpochParamsV1
-	(*SupportParamsV1)(nil),         // 4: hub.v1.SupportParamsV1
-	(*ModelParamsV1)(nil),           // 5: hub.v1.ModelParamsV1
-	(*CandidatePoolParamsV1)(nil),   // 6: hub.v1.CandidatePoolParamsV1
-	(*ServiceParamsV1)(nil),         // 7: hub.v1.ServiceParamsV1
-	(*WorkerBondFloorV1)(nil),       // 8: hub.v1.WorkerBondFloorV1
-	(*BuilderParamsV1)(nil),         // 9: hub.v1.BuilderParamsV1
-	(*RewardParamsV1)(nil),          // 10: hub.v1.RewardParamsV1
-	(*FreezeParamsV1)(nil),          // 11: hub.v1.FreezeParamsV1
-	(*TreasuryParamsV1)(nil),        // 12: hub.v1.TreasuryParamsV1
-	(*ParameterBucketParamsV1)(nil), // 13: hub.v1.ParameterBucketParamsV1
-	(*QueryEventParamsV1)(nil),      // 14: hub.v1.QueryEventParamsV1
-	(*PriceParamsV1)(nil),           // 15: hub.v1.PriceParamsV1
-	(*BeaconParamsV1)(nil),          // 16: hub.v1.BeaconParamsV1
-	(*Phase0ParamsV1)(nil),          // 17: hub.v1.Phase0ParamsV1
-	(*BridgeParamsV1)(nil),          // 18: hub.v1.BridgeParamsV1
-	(*DispatchWeightParamsV1)(nil),  // 19: hub.v1.DispatchWeightParamsV1
-	(*v1.Amount)(nil),               // 20: shared.v1.Amount
-	(*v1.ParserRefV1)(nil),          // 21: shared.v1.ParserRefV1
+	(*NoBondParamsV1)(nil),          // 1: hub.v1.NoBondParamsV1
+	(*EconomicsParamsV1)(nil),       // 2: hub.v1.EconomicsParamsV1
+	(*HubParamsMetaState)(nil),      // 3: hub.v1.HubParamsMetaState
+	(*EpochParamsV1)(nil),           // 4: hub.v1.EpochParamsV1
+	(*SupportParamsV1)(nil),         // 5: hub.v1.SupportParamsV1
+	(*ModelParamsV1)(nil),           // 6: hub.v1.ModelParamsV1
+	(*CandidatePoolParamsV1)(nil),   // 7: hub.v1.CandidatePoolParamsV1
+	(*ServiceParamsV1)(nil),         // 8: hub.v1.ServiceParamsV1
+	(*WorkerBondFloorV1)(nil),       // 9: hub.v1.WorkerBondFloorV1
+	(*BuilderParamsV1)(nil),         // 10: hub.v1.BuilderParamsV1
+	(*RewardParamsV1)(nil),          // 11: hub.v1.RewardParamsV1
+	(*FreezeParamsV1)(nil),          // 12: hub.v1.FreezeParamsV1
+	(*TreasuryParamsV1)(nil),        // 13: hub.v1.TreasuryParamsV1
+	(*ParameterBucketParamsV1)(nil), // 14: hub.v1.ParameterBucketParamsV1
+	(*QueryEventParamsV1)(nil),      // 15: hub.v1.QueryEventParamsV1
+	(*PriceParamsV1)(nil),           // 16: hub.v1.PriceParamsV1
+	(*BeaconParamsV1)(nil),          // 17: hub.v1.BeaconParamsV1
+	(*Phase0ParamsV1)(nil),          // 18: hub.v1.Phase0ParamsV1
+	(*BridgeParamsV1)(nil),          // 19: hub.v1.BridgeParamsV1
+	(*DispatchWeightParamsV1)(nil),  // 20: hub.v1.DispatchWeightParamsV1
+	(*v1.Amount)(nil),               // 21: shared.v1.Amount
+	(*v1.ParserRefV1)(nil),          // 22: shared.v1.ParserRefV1
 }
 var file_hub_v1_params_proto_depIdxs = []int32{
-	3,  // 0: hub.v1.HubParamsV2.epoch:type_name -> hub.v1.EpochParamsV1
-	4,  // 1: hub.v1.HubParamsV2.support:type_name -> hub.v1.SupportParamsV1
-	6,  // 2: hub.v1.HubParamsV2.candidate_pool:type_name -> hub.v1.CandidatePoolParamsV1
-	7,  // 3: hub.v1.HubParamsV2.service:type_name -> hub.v1.ServiceParamsV1
-	9,  // 4: hub.v1.HubParamsV2.builder:type_name -> hub.v1.BuilderParamsV1
-	10, // 5: hub.v1.HubParamsV2.reward:type_name -> hub.v1.RewardParamsV1
-	11, // 6: hub.v1.HubParamsV2.freeze:type_name -> hub.v1.FreezeParamsV1
-	12, // 7: hub.v1.HubParamsV2.treasury:type_name -> hub.v1.TreasuryParamsV1
-	13, // 8: hub.v1.HubParamsV2.bucket:type_name -> hub.v1.ParameterBucketParamsV1
-	14, // 9: hub.v1.HubParamsV2.query_event:type_name -> hub.v1.QueryEventParamsV1
-	15, // 10: hub.v1.HubParamsV2.price:type_name -> hub.v1.PriceParamsV1
-	16, // 11: hub.v1.HubParamsV2.beacon:type_name -> hub.v1.BeaconParamsV1
-	17, // 12: hub.v1.HubParamsV2.phase0:type_name -> hub.v1.Phase0ParamsV1
-	18, // 13: hub.v1.HubParamsV2.bridge:type_name -> hub.v1.BridgeParamsV1
-	5,  // 14: hub.v1.HubParamsV2.model:type_name -> hub.v1.ModelParamsV1
-	19, // 15: hub.v1.HubParamsV2.dispatch_weight:type_name -> hub.v1.DispatchWeightParamsV1
-	1,  // 16: hub.v1.HubParamsV2.economics:type_name -> hub.v1.EconomicsParamsV1
-	20, // 17: hub.v1.EconomicsParamsV1.model_registration_deposit:type_name -> shared.v1.Amount
-	20, // 18: hub.v1.EconomicsParamsV1.treasury_annual_spend_cap:type_name -> shared.v1.Amount
-	20, // 19: hub.v1.EconomicsParamsV1.treasury_large_spend_amount:type_name -> shared.v1.Amount
-	21, // 20: hub.v1.ModelParamsV1.supported_tool_call_parsers:type_name -> shared.v1.ParserRefV1
-	21, // 21: hub.v1.ModelParamsV1.supported_reasoning_parsers:type_name -> shared.v1.ParserRefV1
-	20, // 22: hub.v1.ServiceParamsV1.service_bond_min_initial:type_name -> shared.v1.Amount
-	20, // 23: hub.v1.ServiceParamsV1.min_task_liability:type_name -> shared.v1.Amount
-	8,  // 24: hub.v1.ServiceParamsV1.worker_bond_floor_by_tier:type_name -> hub.v1.WorkerBondFloorV1
-	20, // 25: hub.v1.WorkerBondFloorV1.min_bond:type_name -> shared.v1.Amount
-	20, // 26: hub.v1.RewardParamsV1.order_value_bucket_boundaries:type_name -> shared.v1.Amount
-	20, // 27: hub.v1.RewardParamsV1.p30_bootstrap_order_value_floor:type_name -> shared.v1.Amount
-	20, // 28: hub.v1.RewardParamsV1.min_claim_amount:type_name -> shared.v1.Amount
-	20, // 29: hub.v1.TreasuryParamsV1.model_profile_registration_fee:type_name -> shared.v1.Amount
-	20, // 30: hub.v1.TreasuryParamsV1.profile_version_update_fee:type_name -> shared.v1.Amount
-	20, // 31: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_proposal:type_name -> shared.v1.Amount
-	20, // 32: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_epoch:type_name -> shared.v1.Amount
-	20, // 33: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_recipient:type_name -> shared.v1.Amount
-	20, // 34: hub.v1.Phase0ParamsV1.epoch_block_reward:type_name -> shared.v1.Amount
-	20, // 35: hub.v1.BridgeParamsV1.bridge_limit_hard_max:type_name -> shared.v1.Amount
-	20, // 36: hub.v1.BridgeParamsV1.initial_inbound_limit_per_epoch:type_name -> shared.v1.Amount
-	20, // 37: hub.v1.BridgeParamsV1.initial_outbound_limit_per_epoch:type_name -> shared.v1.Amount
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	4,  // 0: hub.v1.HubParamsV2.epoch:type_name -> hub.v1.EpochParamsV1
+	5,  // 1: hub.v1.HubParamsV2.support:type_name -> hub.v1.SupportParamsV1
+	7,  // 2: hub.v1.HubParamsV2.candidate_pool:type_name -> hub.v1.CandidatePoolParamsV1
+	8,  // 3: hub.v1.HubParamsV2.service:type_name -> hub.v1.ServiceParamsV1
+	10, // 4: hub.v1.HubParamsV2.builder:type_name -> hub.v1.BuilderParamsV1
+	11, // 5: hub.v1.HubParamsV2.reward:type_name -> hub.v1.RewardParamsV1
+	12, // 6: hub.v1.HubParamsV2.freeze:type_name -> hub.v1.FreezeParamsV1
+	13, // 7: hub.v1.HubParamsV2.treasury:type_name -> hub.v1.TreasuryParamsV1
+	14, // 8: hub.v1.HubParamsV2.bucket:type_name -> hub.v1.ParameterBucketParamsV1
+	15, // 9: hub.v1.HubParamsV2.query_event:type_name -> hub.v1.QueryEventParamsV1
+	16, // 10: hub.v1.HubParamsV2.price:type_name -> hub.v1.PriceParamsV1
+	17, // 11: hub.v1.HubParamsV2.beacon:type_name -> hub.v1.BeaconParamsV1
+	18, // 12: hub.v1.HubParamsV2.phase0:type_name -> hub.v1.Phase0ParamsV1
+	19, // 13: hub.v1.HubParamsV2.bridge:type_name -> hub.v1.BridgeParamsV1
+	6,  // 14: hub.v1.HubParamsV2.model:type_name -> hub.v1.ModelParamsV1
+	20, // 15: hub.v1.HubParamsV2.dispatch_weight:type_name -> hub.v1.DispatchWeightParamsV1
+	2,  // 16: hub.v1.HubParamsV2.economics:type_name -> hub.v1.EconomicsParamsV1
+	1,  // 17: hub.v1.HubParamsV2.no_bond:type_name -> hub.v1.NoBondParamsV1
+	21, // 18: hub.v1.NoBondParamsV1.waived_bond:type_name -> shared.v1.Amount
+	21, // 19: hub.v1.EconomicsParamsV1.model_registration_deposit:type_name -> shared.v1.Amount
+	21, // 20: hub.v1.EconomicsParamsV1.treasury_annual_spend_cap:type_name -> shared.v1.Amount
+	21, // 21: hub.v1.EconomicsParamsV1.treasury_large_spend_amount:type_name -> shared.v1.Amount
+	21, // 22: hub.v1.EconomicsParamsV1.overcharge_refund_daily_cap:type_name -> shared.v1.Amount
+	22, // 23: hub.v1.ModelParamsV1.supported_tool_call_parsers:type_name -> shared.v1.ParserRefV1
+	22, // 24: hub.v1.ModelParamsV1.supported_reasoning_parsers:type_name -> shared.v1.ParserRefV1
+	21, // 25: hub.v1.ServiceParamsV1.service_bond_min_initial:type_name -> shared.v1.Amount
+	21, // 26: hub.v1.ServiceParamsV1.min_task_liability:type_name -> shared.v1.Amount
+	9,  // 27: hub.v1.ServiceParamsV1.worker_bond_floor_by_tier:type_name -> hub.v1.WorkerBondFloorV1
+	21, // 28: hub.v1.WorkerBondFloorV1.min_bond:type_name -> shared.v1.Amount
+	21, // 29: hub.v1.RewardParamsV1.order_value_bucket_boundaries:type_name -> shared.v1.Amount
+	21, // 30: hub.v1.RewardParamsV1.p30_bootstrap_order_value_floor:type_name -> shared.v1.Amount
+	21, // 31: hub.v1.RewardParamsV1.min_claim_amount:type_name -> shared.v1.Amount
+	21, // 32: hub.v1.TreasuryParamsV1.model_profile_registration_fee:type_name -> shared.v1.Amount
+	21, // 33: hub.v1.TreasuryParamsV1.profile_version_update_fee:type_name -> shared.v1.Amount
+	21, // 34: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_proposal:type_name -> shared.v1.Amount
+	21, // 35: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_epoch:type_name -> shared.v1.Amount
+	21, // 36: hub.v1.TreasuryParamsV1.treasury_spend_limit_per_recipient:type_name -> shared.v1.Amount
+	21, // 37: hub.v1.Phase0ParamsV1.epoch_block_reward:type_name -> shared.v1.Amount
+	21, // 38: hub.v1.BridgeParamsV1.bridge_limit_hard_max:type_name -> shared.v1.Amount
+	21, // 39: hub.v1.BridgeParamsV1.initial_inbound_limit_per_epoch:type_name -> shared.v1.Amount
+	21, // 40: hub.v1.BridgeParamsV1.initial_outbound_limit_per_epoch:type_name -> shared.v1.Amount
+	41, // [41:41] is the sub-list for method output_type
+	41, // [41:41] is the sub-list for method input_type
+	41, // [41:41] is the sub-list for extension type_name
+	41, // [41:41] is the sub-list for extension extendee
+	0,  // [0:41] is the sub-list for field type_name
 }
 
 func init() { file_hub_v1_params_proto_init() }
@@ -2906,7 +3024,7 @@ func file_hub_v1_params_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hub_v1_params_proto_rawDesc), len(file_hub_v1_params_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

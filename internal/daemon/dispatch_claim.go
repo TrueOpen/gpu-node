@@ -100,6 +100,13 @@ func (d *Dispatcher) settleDeadline(ctx context.Context, rec layout.DispatchReco
 	default:
 		return builderclient.Retryable(fmt.Errorf("query dispatch record: %w", err))
 	}
+	check, err := d.cfg.Admission.awaitedTicket(ctx, rec)
+	if err != nil {
+		return err
+	}
+	if check {
+		return d.release(ctx, rec, layout.DispatchNotClaimable, why+"; it was an admission check order, which owes nothing before its record")
+	}
 	// wire b30fba8: the claim window is the Session's frozen policy, and a
 	// claim needs the retained Session; a CLOSED one admits a claim only for
 	// max(order earliest_submit_height, ticket bound_change_height) below
@@ -129,14 +136,23 @@ func (d *Dispatcher) settleDeadline(ctx context.Context, rec layout.DispatchReco
 // orderAnchor is max(order earliest_submit_height, ticket
 // bound_change_height) from the ticket and order this node stored.
 func orderAnchor(rec layout.DispatchRecord) (uint64, error) {
-	t, so := &taskv1.DispatchTicketV1{}, &taskv1.SignedOrderV2{}
-	if err := proto.Unmarshal(rec.Ticket, t); err != nil {
-		return 0, fmt.Errorf("stored ticket %s: %w", rec.TicketHash, err)
+	t, err := storedTicket(rec)
+	if err != nil {
+		return 0, err
 	}
+	so := &taskv1.SignedOrderV2{}
 	if err := proto.Unmarshal(rec.SignedOrder, so); err != nil {
 		return 0, fmt.Errorf("stored order of ticket %s: %w", rec.TicketHash, err)
 	}
 	return max(so.GetOrder().GetEarliestSubmitHeight(), t.GetBoundChangeHeight()), nil
+}
+
+func storedTicket(rec layout.DispatchRecord) (*taskv1.DispatchTicketV1, error) {
+	t := &taskv1.DispatchTicketV1{}
+	if err := proto.Unmarshal(rec.Ticket, t); err != nil {
+		return nil, fmt.Errorf("stored ticket %s: %w", rec.TicketHash, err)
+	}
+	return t, nil
 }
 
 // conflictGrace handles a ticket the record names as winner but that cannot

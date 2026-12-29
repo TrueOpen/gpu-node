@@ -27,9 +27,10 @@ func (c *KeeperABCIClient) ClaimableTaskFee(ctx context.Context, address string)
 	return strconv.ParseUint(response.GetEarnings().GetClaimableTaskFee().GetAtomicUnits(), 10, 64)
 }
 
-// InferenceSupportLive reports whether the operator's declaration of inference
-// for the model stands: the chain drops it from support_fresh_until_epoch on.
-func (c *KeeperABCIClient) InferenceSupportLive(ctx context.Context, operator, modelID string) (bool, error) {
+// ModelSupportLive reports whether the operator's declaration of inference for
+// the model stands, and with verification also that capability: the chain drops
+// the declaration from support_fresh_until_epoch on.
+func (c *KeeperABCIClient) ModelSupportLive(ctx context.Context, operator, modelID string, verification bool) (bool, error) {
 	capability, err := c.ModelCapability(ctx, operator, modelID)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
@@ -56,7 +57,7 @@ func (c *KeeperABCIClient) InferenceSupportLive(ctx context.Context, operator, m
 	if err != nil {
 		return false, err
 	}
-	return capability.InferenceCapability && support.DeclaredSupport && height/length < support.SupportFreshUntilEpoch.Uint64(), nil
+	return capability.InferenceCapability && (!verification || capability.VerificationCapability) && support.DeclaredSupport && height/length < support.SupportFreshUntilEpoch.Uint64(), nil
 }
 
 // Wire returns the published endpoints in the chain's order.

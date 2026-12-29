@@ -86,10 +86,6 @@ func (o OperatorTx) Submit(ctx context.Context, kind txclient.Kind, msg proto.Me
 	if err != nil {
 		return txclient.Observation{}, err
 	}
-	return o.submitPayload(ctx, kind, payload)
-}
-
-func (o OperatorTx) submitPayload(ctx context.Context, kind txclient.Kind, payload []byte) (txclient.Observation, error) {
 	digest := codec.HashWithDomain("TRUEOPEN_V1_OPERATOR_MSG_V1", payload)
 	return o.Client.Submit(ctx, txclient.Request{TaskID: "operator-" + hex.EncodeToString(digest[:8]), Kind: kind, Payload: payload, FeeCap: o.FeeCap, MaterialDigest: digest})
 }

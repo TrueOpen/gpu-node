@@ -85,3 +85,43 @@ func TestOfferBondChecksUseTheBondInForce(t *testing.T) {
 		}
 	}
 }
+
+// With the bond the chain reports, the checks before an offer is accepted take
+// it as it is: funds behind the node that its own bond does not show count, and
+// a reported amount below the own bond counts too.
+func TestOfferBondChecksFollowTheReportedAdmission(t *testing.T) {
+	for _, c := range []struct {
+		name                 string
+		active               uint64
+		effective, available uint64
+		multiple             uint32
+		slashBps             uint32
+		class                string // "" accepts
+	}{
+		{"funds only", 0, 1_000, 1_000, 5, 0, ""},
+		{"own bond and funds", 500, 1_000, 1_000, 5, 0, ""},
+		{"funds under the multiple", 500, 600, 600, 5, 0, classBondBelowOrderMultiple},
+		{"funds only, open orders take them", 0, 1_000, 50, 0, 0, classWinnerIneligible},
+		{"reported below the own bond", 1_000, 500, 500, 5, 0, classBondBelowOrderMultiple},
+		{"nothing counts", 1_000, 0, 0, 0, 0, classWinnerIneligible},
+		{"liability follows the reported bond down", 1_000, 300, 300, 0, 5_000, ""},
+		{"liability follows the reported bond up", 0, 1_000, 400, 0, 5_000, classWinnerIneligible},
+	} {
+		x := newDispatchHarness(t, 2, nil)
+		x.fx.order.Order.PriceBid = &sharedv1.Amount{AtomicUnits: "1000000"} // W 128: worker_max 128
+		x.fx.seal()
+		x.chain.with(func(f *fakeDispatchChain) {
+			f.liability.WorkerBondOrderValueMultiple = c.multiple
+			f.liability.ObjectiveForgerySlashBps = c.slashBps
+			f.bond.ActiveBond = chainclient.Uint64String(c.active)
+			f.bond.Admission = &chainclient.BondAdmissionSnapshot{EffectiveBond: chainclient.Uint64String(c.effective), AvailableBond: chainclient.Uint64String(c.available)}
+		})
+		if err := x.handle(context.Background()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		rec := x.record(t)
+		if accepted := len(rec.Accept) != 0; accepted != (c.class == "") || !accepted && rec.RejectClass != c.class {
+			t.Fatalf("%s: record %s class %q (%s), want %q", c.name, rec.State, rec.RejectClass, rec.StateReason, c.class)
+		}
+	}
+}
