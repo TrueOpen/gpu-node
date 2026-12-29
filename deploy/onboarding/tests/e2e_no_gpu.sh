@@ -504,6 +504,8 @@ class H(http.server.BaseHTTPRequestHandler):
             b = b"vllm_num_requests_running 0\\n"
             self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
         elif self.path == "/v1/models":
+            if self.headers.get("Authorization") != f"Bearer {{key}}":
+                self.send_response(401); self.send_header("Content-Length", "0"); self.end_headers(); return
             b = json.dumps({{"data": [{{"id": model}}]}}).encode()
             self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
         else:

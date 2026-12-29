@@ -230,9 +230,18 @@ def service_specs(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     eng_spec: Dict[str, Any] = {"name": "engine", "argv": [f"{root}/engine/bin/start"], "env": eng_env, "after": [], "writable": [f"{root}/data", "/dev/shm"], "final_exits": engine.FINAL_EXITS}
     if cfg.get("container_runtime"):
         rt = hostinfo.container_runtime_status()
-        if rt["available"] and not rt["rootless"]:
-            # Route B: isolate rootful container daemon behind a narrow root-owned unit; never add trueopen to host docker group.
+        if rt["available"] and rt["rootless"]:
+            # Route A: rootless Podman/Docker owned by trueopen (keeps writable XDG_RUNTIME_DIR under root/run).
+            eng_spec["container_rootless"] = True
+            eng_spec["writable"] = [f"{root}/data", f"{root}/run", "/dev/shm"]
+            eng_env["XDG_RUNTIME_DIR"] = f"{root}/run/engine-rt"
+            if rt["kind"]:
+                eng_env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
+        elif rt["available"] and not rt["rootless"]:
+            # Route B: isolate rootful Docker daemon behind a narrow root-owned unit; never add trueopen to host docker group.
             eng_spec["run_as_root_container_wrapper"] = True
+            if rt["kind"]:
+                eng_env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
             try:
                 u = pwd.getpwnam(cfg.get("user", SERVICE_USER))
                 eng_env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(u.pw_uid)

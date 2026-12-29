@@ -82,6 +82,8 @@ def unit_text(cfg: Dict[str, Any], svc: Dict[str, Any]) -> str:
     writable = " ".join(_systemd_quote(p) for p in svc["writable"])
     run_user = "root" if svc.get("run_as_root_container_wrapper") else cfg["user"]
     run_group = "root" if svc.get("run_as_root_container_wrapper") else cfg["user"]
+    # Rootless Podman needs newuidmap/newgidmap file capabilities, which NoNewPrivileges=true would block.
+    nnp = "" if svc.get("container_rootless") else "NoNewPrivileges=true\n"
     return root_mark(cfg["root"]) + f"""[Unit]
 Description=TrueOpen GPU node ({cfg['instance']}): {svc['name']}
 After=network-online.target {after}
@@ -98,8 +100,7 @@ Restart=always
 RestartSec=5
 {final}TimeoutStopSec={STOP_WAIT_S}
 LimitNOFILE=65536
-NoNewPrivileges=true
-PrivateTmp=true
+{nnp}PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths={writable}

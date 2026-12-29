@@ -113,6 +113,22 @@ def install(cfg: Dict[str, Any], archive: Archive, journal: Journal, repair: boo
     say("Installing the engine; its own progress follows. If it is interrupted, run this again and it continues.", "Installing the engine; its own progress follows. If it is interrupted, run this again and it continues.")
     # As root, so it sees nothing of the owner's shell but how to reach the network.
     env = {**BASE_ENV, **{k: os.environ[k] for k in PASSED if k in os.environ}, **variables(cfg), "HOME": cache, "TRUEOPEN_ENGINE_CACHE": cache}
+    if cfg.get("container_runtime"):
+        rt = hostinfo.container_runtime_status()
+        if rt["available"] and rt["kind"]:
+            env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
+        if rt["available"] and rt["rootless"]:
+            env["TRUEOPEN_ENGINE_CONTAINER_ROOTLESS"] = "1"
+            rt_dir = os.path.join(cfg["root"], "run", "engine-rt")
+            os.makedirs(rt_dir, mode=0o700, exist_ok=True)
+            env["XDG_RUNTIME_DIR"] = rt_dir
+            try:
+                u = pwd.getpwnam(cfg["user"])
+                os.chown(rt_dir, u.pw_uid, u.pw_gid)
+                env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(u.pw_uid)
+                env["TRUEOPEN_ENGINE_CONTAINER_GID"] = str(u.pw_gid)
+            except KeyError:
+                pass
     code = subprocess.run([os.path.join(here, "bin", "install"), here], env=env, stdin=subprocess.DEVNULL).returncode
     if code != 0:
         again_zh, again_en = ("Running it again does not help; settle what it says above first", "Running it again does not help; settle what it says above first") if code in FINAL_EXITS else ("It can simply be run again", "It can simply be run again")
@@ -213,9 +229,17 @@ def selftest(cfg: Dict[str, Any], maker: Dict[str, Any]) -> bool:
     if cases:
         env["TRUEOPEN_ENGINE_SELFTEST"] = os.path.join(cfg["root"], "data", "selftest")
     run_uid, run_gid = user.pw_uid, user.pw_gid
-    if cfg.get("container_runtime") and os.geteuid() == 0:
+    if cfg.get("container_runtime"):
         rt = hostinfo.container_runtime_status()
-        if rt["available"] and not rt["rootless"]:
+        if rt["available"] and rt["kind"]:
+            env["TRUEOPEN_CONTAINER_RUNTIME"] = rt["kind"]
+        if rt["available"] and rt["rootless"]:
+            rt_dir = os.path.join(cfg["root"], "run", "engine-rt")
+            os.makedirs(rt_dir, mode=0o700, exist_ok=True)
+            if os.geteuid() == 0:
+                os.chown(rt_dir, user.pw_uid, user.pw_gid)
+            env["XDG_RUNTIME_DIR"] = rt_dir
+        elif rt["available"] and not rt["rootless"] and os.geteuid() == 0:
             # Route B: rootful Docker fallback runs the narrow wrapper as root while keeping the container itself at trueopen uid/gid.
             run_uid, run_gid = 0, 0
             env["TRUEOPEN_ENGINE_CONTAINER_UID"] = str(user.pw_uid)

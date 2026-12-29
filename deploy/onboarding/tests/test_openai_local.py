@@ -354,7 +354,11 @@ class OpenAILocalOnboardingTest(unittest.TestCase):
         with mock.patch.object(hostinfo, "container_runtime_status", return_value={"available": True, "kind": "podman", "rootless": True, "nvidia_toolkit": True, "detail": "podman"}):
             specs_a = install.service_specs(cfg)
         self.assertNotIn("run_as_root_container_wrapper", specs_a[0])
-        self.assertIn("User=trueopen\n", services.unit_text(cfg, specs_a[0]))
+        self.assertTrue(specs_a[0]["container_rootless"])
+        self.assertIn(f"{cfg['root']}/run", specs_a[0]["writable"])
+        unit_a = services.unit_text(cfg, specs_a[0])
+        self.assertIn("User=trueopen\n", unit_a)
+        self.assertNotIn("NoNewPrivileges=true", unit_a)
 
         fake_pw = mock.Mock(pw_uid=999, pw_gid=999)
         with mock.patch.object(hostinfo, "container_runtime_status", return_value={"available": True, "kind": "docker", "rootless": False, "nvidia_toolkit": True, "detail": "docker"}), \
@@ -362,7 +366,28 @@ class OpenAILocalOnboardingTest(unittest.TestCase):
             specs_b = install.service_specs(cfg)
         self.assertTrue(specs_b[0]["run_as_root_container_wrapper"])
         self.assertEqual(specs_b[0]["env"]["TRUEOPEN_ENGINE_CONTAINER_UID"], "999")
-        self.assertIn("User=root\n", services.unit_text(cfg, specs_b[0]))
+        unit_b = services.unit_text(cfg, specs_b[0])
+        self.assertIn("User=root\n", unit_b)
+        self.assertIn("NoNewPrivileges=true", unit_b)
+
+        # P1-1: hostinfo detects rootless podman for trueopen when install.sh runs as root via /etc/subuid + /etc/subgid
+        with tempfile.TemporaryDirectory() as fake_root:
+            etc = pathlib.Path(fake_root, "etc")
+            etc.mkdir()
+            (etc / "subuid").write_text("trueopen:100000:65536\n")
+            (etc / "subgid").write_text("trueopen:100000:65536\n")
+            cdi = etc / "cdi"
+            cdi.mkdir()
+            (cdi / "nvidia.yaml").write_text("cdiVersion: 0.5.0\n")
+            with mock.patch.object(hostinfo, "ROOT", pathlib.Path(fake_root)), \
+                 mock.patch("shutil.which", side_effect=lambda x: "/usr/bin/podman" if x == "podman" else None), \
+                 mock.patch.object(hostinfo, "run", return_value=(0, "podman version 5.0.0")), \
+                 mock.patch("os.geteuid", return_value=0):
+                st = hostinfo.container_runtime_status("trueopen")
+            self.assertTrue(st["available"])
+            self.assertEqual(st["kind"], "podman")
+            self.assertTrue(st["rootless"])
+            self.assertTrue(st["nvidia_toolkit"])
 
     def test_cross_revision_upgrade_undo_and_downgrade_restore_hf_refs_main(self):
         rev1 = REV_HEX
@@ -458,6 +483,7 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
             args = self.common.build_run_args("docker", False, cfg, env, "127.0.0.1:18000", "trueopen-engine-a1b2c3d4e5f6")
             joined = " ".join(args)
             self.assertNotIn(secret_val, joined)  # API key MUST NEVER appear on host CLI argv
+            self.assertIn("--pull=never", args)
             self.assertIn("127.0.0.1:18000:18000", args)
             self.assertIn("--cap-drop=ALL", args)
             self.assertIn("--security-opt=no-new-privileges", args)
@@ -483,19 +509,51 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
             self.assertIn("--user", args)
             self.assertIn("999:999", args)
 
+            # P0-2: POSIX /bin/sh inner command MUST fail closed when secret file is missing or empty (never launches unauthenticated)
+            inner_cmd = args[-1]
+            self.assertIn('set -eu; VLLM_API_KEY="$(tr -d "\\r\\n" < /run/secrets/api_key)"; [ -n "$VLLM_API_KEY" ]; export VLLM_API_KEY; exec ', inner_cmd)
+            test_missing = inner_cmd.replace("/run/secrets/api_key", os.path.join(tmp, "no-such-secret")).split("exec ", 1)[0] + "echo LEAKED"
+            p_miss = subprocess.run(["/bin/sh", "-c", test_missing], capture_output=True, text=True)
+            self.assertNotEqual(p_miss.returncode, 0)
+            self.assertNotIn("LEAKED", p_miss.stdout)
+            empty_key = pathlib.Path(tmp, "empty_key")
+            empty_key.write_text("\n")
+            test_empty = inner_cmd.replace("/run/secrets/api_key", str(empty_key)).split("exec ", 1)[0] + "echo LEAKED"
+            p_empty = subprocess.run(["/bin/sh", "-c", test_empty], capture_output=True, text=True)
+            self.assertNotEqual(p_empty.returncode, 0)
+            self.assertNotIn("LEAKED", p_empty.stdout)
+
+            # P1-2: Rootless Docker MUST NOT pass --user <host_uid>:<host_gid> (RootlessKit maps container UID 0 to service user)
+            self.assertEqual(self.common.container_user_args("/usr/bin/docker", True, env), [])
+            self.assertEqual(self.common.container_user_args("/usr/bin/podman", True, env), ["--userns=keep-id"])
+            self.assertEqual(self.common.container_user_args("/usr/bin/docker", False, env), ["--user", "999:999"])
+
             # Reject TRUEOPEN_ENGINE_MODEL_DIR outside TRUEOPEN_ENGINE_HF_HUB_CACHE
             with self.assertRaises(self.common.EngineConfigError):
                 self.common.build_run_args("docker", False, cfg, {**env, "TRUEOPEN_ENGINE_MODEL_DIR": tmp}, "127.0.0.1:18000", "trueopen-engine-a1b2c3d4e5f6")
 
-            # Rootful podman (euid == 0) must return rootless=False and use --user <uid>:<gid>, NEVER --userns=keep-id as root
+            # P1-1: Rootful podman (euid == 0) is rejected cleanly (Route B = rootful Docker only)
             podman_root = mock.Mock(returncode=0, stdout="false\n", stderr="")
             with mock.patch("shutil.which", side_effect=lambda x: "/usr/bin/podman" if x == "podman" else None), \
                  mock.patch("subprocess.run", return_value=podman_root), \
                  mock.patch("os.geteuid", return_value=0):
-                rt_bin, is_rl = self.common.detect_runtime({})
-            self.assertEqual(rt_bin, "/usr/bin/podman")
-            self.assertFalse(is_rl)
-            self.assertEqual(self.common.container_user_args(rt_bin, is_rl, env), ["--user", "999:999"])
+                with self.assertRaises(self.common.EngineConfigError):
+                    self.common.detect_runtime({"TRUEOPEN_CONTAINER_RUNTIME": "podman"})
+
+            # P0-1: Reject symlinked parent directory for API key file
+            sec_real = pathlib.Path(tmp, "sec-real")
+            sec_real.mkdir(mode=0o700)
+            sec_file = sec_real / "api_key"
+            sec_file.write_text(secret_val)
+            os.chmod(sec_file, 0o600)
+            sec_link = pathlib.Path(tmp, "sec-link")
+            sec_link.symlink_to(sec_real)
+            with self.assertRaises(self.common.EngineConfigError):
+                self.common.validate_secret_file(str(sec_link / "api_key"), env)
+
+            # P1-3: cleanup_container catches TimeoutExpired cleanly without raising
+            with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["docker", "rm"], 30)):
+                self.common.cleanup_container("docker", "trueopen-engine-a1b2c3d4e5f6")
 
             # Reject 0.0.0.0 host listen
             with self.assertRaises(self.common.EngineConfigError):
@@ -506,6 +564,38 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
             with self.assertRaises(self.common.EngineConfigError):
                 self.common.build_run_args("docker", False, cfg, env, "127.0.0.1:18000", "trueopen-engine-a1b2c3d4e5f6")
             os.chmod(key_file, 0o600)
+
+            # Reject missing API key file cleanly with EngineConfigError (exit 3), not uncaught FileNotFoundError
+            with self.assertRaises(self.common.EngineConfigError):
+                self.common.validate_secret_file(os.path.join(tmp, "does-not-exist"))
+
+            # P1-1: Reject symlinked container-cache, container-cache/home, and container-cache/tmp without calling chown/fchown
+            victim = pathlib.Path(tmp, "victim-root-dir")
+            victim.mkdir()
+            for rel_link in ("container-cache", "container-cache/home", "container-cache/tmp"):
+                with self.subTest(symlink=rel_link):
+                    d_case = pathlib.Path(tmp, "case-" + rel_link.replace("/", "_"))
+                    d_case.mkdir()
+                    link_path = d_case / rel_link
+                    link_path.parent.mkdir(parents=True, exist_ok=True)
+                    link_path.symlink_to(victim)
+                    with mock.patch("os.geteuid", return_value=0), \
+                         mock.patch("os.chown") as m_chown, \
+                         mock.patch("os.fchown") as m_fchown:
+                        with self.assertRaises(self.common.EngineConfigError):
+                            self.common.build_run_args("docker", False, cfg, {**env, "TRUEOPEN_ENGINE_DATA": str(d_case)}, "127.0.0.1:18000", "trueopen-engine-a1b2c3d4e5f6")
+                        m_chown.assert_not_called()
+                        m_fchown.assert_not_called()
+
+            # Under Route B (euid == 0), clean cache dirs use O_NOFOLLOW + fchown (never os.chown)
+            d_clean = pathlib.Path(tmp, "case-route-b-clean")
+            d_clean.mkdir()
+            with mock.patch("os.geteuid", return_value=0), \
+                 mock.patch("os.chown") as m_chown, \
+                 mock.patch("os.fchown") as m_fchown:
+                self.common.build_run_args("docker", False, cfg, {**env, "TRUEOPEN_ENGINE_DATA": str(d_clean)}, "127.0.0.1:18000", "trueopen-engine-a1b2c3d4e5f6")
+                m_chown.assert_not_called()
+                self.assertEqual(m_fchown.call_count, 3)
 
             # Route B refuses missing or zero UID/GID
             with self.assertRaises(self.common.EngineConfigError):
@@ -520,7 +610,11 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
                     self.common.detect_runtime({})
 
     def test_gap6_selftest_completions_metrics_and_exit_codes_0_2_4(self):
-        state = {"model": "Qwen/Qwen3.8-27B-FP8", "metrics_code": 200, "include_prompt_lp": True, "logprob": -0.1, "seen_auth": [], "seen_payloads": []}
+        state = {
+            "model": "Qwen/Qwen3.8-27B-FP8", "health_code": 200, "metrics_code": 200,
+            "enforce_auth": True, "include_prompt_lp": True, "logprob": -0.1,
+            "top_key": "101", "seen_auth": [], "seen_payloads": [],
+        }
         expected_key = "tok-secret-key"
 
         class MockOpenAI(http.server.BaseHTTPRequestHandler):
@@ -528,12 +622,16 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
 
             def do_GET(self):
                 if self.path == "/health":
-                    self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+                    self.send_response(state["health_code"]); self.send_header("Content-Length", "0"); self.end_headers()
                 elif self.path == "/metrics":
                     body = b"# HELP vllm_num_requests_running\nvllm_num_requests_running 0\n"
                     self.send_response(state["metrics_code"]); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
                 elif self.path == "/v1/models":
-                    state["seen_auth"].append(self.headers.get("Authorization"))
+                    auth = self.headers.get("Authorization")
+                    if state["enforce_auth"] and auth != f"Bearer {expected_key}":
+                        self.send_response(401); self.send_header("Content-Length", "0"); self.end_headers(); return
+                    if auth:
+                        state["seen_auth"].append(auth)
                     body = json.dumps({"data": [{"id": state["model"]}]}).encode()
                     self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
                 else:
@@ -547,10 +645,10 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
                 choice = {
                     "text": " Paris",
                     "token_ids": [101, 202],
-                    "logprobs": {"token_logprobs": [state["logprob"], -0.2], "top_logprobs": [{"101": state["logprob"]}, {"202": -0.2}]},
+                    "logprobs": {"token_logprobs": [state["logprob"], -0.2], "top_logprobs": [{state["top_key"]: state["logprob"]}, {"202": -0.2}]},
                     "prompt_logprobs": [None, {"10": -1.5}] if state["include_prompt_lp"] else None,
                 }
-                body = json.dumps({"choices": [choice]}).encode()
+                body = json.dumps({"choices": [choice]}, allow_nan=True).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockOpenAI)
@@ -562,14 +660,15 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             missing_ref = pathlib.Path(tmp, "absent.json")
             # Missing reference -> exit 4 (fail-closed)
-            rc4 = self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, missing_ref)
+            rc4, rep4 = self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, missing_ref)
             self.assertEqual(rc4, 4)
+            self.assertIsNone(rep4)
             self.assertTrue(all(a == f"Bearer {expected_key}" for a in state["seen_auth"]))
             self.assertEqual(state["seen_payloads"][0]["prompt_logprobs"], 20)
             self.assertTrue(state["seen_payloads"][0]["return_tokens_as_token_ids"])
             self.assertTrue(state["seen_payloads"][0]["return_token_ids"])
 
-            # Matching reference -> exit 0
+            # Matching reference -> exit 0 with JSON report
             ref = pathlib.Path(tmp, "selftest-reference.json")
             ref.write_text(json.dumps({
                 "max_abs_logprob_diff": 0.05,
@@ -578,26 +677,55 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
                     {"id": "probe-2", "token_ids": [101, 202], "token_logprobs": [-0.1, -0.2]},
                 ],
             }))
-            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref), 0)
+            rc0, rep0 = self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)
+            self.assertEqual(rc0, 0)
+            self.assertTrue(rep0["passed"])
+
+            # Nit 2: /health failure -> exit 2; unauth /v1/models returning 200 -> exit 2
+            state["health_code"] = 503
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
+            state["health_code"] = 200
+            state["enforce_auth"] = False
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
+            state["enforce_auth"] = True
 
             # Wrong served model -> exit 2
             state["model"] = "wrong-alias"
-            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref), 2)
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
             state["model"] = "Qwen/Qwen3.8-27B-FP8"
 
             # /metrics HTTP 500 -> exit 2 (Gap 6)
             state["metrics_code"] = 500
-            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref), 2)
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
             state["metrics_code"] = 200
 
             # Missing prompt_logprobs -> exit 2
             state["include_prompt_lp"] = False
-            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref), 2)
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
             state["include_prompt_lp"] = True
 
-            # Exceeding logprob threshold -> exit 2
+            # P1-4: NaN or None logprob -> exit 2 (NEVER silent 0 or unhandled TypeError)
+            state["logprob"] = float("nan")
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
+            state["logprob"] = None
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
+            state["logprob"] = -0.1
+
+            # P1-4: invalid token_id key format -> exit 2
+            state["top_key"] = "not-a-token-id"
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
+            state["top_key"] = "101"
+
+            # P1-4: manifest verification_thresholds (FP_1E6) mean limit enforced
+            m_file = pathlib.Path(tmp, "manifest.canonical.json")
+            m_file.write_text(json.dumps({"verification_thresholds": {"pass_mean_abs_logprob_diff_max": 10000}}))  # 0.01
+            state["logprob"] = -0.13  # diff = 0.03 (<= 0.05 max, but mean = 0.015 > 0.01 manifest mean!)
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref, str(m_file))[0], 2)
+            state["logprob"] = -0.1
+
+            # Exceeding max logprob threshold -> exit 2
             state["logprob"] = -0.9
-            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref), 2)
+            self.assertEqual(self.selftest.run_probes(base, "Qwen/Qwen3.8-27B-FP8", expected_key, ref)[0], 2)
 
     def test_reproducible_engine_package_tarball(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -609,6 +737,14 @@ class OpenAILocalEnginePackageTest(unittest.TestCase):
             needs = fetch.declaration_of(str(t1))
             self.assertEqual(needs["container_runtime"], True)
             self.assertEqual(needs["max_concurrency"], 1)
+
+        # P1-3 & Nit 1: verify signal registration before Popen in bin/start and container stdout->stderr + post-cleanup JSON in bin/selftest
+        start_src = (ENGINE_DIR / "bin" / "start").read_text(encoding="utf-8")
+        self.assertLess(start_src.index("signal.signal(signal.SIGTERM"), start_src.index("subprocess.Popen("))
+        selftest_src = (ENGINE_DIR / "bin" / "selftest").read_text(encoding="utf-8")
+        self.assertLess(selftest_src.index("signal.signal(signal.SIGTERM"), selftest_src.index("subprocess.Popen("))
+        self.assertIn("stdout=sys.stderr", selftest_src)
+        self.assertLess(selftest_src.index("common.cleanup_container(runtime, name)\n        if child.poll()"), selftest_src.rindex("print(json.dumps(report)"))
 
 
 if __name__ == "__main__":

@@ -200,17 +200,33 @@ def has_systemd() -> bool:
     return (ROOT / "run/systemd/system").is_dir()
 
 
-def container_runtime_status() -> Dict[str, Any]:
-    """Read-only check for container runtime (preferring rootless podman/docker) and NVIDIA Container Toolkit / CDI."""
+def _has_subid_entry(path: pathlib.Path, user: str) -> bool:
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.strip().split(":")
+            if len(parts) >= 3 and parts[0] == user and parts[2].isdigit() and int(parts[2]) > 0:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def container_runtime_status(service_user: str = "trueopen") -> Dict[str, Any]:
+    """Read-only check for container runtime (preferring rootless podman/docker for service_user) and NVIDIA toolkit/CDI."""
     cdi = any((ROOT / p).is_file() for p in ("etc/cdi/nvidia.yaml", "var/run/cdi/nvidia.yaml"))
     has_nvct = bool(shutil.which("nvidia-ctk") or shutil.which("nvidia-container-runtime"))
     if shutil.which("podman"):
         rc, out = run(["podman", "--version"], timeout=5)
         if rc == 0:
-            rc_rl, rl_out = run(["podman", "info", "--format", "{{.Host.Security.Rootless}}"], timeout=10)
-            rootless = os.geteuid() != 0 and (rc_rl != 0 or rl_out.strip().lower() == "true")
-            return {"available": True, "kind": "podman", "rootless": rootless, "nvidia_toolkit": cdi or has_nvct,
-                    "detail": f"{out.strip()} ({'rootless' if rootless else 'rootful'})" + (" (CDI/NVIDIA toolkit present)" if (cdi or has_nvct) else " (NVIDIA CDI/toolkit missing)")}
+            if os.geteuid() != 0:
+                rc_rl, rl_out = run(["podman", "info", "--format", "{{.Host.Security.Rootless}}"], timeout=10)
+                rootless = rc_rl == 0 and rl_out.strip().lower() == "true"
+            else:
+                # install.sh runs as root; check whether service_user has subuid/subgid configured for rootless Podman.
+                rootless = _has_subid_entry(ROOT / "etc/subuid", service_user) and _has_subid_entry(ROOT / "etc/subgid", service_user)
+            if rootless:
+                return {"available": True, "kind": "podman", "rootless": True, "nvidia_toolkit": cdi or has_nvct,
+                        "detail": f"{out.strip()} (rootless)" + (" (CDI/NVIDIA toolkit present)" if (cdi or has_nvct) else " (NVIDIA CDI/toolkit missing)")}
     if shutil.which("docker"):
         rc, out = run(["docker", "info", "--format", "{{json .SecurityOptions}}"], timeout=10)
         if rc == 0:
@@ -219,7 +235,8 @@ def container_runtime_status() -> Dict[str, Any]:
             nv = has_nvct or cdi or (rc_rt == 0 and "nvidia" in rt_out.lower())
             return {"available": True, "kind": "docker", "rootless": rootless, "nvidia_toolkit": nv,
                     "detail": f"docker ({'rootless' if rootless else 'rootful'})" + (", nvidia runtime present" if nv else ", NVIDIA Container Toolkit missing")}
-    return {"available": False, "kind": "", "rootless": False, "nvidia_toolkit": False, "detail": "neither podman nor docker is available"}
+    return {"available": False, "kind": "", "rootless": False, "nvidia_toolkit": False,
+            "detail": "neither rootless podman (with subuid/subgid for service user) nor docker is available"}
 
 
 def version_tuple(text: str) -> Tuple[int, ...]:

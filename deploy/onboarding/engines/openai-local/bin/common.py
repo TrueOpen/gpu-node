@@ -72,7 +72,12 @@ def parse_loopback_listen(listen: str) -> Tuple[str, int]:
 
 
 def detect_runtime(env: Mapping[str, str], *, allow_install_root: bool = False) -> Tuple[str, bool]:
-    """Returns (runtime_bin, is_rootless). Refuses non-root access to a rootful Docker daemon."""
+    """Returns (runtime_bin, is_rootless).
+
+    Route A: rootless Podman or rootless Docker (non-root service user).
+    Route B: rootful Docker ONLY (isolated behind a narrow root-owned unit; never rootful Podman under ProtectSystem=strict,
+    and never non-root access to a rootful Docker daemon).
+    """
     forced = env.get("TRUEOPEN_CONTAINER_RUNTIME", "").strip()
     if forced and forced not in ("podman", "docker"):
         raise EngineConfigError(f"unsupported TRUEOPEN_CONTAINER_RUNTIME: {forced!r}")
@@ -82,13 +87,20 @@ def detect_runtime(env: Mapping[str, str], *, allow_install_root: bool = False) 
         if not binary:
             continue
         if name == "podman":
+            if allow_install_root and env.get("TRUEOPEN_ENGINE_CONTAINER_ROOTLESS") == "1":
+                return binary, True
             res = subprocess.run([binary, "info", "--format", "{{.Host.Security.Rootless}}"], capture_output=True, text=True, timeout=10)
             if res.returncode != 0:
                 continue
             rootless = os.geteuid() != 0 and res.stdout.strip().lower() == "true"
-            if not rootless and os.geteuid() != 0 and not allow_install_root:
-                raise EngineConfigError("Rootful podman detected under a non-root user; use rootless Podman (Route A) or Route B.")
-            return binary, rootless
+            if not rootless:
+                if forced == "podman":
+                    raise EngineConfigError(
+                        "Rootful podman is not supported under ProtectSystem=strict; configure rootless Podman "
+                        "(subuid/subgid for the service user, Route A) or use Docker (Route B)."
+                    )
+                continue
+            return binary, True
         res = subprocess.run([binary, "info", "--format", "{{json .SecurityOptions}}"], capture_output=True, text=True, timeout=10)
         if res.returncode != 0:
             continue
@@ -99,16 +111,18 @@ def detect_runtime(env: Mapping[str, str], *, allow_install_root: bool = False) 
                 "use rootless Podman/Docker (Route A) or the isolated root-owned systemd wrapper unit (Route B)."
             )
         return binary, rootless
-    raise EngineConfigError("no usable container runtime (podman or docker) found")
+    raise EngineConfigError("no usable container runtime (rootless podman or docker) found")
 
 
-def verify_pulled_digest(runtime: str, image_ref: str) -> None:
+def verify_pulled_digest(runtime: str, image_ref: str, *, run_as: Tuple[int, int] | None = None, env: Mapping[str, str] | None = None) -> None:
     """Verifies post-pull image RepoDigests/Id matches the pinned immutable sha256 digest."""
     expected = validate_image_ref(image_ref)
-    res = subprocess.run(
-        [runtime, "image", "inspect", "--format", "{{json .RepoDigests}}\n{{json .Id}}", image_ref],
-        capture_output=True, text=True, timeout=30,
-    )
+    kw: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": 30}
+    if run_as is not None and os.geteuid() == 0:
+        kw["user"], kw["group"], kw["extra_groups"] = run_as[0], run_as[1], []
+    if env is not None:
+        kw["env"] = dict(env)
+    res = subprocess.run([runtime, "image", "inspect", "--format", "{{json .RepoDigests}}\n{{json .Id}}", image_ref], **kw)
     if res.returncode != 0:
         raise EngineConfigError(f"failed to inspect pulled image {image_ref}: {(res.stderr or res.stdout).strip()}")
     lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
@@ -130,21 +144,47 @@ def container_name(env: Mapping[str, str], suffix: str = "") -> str:
     return f"trueopen-engine-{eng_id}" + (f"-{suffix}" if suffix else "")
 
 
-def validate_secret_file(path: str) -> str:
+def validate_secret_file(path: str, env: Mapping[str, str] | None = None) -> str:
+    """Checks API key file and parent directory against symlinks, loose permissions, and unexpected ownership."""
     if not path or not os.path.isabs(path):
         raise EngineConfigError(f"TRUEOPEN_ENGINE_API_KEY_FILE must be an absolute path, got {path!r}")
-    st = os.lstat(path)
+    parent = os.path.dirname(path)
+    try:
+        pst = os.lstat(parent)
+    except OSError as err:
+        raise EngineConfigError(f"cannot stat API key parent directory {parent}: {err}") from None
+    if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
+        raise EngineConfigError(f"API key parent directory must be a real non-symlink directory: {parent}")
+    if stat.S_IMODE(pst.st_mode) & 0o022:
+        raise EngineConfigError(f"API key parent directory must not be group/world writable: {parent}")
+    # Also reject any symlink anywhere in the path's directory prefix.
+    if os.path.realpath(parent) != os.path.normpath(parent):
+        raise EngineConfigError(f"refusing symlink component in API key parent path: {parent}")
+    try:
+        st = os.lstat(path)
+    except OSError as err:
+        raise EngineConfigError(f"cannot stat API key file {path}: {err}") from None
     if not stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
         raise EngineConfigError(f"API key file must be a regular non-symlink file: {path}")
     if stat.S_IMODE(st.st_mode) & 0o077:
         raise EngineConfigError(f"API key file must be mode 0600 (no group/world permissions): {path}")
+    allowed_uids = {0, os.geteuid()}
+    if env:
+        uid_s = env.get("TRUEOPEN_ENGINE_CONTAINER_UID", "")
+        if uid_s.isdigit() and int(uid_s) > 0:
+            allowed_uids.add(int(uid_s))
+    if st.st_uid not in allowed_uids or pst.st_uid not in allowed_uids:
+        raise EngineConfigError(f"API key file or parent directory has unexpected owner uid ({st.st_uid}/{pst.st_uid})")
     return path
 
 
-def read_api_key(path: str) -> str:
-    validate_secret_file(path)
+def read_api_key(path: str, env: Mapping[str, str] | None = None) -> str:
+    validate_secret_file(path, env)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    try:
+        fd = os.open(path, flags)
+    except OSError as err:
+        raise EngineConfigError(f"cannot open API key file {path}: {err}") from None
     with os.fdopen(fd, "r", encoding="utf-8") as fh:
         key = fh.read().strip()
     if not key:
@@ -153,18 +193,79 @@ def read_api_key(path: str) -> str:
 
 
 def container_user_args(runtime: str, rootless: bool, env: Mapping[str, str]) -> List[str]:
-    """Never runs the container workload as root. Under Route B, maps to the non-root service user UID/GID."""
+    """Maps container execution user safely across Route A (rootless Podman/Docker) and Route B (rootful Docker)."""
     if os.path.basename(runtime) == "podman" and rootless:
         return ["--userns=keep-id"]
-    if not rootless:
-        uid_s = env.get("TRUEOPEN_ENGINE_CONTAINER_UID", "")
-        gid_s = env.get("TRUEOPEN_ENGINE_CONTAINER_GID", "")
-        if not (uid_s.isdigit() and gid_s.isdigit() and int(uid_s) > 0 and int(gid_s) > 0):
-            raise EngineConfigError(
-                "Rootful container mode (Route B) requires non-zero TRUEOPEN_ENGINE_CONTAINER_UID and TRUEOPEN_ENGINE_CONTAINER_GID."
-            )
-        return ["--user", f"{uid_s}:{gid_s}"]
-    return ["--user", f"{os.getuid()}:{os.getgid()}"]
+    if rootless:
+        # Rootless Docker (RootlessKit) maps container UID 0 directly to the unprivileged host service user,
+        # so mounted 0600 secrets and 0750 cache directories appear owned by 0:0 inside the user namespace.
+        # Passing --user <host_uid>:<host_gid> would map into a subuid and break 0600 secret access.
+        return []
+    uid_s = env.get("TRUEOPEN_ENGINE_CONTAINER_UID", "")
+    gid_s = env.get("TRUEOPEN_ENGINE_CONTAINER_GID", "")
+    if not (uid_s.isdigit() and gid_s.isdigit() and int(uid_s) > 0 and int(gid_s) > 0):
+        raise EngineConfigError(
+            "Rootful container mode (Route B) requires non-zero TRUEOPEN_ENGINE_CONTAINER_UID and TRUEOPEN_ENGINE_CONTAINER_GID."
+        )
+    return ["--user", f"{uid_s}:{gid_s}"]
+
+
+def _prepare_safe_cache_tree(data_dir: str, chown_ids: Tuple[int, int] | None) -> Tuple[str, str, str]:
+    """Creates container-cache/{home,tmp} under data_dir while refusing symlinks and using O_NOFOLLOW + fchown."""
+    try:
+        st_data = os.lstat(data_dir)
+    except OSError as err:
+        raise EngineConfigError(f"cannot stat TRUEOPEN_ENGINE_DATA {data_dir}: {err}") from None
+    if stat.S_ISLNK(st_data.st_mode) or not stat.S_ISDIR(st_data.st_mode):
+        raise EngineConfigError(f"TRUEOPEN_ENGINE_DATA must be a real non-symlink directory: {data_dir!r}")
+    data_real = os.path.realpath(data_dir)
+
+    cache_dir = os.path.join(data_dir, "container-cache")
+    home_dir = os.path.join(cache_dir, "home")
+    tmp_dir = os.path.join(cache_dir, "tmp")
+
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    # Pass 1: reject any pre-existing symlink or non-directory before mutating or fchowning anything.
+    for d in (cache_dir, home_dir, tmp_dir):
+        if os.path.islink(d):
+            raise EngineConfigError(f"refusing symlink cache directory: {d}")
+        try:
+            st = os.lstat(d)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise EngineConfigError(f"refusing non-directory or symlink cache path: {d}")
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            raise EngineConfigError(f"cannot stat cache directory {d}: {err}") from None
+
+    # Pass 2: create missing dirs, open all with O_DIRECTORY | O_NOFOLLOW, verify containment, then fchown.
+    fds: List[int] = []
+    try:
+        for d in (cache_dir, home_dir, tmp_dir):
+            try:
+                os.mkdir(d, 0o750)
+            except FileExistsError:
+                pass
+            except OSError as err:
+                raise EngineConfigError(f"cannot create cache directory {d}: {err}") from None
+            try:
+                fd = os.open(d, flags)
+            except OSError as err:
+                raise EngineConfigError(f"refusing unsafe cache directory {d}: {err}") from None
+            fds.append(fd)
+            fst = os.fstat(fd)
+            if not stat.S_ISDIR(fst.st_mode):
+                raise EngineConfigError(f"cache path is not a directory: {d}")
+            d_real = os.path.realpath(d)
+            if not d_real.startswith(data_real + os.sep):
+                raise EngineConfigError(f"cache directory escapes TRUEOPEN_ENGINE_DATA: {d}")
+        if chown_ids is not None:
+            for fd in fds:
+                os.fchown(fd, chown_ids[0], chown_ids[1])
+    finally:
+        for fd in fds:
+            os.close(fd)
+    return cache_dir, home_dir, tmp_dir
 
 
 def build_run_args(runtime: str, rootless: bool, image_cfg: Mapping[str, Any], env: Mapping[str, str], listen: str, name: str) -> List[str]:
@@ -181,22 +282,19 @@ def build_run_args(runtime: str, rootless: bool, image_cfg: Mapping[str, Any], e
     data_dir = env.get("TRUEOPEN_ENGINE_DATA", "")
     if not data_dir or not os.path.isabs(data_dir) or os.path.islink(data_dir):
         raise EngineConfigError(f"TRUEOPEN_ENGINE_DATA must be an absolute non-symlink directory: {data_dir!r}")
-    api_key_file = validate_secret_file(env.get("TRUEOPEN_ENGINE_API_KEY_FILE", ""))
+    api_key_file = validate_secret_file(env.get("TRUEOPEN_ENGINE_API_KEY_FILE", ""), env)
     gpu_idx = env.get("CUDA_VISIBLE_DEVICES", "0").strip()
     if not _GPU_INDEX_RE.fullmatch(gpu_idx):
         raise EngineConfigError(f"CUDA_VISIBLE_DEVICES must be a single numeric GPU index, got {gpu_idx!r}")
 
-    cache_dir = os.path.join(data_dir, "container-cache")
-    home_dir = os.path.join(cache_dir, "home")
-    tmp_dir = os.path.join(cache_dir, "tmp")
-    for d in (cache_dir, home_dir, tmp_dir):
-        os.makedirs(d, mode=0o750, exist_ok=True)
+    user_args = container_user_args(runtime, rootless, env)
+    chown_ids: Tuple[int, int] | None = None
     if not rootless and os.geteuid() == 0:
         uid_s = env.get("TRUEOPEN_ENGINE_CONTAINER_UID", "")
         gid_s = env.get("TRUEOPEN_ENGINE_CONTAINER_GID", "")
-        if uid_s.isdigit() and gid_s.isdigit():
-            for d in (cache_dir, home_dir, tmp_dir):
-                os.chown(d, int(uid_s), int(gid_s))
+        if uid_s.isdigit() and gid_s.isdigit() and int(uid_s) > 0 and int(gid_s) > 0:
+            chown_ids = (int(uid_s), int(gid_s))
+    cache_dir, _, _ = _prepare_safe_cache_tree(data_dir, chown_ids)
 
     # Pin vLLM --model directly to the verified snapshot directory inside /weights/hf-hub when provided.
     model_arg = served_model
@@ -216,7 +314,7 @@ def build_run_args(runtime: str, rootless: bool, image_cfg: Mapping[str, Any], e
     gpu_args = ["--device", f"nvidia.com/gpu={gpu_idx}"] if os.path.basename(runtime) == "podman" else ["--gpus", f"device={gpu_idx}"]
     shm_size = str(image_cfg.get("shm_size") or "4g")
 
-    # Inner command reads the 0600 mounted API key file inside the container so the secret never appears in host ps/argv.
+    # Inner command fails closed under POSIX /bin/sh if /run/secrets/api_key is unreadable or empty (never launches unauthenticated).
     serve_argv = [
         "python3", "-m", "vllm.entrypoints.openai.api_server",
         "--host", "0.0.0.0",
@@ -234,11 +332,14 @@ def build_run_args(runtime: str, rootless: bool, image_cfg: Mapping[str, Any], e
         serve_argv += ["--enable-auto-tool-choice", "--tool-call-parser", str(image_cfg["tool_call_parser"])]
     if image_cfg.get("reasoning_parser"):
         serve_argv += ["--reasoning-parser", str(image_cfg["reasoning_parser"])]
-    inner_cmd = 'export VLLM_API_KEY="$(tr -d "\\r\\n" < /run/secrets/api_key)" && exec ' + shlex.join(serve_argv)
+    inner_cmd = (
+        'set -eu; VLLM_API_KEY="$(tr -d "\\r\\n" < /run/secrets/api_key)"; '
+        '[ -n "$VLLM_API_KEY" ]; export VLLM_API_KEY; exec ' + shlex.join(serve_argv)
+    )
 
     args: List[str] = [
-        runtime, "run", "--rm", "--name", name,
-        *container_user_args(runtime, rootless, env),
+        runtime, "run", "--rm", "--pull=never", "--name", name,
+        *user_args,
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         "--read-only",
@@ -269,5 +370,8 @@ def build_run_args(runtime: str, rootless: bool, image_cfg: Mapping[str, Any], e
 
 
 def cleanup_container(runtime: str, name: str) -> None:
-    """Stops and removes any stale or exiting container with this exact name."""
-    subprocess.run([runtime, "rm", "-f", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    """Stops and removes any stale or exiting container with this exact name; never raises on timeout."""
+    try:
+        subprocess.run([runtime, "rm", "-f", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
