@@ -55,6 +55,8 @@ def case(name, script, ids=4, want=None, runs=None, change=None, slow="0.3", dea
         ok = (want is None or votes == sorted(want)) and (runs is None or n == runs) and all(g[2] in (None, f"id{g[3]}") for g in got) and (code is None or all(g[1] == code for g in got))
         if name.startswith("disagree"):
             ok = ok and "DISAGREE" in log
+        if fresh:
+            ok = ok and "FRESH_FAILED" in log
         print("ok  " if ok else "BAD ", name, votes, "runs", n); return ok
 
 

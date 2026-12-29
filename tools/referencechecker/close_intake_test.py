@@ -27,13 +27,17 @@ def serve(answer, cert=None):
     return f"{'https' if cert else 'http'}://127.0.0.1:{s.server_port}"
 
 
+def chain(*rows):
+    return serve(lambda p: (200, {"builders": [dict(builder_address=a, current_service_key_status="SERVICE_KEY_STATUS_" + s) for a, s in rows]}) if p == "/TrueOpen/hub/v1/builders" else (404, {}))
+
+
 with tempfile.TemporaryDirectory() as d:
-    def gateway(name, kind="works", cert=None):
+    def gateway(name, kind="works", cert=None, reports=None):
         """works: the command closes it. deaf: the command exits 0 and nothing happens until the file `heard` exists.
         failing: the command fails and the gateway is closed all the same. mute: the statistics lack the field."""
         flag, heard, tries = f"{d}/{name}.closed", f"{d}/{name}.heard", f"{d}/{name}.tries"
         script = {"deaf": f"[ -e {heard} ] && touch {flag}; exit 0", "failing": f"touch {flag}; echo no permission >&2; exit 1"}.get(kind, f"touch {flag}")
-        stats = serve(lambda p: (200, {"capacity": {} if kind == "mute" else {"accepting_orders": not os.path.exists(flag)}}) if p == "/v1/dispatch/stats" else (404, {}), cert)
+        stats = serve(lambda p: (200, {"builder_address": reports or name, "capacity": {} if kind == "mute" else {"accepting_orders": not os.path.exists(flag)}}) if p == "/v1/dispatch/stats" else (404, {}), cert)
         return dict(address=name, stats=stats + "/v1/dispatch/stats", close=["/bin/sh", "-c", f"echo x >> {tries}; {script}"])
 
     def closed(name): return os.path.exists(f"{d}/{name}.closed")
@@ -43,7 +47,7 @@ with tempfile.TemporaryDirectory() as d:
 
         def __init__(self, gateways, *args, rest=None):
             Run.n += 1; self.got = f"{d}/got{Run.n}"; cfg = f"{d}/config{Run.n}"; hook = f"{d}/hook{Run.n}"
-            json.dump(dict(gateways=gateways, **({"rest": rest} if rest else {})), open(cfg, "w")); open(self.got, "w").close()
+            json.dump(dict(gateways=gateways, rest=rest or chain(*[(g["address"], "ACTIVE") for g in gateways])), open(cfg, "w")); open(self.got, "w").close()
             open(hook, "w").write(f"#!/bin/sh\ncat >> {self.got}\n"); os.chmod(hook, 0o700)
             self.p = subprocess.Popen([sys.executable, HERE + "/close_intake.py", "--config", cfg, "--exec", hook, "--confirm-s", "1", "--retry-s", "0.2", "--remind-s", "2", *args],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -60,26 +64,31 @@ with tempfile.TemporaryDirectory() as d:
         def end(self): self.p.stdin.close(); out = self.p.stdout.read(); return self.p.wait(), out
 
     r = Run([gateway("a"), gateway("b", "failing")])
-    for kind, open_ in (("chain", True), ("health", True), ("slow", True), ("paused", True), ("down", False), ("offline", False)):
+    for kind, open_ in (("chain", True), ("health", True), ("slow", True), ("paused", True), ("offline", True), ("beat", True), ("down", False)):
         r.alert(kind, open_)
     r.p.stdin.write("not json\n[]\n"); r.p.stdin.flush(); time.sleep(1)
     check("no other alert closes anything", not closed("a") and not closed("b") and not r.rows("closing"))
     r.alert("down")
     row = r.wait("closed")
     check("down closes every gateway", row.get("gateways") == ["a", "b"] and closed("a") and closed("b"), row)
+    check("beats are passed on", len(r.rows("beat")) == 1)
     check("the statistics decide, not the exit status", not r.rows("close_failed"), r.rows("close_failed"))
-    os.unlink(d + "/a.closed"); r.alert("down", False); time.sleep(1)
-    check("a gateway opened by hand is left alone", not closed("a"))
-    r.alert("offline"); r.wait("closed", 2)
+    check("a failed command is told all the same", [x["gateway"] for x in r.rows("command")] == ["b"], r.rows("command"))
+    os.unlink(d + "/a.closed")
+    check("a gateway that opens during the outage is named", r.wait("reopened").get("gateway") == "a" and r.wait("reopened", 2).get("gateway") == "a")
+    check("and left alone", not closed("a"))
+    r.alert("down", False); time.sleep(1.5); n = len(r.rows("reopened")); time.sleep(2.5)
+    check("after the outage nobody is told", len(r.rows("reopened")) == n and not closed("a"))
+    r.alert("down"); r.wait("closed", 2)
     check("the next outage closes it again", closed("a"))
     code, out = r.end()
     check("the end of the watch is an alert and an error", code == 1 and bool(r.rows("watch_ended")) and '"slow"' in out, (code, out))
 
-    r = Run([gateway("c"), gateway("e", "deaf"), gateway("f", "mute")]); r.alert("offline")
-    row, row2 = r.wait("close_failed"), r.wait("close_failed", 2)
-    check("both gateways that did not close are named", {row.get("gateway"), row2.get("gateway")} == {"e", "f"}, (row, row2))
+    r = Run([gateway("c"), gateway("e", "deaf"), gateway("f", "mute"), gateway("x", reports="c")]); r.alert("down")
+    row = r.wait("close_failed", 3); names = {x["gateway"] for x in r.rows("close_failed")[:3]}
+    check("deaf, mute and mistaken gateways are named", names == {"e", "f", "x"}, r.rows("close_failed"))
     check("the others are closed meanwhile, and nothing says all are", closed("c") and not r.rows("closed"))
-    check("it reminds", bool(r.wait("close_failed", 4)))
+    check("it reminds", bool(r.wait("close_failed", 5)))
     r.alert("down"); time.sleep(0.5)
     check("a second alert starts nothing twice", len(r.rows("closing")) == 1)
     open(d + "/e.heard", "w").close(); until = time.time() + 10
@@ -88,11 +97,13 @@ with tempfile.TemporaryDirectory() as d:
     check("the command is repeated until it works", closed("e") and len(open(d + "/e.tries").read().split()) > 1)
     r.p.kill(); r.p.wait()
 
-    builders = [dict(builder_address=a, current_service_key_status="SERVICE_KEY_STATUS_" + s) for a, s in (("g", "ACTIVE"), ("new", "ACTIVE"), ("gone", "REVOKED"))]
-    rest = serve(lambda p: (200, {"builders": builders}) if p == "/TrueOpen/hub/v1/builders" else (404, {}))
-    r = Run([gateway("g")], rest=rest)
+    r = Run([gateway("g")], rest=chain(("g", "ACTIVE"), ("new", "ACTIVE"), ("gone", "REVOKED")))
     check("an active gateway missing in the config is named", r.wait("unlisted").get("gateways") == ["new"], r.rows("unlisted"))
+    r.alert("down")
+    check("and the last line does not say that all are closed", r.wait("closed").get("not_closed") == ["new"], r.rows("closed"))
     r.end()
+    r = Run([gateway("i")], "--silent-s", "1"); r.wait("watch_ended")
+    check("silence is an alert", bool(r.rows("watch_ended")) and r.p.wait(10) == 1)
 
     pem, key = d + "/cert.pem", d + "/key.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=gw", "-days", "2", "-keyout", key, "-out", pem], check=True, capture_output=True)

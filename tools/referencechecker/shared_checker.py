@@ -13,7 +13,8 @@ cortexd calls it in place of a step checker:
   on, an order gets an answer, PASS too, only from two runs in a row that agree. The last run is kept on disk, so a second
   run that was cut off is made up for by the next try and a slow check cannot hide a failure.
 - --fresh is run before every run that follows a failed one. It must leave nothing of the earlier runs in memory (cached
-  results, loaded weights), or an error kept there confirms itself. If it does not exit 0 there is no vote.
+  results, loaded weights), or an error kept there confirms itself. If it does not exit 0 there is no vote and the log
+  says FRESH_FAILED: until that is repaired no FAIL can be given.
   Use `true` only for a checker that starts from nothing each time.
 - Nothing else is shared: an abstention, a failure of this host or a wrong environment stays with the identity that met it.
 Two runs on one card do not find a card that is wrong every time."""
@@ -162,6 +163,7 @@ def main():
                 last = {}                            # it cannot be read: there was a failure, its details are lost
             while True:
                 if last is not None and subprocess.run([fresh], stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=run_s).returncode:
+                    note("FRESH_FAILED")
                     no_vote("the checker could not be made fresh for a second run")
                 row, code, out = run()
                 if not row or (row.get("vote"), code) not in (("PASS", 0), ("FAIL", 1)):
