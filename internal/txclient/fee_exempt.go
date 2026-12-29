@@ -5,7 +5,7 @@ package txclient
 // (node app/v1_fee_exemption.go): one message of one of these kinds, signed by the current service
 // address of an operator with a live service bond whose role lock fits the message (Verifier for
 // the panel and reference messages, not Verifier for the Worker's receipts), gas_wanted at most
-// 1,000,000, and within the signer's per-block allowance. The broadcaster signs such a transaction
+// exemptMaxGas, and within the signer's per-block allowance. The broadcaster signs such a transaction
 // with no fee first; a node that refuses it for its fee gets it again paying gas × price (and a
 // warning is logged). Every other kind pays as before.
 var protocolFeeExemptKinds = map[Kind]bool{
@@ -17,11 +17,29 @@ var protocolFeeExemptKinds = map[Kind]bool{
 	MsgSubmitReferenceVerdict:      true,
 	MsgReportDataUnavailable:       true,
 	MsgRequestAdmissionCheck:       true,
+	MsgClaimDispatchCompensation:   true,
+	// Free only on a chain whose transaction policy is on, within the node's challenge allowance.
+	MsgChallengeDispatchOmission:       true,
+	MsgChallengeDispatchDraw:           true,
+	MsgReportDispatchRosterUnavailable: true,
 }
 
 // ProtocolFeeExemptMaxGas is the chain's gas_wanted bound of an exempt Worker or Verifier
 // transaction; one signed with more pays.
 const ProtocolFeeExemptMaxGas = 1_000_000
+
+// challengeExemptMaxGas is that bound for a dispatch challenge, whose evidence is larger
+// (max_challenge_tx_gas of the chain's recommended transaction policy).
+const challengeExemptMaxGas = 12_000_000
+
+// exemptMaxGas is the gas_wanted bound of an exempt transaction of kind.
+func exemptMaxGas(kind Kind) uint64 {
+	switch kind {
+	case MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable:
+		return challengeExemptMaxGas
+	}
+	return ProtocolFeeExemptMaxGas
+}
 
 // ProtocolFeeExempt reports whether a transaction of kind is a V1 protocol transaction the chain
 // may let carry no fee.

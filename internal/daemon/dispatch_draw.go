@@ -65,7 +65,7 @@ const (
 	drawRosterTimeout  = 5 * time.Second
 	drawSlowBuilder    = 2 * time.Second
 	drawMaxSent        = 6 // transactions for one record
-	drawMaxPaidRefusal = 2 // of them refused in a block, which costs the fee
+	drawMaxPaidRefusal = 2 // of them refused in a block, which costs the fee or the allowance
 	drawStopFor        = 24 * time.Hour
 )
 
@@ -525,7 +525,7 @@ func (w *DrawWatcher) submit(ctx context.Context, c *layout.DrawCase, kind txcli
 		return txclient.Observation{}, err
 	}
 	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(c.TaskID[:]), SessionID: hex.EncodeToString(c.SessionID[:]),
-		Kind: kind, Payload: payload, DeadlineHeight: closeAt, MaterialDigest: codec.Hash(id)})
+		Kind: kind, Payload: payload, DeadlineHeight: closeAt, CallerRetries: true, MaterialDigest: codec.Hash(id)})
 	if err == nil && obs.Rejected && obs.IncludedHeight != 0 {
 		c.PaidRefusals++
 		err = layout.UpdateDrawCase(ctx, w.cfg.Store, c.TaskID, func(x *layout.DrawCase) { x.PaidRefusals++ })
@@ -574,6 +574,8 @@ func (w *DrawWatcher) challenge(ctx context.Context, c layout.DrawCase, msg *tas
 		}
 		switch {
 		case !obs.Rejected:
+		case obs.Code == txclient.CodeInsufficientFee: // a node behind the chain may not know better
+			return w.refused(ctx, c, height, obs.RejectReason)
 		case strings.Contains(obs.RejectReason, "CHALLENGE_DUPLICATE"):
 			return w.done(ctx, c, "another challenge of this draw was upheld")
 		case strings.Contains(obs.RejectReason, "CHALLENGE_PROOF_INVALID"):

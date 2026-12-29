@@ -200,7 +200,8 @@ type DispatcherConfig struct {
 	// TrashGrace is how long a retired evidence directory stays on disk before
 	// GC deletes it (artifacts.sweep_grace_period).
 	TrashGrace time.Duration
-	// ClaimRetryBlocks spaces compensation claim re-submissions (default 5),
+	// ClaimRetryBlocks is the wait before the first re-submission of a compensation claim
+	// (default 5), doubled with every further one (claimRetryWait),
 	// ClaimRecheckBlocks re-reads of a pending claim past its rebuttal
 	// deadline (default 10), GCEveryBlocks GC passes (default 10). Local
 	// pacing only.

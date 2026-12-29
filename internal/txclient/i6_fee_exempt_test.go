@@ -9,13 +9,13 @@ import (
 // I6 (product decision 2026-12-15): the V1 protocol kinds of a Worker and a Verifier.
 func TestI6ProtocolFeeExemptKinds(t *testing.T) {
 	for _, kind := range []Kind{MsgSubmitSignedMaterialReceipt, MsgSubmitInferReceipt, MsgSubmitVerifyCommit,
-		MsgSubmitVerifyResult, MsgSubmitReferenceVerdict, MsgReportDataUnavailable} {
+		MsgSubmitVerifyResult, MsgSubmitReferenceVerdict, MsgReportDataUnavailable, MsgRequestAdmissionCheck, MsgClaimDispatchCompensation,
+		MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable} {
 		if !ProtocolFeeExempt(kind) {
 			t.Fatalf("%s is not exempt", kind)
 		}
 	}
 	for _, kind := range []Kind{MsgDeclareModelSupport, MsgBatchConfirmModelSupport, MsgWithdrawModelSupport,
-		MsgClaimDispatchCompensation, MsgChallengeDispatchOmission, MsgReportDispatchRosterUnavailable,
 		MsgSettleTask, MsgSweepDeadline, MsgSubmitAnchorOpening, MsgSwitchServiceRoleLock, MsgSetVerifierCapacity,
 		MsgDeclareOperatorEnvClass} {
 		if ProtocolFeeExempt(kind) {
@@ -97,6 +97,20 @@ func TestI6ProtocolTransactionOverTheExemptGasPays(t *testing.T) {
 	}
 	if want := (last.GasLimit*5 + 999) / 1000; last.Fee.Amount != want || obs.Fee.Amount != want {
 		t.Fatalf("fee %d, want %d", last.Fee.Amount, want)
+	}
+}
+
+// A dispatch challenge is free up to the chain's larger bound for one.
+func TestChallengeCarriesNoFeeUpToItsOwnGasBound(t *testing.T) {
+	for _, tc := range []struct {
+		used uint64
+		free bool
+	}{{2_000_000, true}, {9_000_000, true}, {9_300_000, false}} {
+		signer, _, obs := pricedSubmit(t, MsgChallengeDispatchOmission, tc.used, "0.005", "", 1_000_000)
+		last := signer.requests[len(signer.requests)-1]
+		if free := last.Fee.Amount == 0 && obs.Fee.Amount == 0; free != tc.free || (last.GasLimit <= challengeExemptMaxGas) != tc.free {
+			t.Fatalf("used %d: gas %d, fee %d", tc.used, last.GasLimit, last.Fee.Amount)
+		}
 	}
 }
 

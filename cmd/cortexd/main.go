@@ -1434,7 +1434,7 @@ func newSupportRenewer(cfg config.Config, rt *daemon.Runtime, registry *modelreg
 				slog.String("model", modelID), slog.Uint64("remaining_before_renewal", remaining))
 		},
 		OnFailure: func(modelID string, err error) {
-			slog.Error("daily model support renewal failed",
+			slog.Error("daily model support renewal failed", slog.String("alert", "model_support_renewal_failed"),
 				slog.String("model", modelID), slog.Any("error", err))
 		},
 		// A V1 Verifier neither renews nor keeps support for a model it
