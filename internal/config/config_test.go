@@ -962,11 +962,45 @@ signer:
 func TestValidateDefaultsSafeArtifactsRetentionPeriod(t *testing.T) {
 	cfg := validConfig()
 	cfg.Artifacts.MinimumRetentionBlocks = 0
+	cfg.Artifacts.SweepGracePeriod = 0
+	cfg.Artifacts.AutoCleanupInterval = 0
+	cfg.Artifacts.AutoCleanupEnabled = nil
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	if cfg.Artifacts.MinimumRetentionBlocks != 100800 {
-		t.Fatalf("minimum retention blocks = %d, want 100800", cfg.Artifacts.MinimumRetentionBlocks)
+	if cfg.Artifacts.MinimumRetentionBlocks != DefaultEvidenceRetentionBlocks {
+		t.Fatalf("minimum retention blocks = %d, want %d", cfg.Artifacts.MinimumRetentionBlocks, DefaultEvidenceRetentionBlocks)
+	}
+	if cfg.Artifacts.SweepGracePeriod != DefaultSweepGracePeriod {
+		t.Fatalf("sweep grace period = %v, want %v", cfg.Artifacts.SweepGracePeriod, DefaultSweepGracePeriod)
+	}
+	if cfg.Artifacts.AutoCleanupInterval != DefaultAutoCleanupInterval {
+		t.Fatalf("auto cleanup interval = %v, want %v", cfg.Artifacts.AutoCleanupInterval, DefaultAutoCleanupInterval)
+	}
+	if !cfg.Artifacts.AutoCleanupOn() {
+		t.Fatal("AutoCleanupOn() = false, want true by default")
+	}
+}
+
+func TestValidateRejectsInvalidAutoCleanupBounds(t *testing.T) {
+	cfg := validConfig()
+	cfg.Artifacts.SweepGracePeriod = -time.Second
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "artifacts.sweep_grace_period") {
+		t.Fatalf("negative sweep_grace_period Validate() = %v", err)
+	}
+	cfg = validConfig()
+	cfg.Artifacts.AutoCleanupInterval = -time.Second
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "artifacts.auto_cleanup_interval") {
+		t.Fatalf("negative auto_cleanup_interval Validate() = %v", err)
+	}
+	disabled := false
+	cfg = validConfig()
+	cfg.Artifacts.AutoCleanupEnabled = &disabled
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("disabled auto_cleanup Validate() = %v", err)
+	}
+	if cfg.Artifacts.AutoCleanupOn() {
+		t.Fatal("AutoCleanupOn() = true, want false when explicitly disabled")
 	}
 }
 

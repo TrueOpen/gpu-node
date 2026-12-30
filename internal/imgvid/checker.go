@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -314,6 +315,8 @@ type VerifyResult struct {
 // start-up, before it looks at any task, and the node must stop raising its
 // hand for the model rather than treat it as a verdict.
 func (c *Checker) Verify(ctx context.Context, model string, task VerifyTask) (VerifyResult, error) {
+	releaseActive := trackActiveVerifyTask(task.Request.RequestID)
+	defer releaseActive()
 	if task.OrderLoras == nil {
 		if len(task.Request.Loras) > 0 {
 			task.OrderLoras = append([]LoraRef{}, task.Request.Loras...)
@@ -346,7 +349,9 @@ func (c *Checker) Verify(ctx context.Context, model string, task VerifyTask) (Ve
 	if err != nil {
 		return VerifyResult{}, err
 	}
+	defer func() { _ = os.Remove(tasks) }()
 	out := filepath.Join(c.WorkDir, "verdict-"+task.Request.RequestID+".json")
+	defer func() { _ = os.Remove(out) }()
 	stdout, err := c.run(ctx, "verify", "--reg", c.RegistryDir, "--model", model, "--tasks", tasks, "--out", out)
 	if err != nil {
 		return VerifyResult{}, err
@@ -413,6 +418,104 @@ func (c *Checker) writeJSON(name string, value any) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+var (
+	activeVerifyTasksMu sync.Mutex
+	activeVerifyTasks   = map[string]int{}
+)
+
+func trackActiveVerifyTask(taskID string) func() {
+	norm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(taskID), "0x"))
+	if norm == "" {
+		return func() {}
+	}
+	activeVerifyTasksMu.Lock()
+	activeVerifyTasks[norm]++
+	activeVerifyTasksMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			activeVerifyTasksMu.Lock()
+			if n := activeVerifyTasks[norm]; n <= 1 {
+				delete(activeVerifyTasks, norm)
+			} else {
+				activeVerifyTasks[norm] = n - 1
+			}
+			activeVerifyTasksMu.Unlock()
+		})
+	}
+}
+
+// ActiveVerifyTaskIDs returns a snapshot of lowercase 64-hex task IDs
+// currently executing Decide or Checker.Verify in this process, so periodic
+// orphan sweeps never touch in-flight verifier scratch files.
+func ActiveVerifyTaskIDs() map[string]bool {
+	activeVerifyTasksMu.Lock()
+	defer activeVerifyTasksMu.Unlock()
+	if len(activeVerifyTasks) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(activeVerifyTasks))
+	for id := range activeVerifyTasks {
+		out[id] = true
+	}
+	return out
+}
+
+// CleanStaleWorkDir removes orphaned checker request/verdict JSON and temp
+// files left in workDir after a crash. Files whose task ID appears in
+// activeTaskIDs (lowercase 64-hex) are left alone.
+func CleanStaleWorkDir(workDir string, activeTaskIDs map[string]bool) (int, error) {
+	dir := strings.TrimSpace(workDir)
+	if dir == "" {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		var id string
+		switch {
+		case strings.HasPrefix(name, "tasks-") && strings.HasSuffix(name, ".json"):
+			id = strings.TrimSuffix(strings.TrimPrefix(name, "tasks-"), ".json")
+		case strings.HasPrefix(name, "verdict-") && strings.HasSuffix(name, ".json"):
+			id = strings.TrimSuffix(strings.TrimPrefix(name, "verdict-"), ".json")
+		case strings.HasPrefix(name, "batches-") && strings.HasSuffix(name, ".json"):
+			id = strings.TrimSuffix(strings.TrimPrefix(name, "batches-"), ".json")
+		case strings.HasPrefix(name, "commit-") && strings.HasSuffix(name, ".json"):
+			id = strings.TrimSuffix(strings.TrimPrefix(name, "commit-"), ".json")
+		case strings.HasSuffix(name, ".tmp"):
+			id = ""
+		default:
+			continue
+		}
+		if id != "" {
+			norm := strings.ToLower(id)
+			if len(norm) != RequestIDSize || !isLowerHex(norm) {
+				continue
+			}
+			if activeTaskIDs[norm] {
+				continue
+			}
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
 }
 
 func readJSON(path string, into any) error {

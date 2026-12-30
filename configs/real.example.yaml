@@ -174,8 +174,10 @@ tx:
 artifacts:
   root: /var/lib/cortex/evidence
   retention_policy_version: retention-v1
-  minimum_retention_blocks: 100800
-  sweep_grace_period: 1h
+  minimum_retention_blocks: 86400
+  sweep_grace_period: 5m
+  auto_cleanup_enabled: true
+  auto_cleanup_interval: 5m
 store:
   path: /var/lib/cortex/store
 # Before serving a model profile registered by another operator, the node

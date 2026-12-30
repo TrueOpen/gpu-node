@@ -571,8 +571,9 @@ type DiffusionPanelStore struct {
 const DefaultPanelLoraCacheBytes = 8 << 30
 
 var (
-	_ imgvid.Store     = DiffusionPanelStore{}
-	_ imgvid.LoraStore = DiffusionPanelStore{}
+	_ imgvid.Store        = DiffusionPanelStore{}
+	_ imgvid.StoreRemover = DiffusionPanelStore{}
+	_ imgvid.LoraStore    = DiffusionPanelStore{}
 )
 
 // panelLoraCaches counts the rounds using each cache directory.
@@ -680,4 +681,79 @@ func (s DiffusionPanelStore) Put(name string, content []byte) (string, error) {
 	}
 	path := filepath.Join(s.Dir, name)
 	return path, writeFileAtomic(path, content)
+}
+
+// Remove deletes one temporary material copy previously written under Dir.
+func (s DiffusionPanelStore) Remove(path string) error {
+	cleanDir := filepath.Clean(strings.TrimSpace(s.Dir))
+	cleanPath := filepath.Clean(strings.TrimSpace(path))
+	if cleanDir == "" || cleanPath == "" || filepath.Dir(cleanPath) != cleanDir {
+		return fmt.Errorf("refusing to remove %q outside %q", path, s.Dir)
+	}
+	info, err := os.Lstat(cleanPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return fmt.Errorf("refusing to remove non-regular path %q", cleanPath)
+	}
+	if err := os.Remove(cleanPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// CleanStaleMaterial removes orphaned input/opening/delivered copies left in
+// Dir after a crash (never touching lora-cache). Files whose task ID is in
+// activeTaskIDs are skipped.
+func (s DiffusionPanelStore) CleanStaleMaterial(activeTaskIDs map[string]bool) (int, error) {
+	dir := strings.TrimSpace(s.Dir)
+	if dir == "" {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		var id string
+		switch {
+		case strings.HasSuffix(name, ".input.bin"):
+			id = strings.TrimSuffix(name, ".input.bin")
+		case strings.HasSuffix(name, ".ivo"):
+			id = strings.TrimSuffix(name, ".ivo")
+		case strings.HasSuffix(name, ".bin"):
+			id = strings.TrimSuffix(name, ".bin")
+		case strings.HasSuffix(name, ".tmp"):
+			id = ""
+		default:
+			continue
+		}
+		if id != "" {
+			if validPanelTaskID(id) != nil {
+				continue
+			}
+			if activeTaskIDs[strings.ToLower(id)] {
+				continue
+			}
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
 }

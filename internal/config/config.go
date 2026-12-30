@@ -427,13 +427,13 @@ func (c DiffusionConfig) Validate() error {
 		return fmt.Errorf("diffusion.registry_sha256 must be 64 hex characters")
 	}
 	for name, pathVal := range map[string]string{
-		"lora_dir":                   c.LoraDir,
-		"mm7_loopback_secret_file":   c.MM7LoopbackSecretFile,
-		"mm7_bearer_token_file":      c.MM7BearerTokenFile,
-		"mm7_lora_catalog_path":      c.MM7LoraCatalogPath,
-		"mm7_mtls_ca_file":           c.MM7MTLSCAFile,
-		"mm7_mtls_client_cert_file":  c.MM7MTLSClientCertFile,
-		"mm7_mtls_client_key_file":   c.MM7MTLSClientKeyFile,
+		"lora_dir":                  c.LoraDir,
+		"mm7_loopback_secret_file":  c.MM7LoopbackSecretFile,
+		"mm7_bearer_token_file":     c.MM7BearerTokenFile,
+		"mm7_lora_catalog_path":     c.MM7LoraCatalogPath,
+		"mm7_mtls_ca_file":          c.MM7MTLSCAFile,
+		"mm7_mtls_client_cert_file": c.MM7MTLSClientCertFile,
+		"mm7_mtls_client_key_file":  c.MM7MTLSClientKeyFile,
 	} {
 		if pathVal != "" && (strings.TrimSpace(pathVal) != pathVal || !filepath.IsAbs(pathVal)) {
 			return fmt.Errorf("diffusion.%s must be an absolute path, got %q", name, pathVal)
@@ -1455,14 +1455,14 @@ type TxConfig struct {
 	Enabled      bool   `yaml:"enabled"`
 	MaxFeeAmount uint64 `yaml:"max_fee_amount"`
 	// FeeDenom must match the target chain's genesis business_denom.
-	FeeDenom     string `yaml:"fee_denom"`
-	MaxAttempts  int    `yaml:"max_attempts"`
+	FeeDenom    string `yaml:"fee_denom"`
+	MaxAttempts int    `yaml:"max_attempts"`
 	// PollAttempts is how many times a broadcast transaction is looked up before the wait for
 	// its inclusion is given up, and again for its Keeper confirmation; one look per
 	// keeper.poll_interval_ms. Left out, it is DefaultTxPollAttempts. The window it makes must
 	// cover how far the configured node can run behind the chain head: the node shows an
 	// included transaction only once it has executed its block.
-	PollAttempts int    `yaml:"poll_attempts"`
+	PollAttempts int `yaml:"poll_attempts"`
 	// RebroadcastBlocks is how many blocks a broadcast transaction that is in no block yet is
 	// waited for before the same signed bytes are sent again. Left out or 0, it is 5.
 	RebroadcastBlocks uint64 `yaml:"rebroadcast_blocks"`
@@ -1506,13 +1506,26 @@ func (t TxConfig) GasPriceRat() *big.Rat {
 // is the recommended value.
 const MinFastJoinLookbackBlocks = 7200
 
-// MinEvidenceRetentionBlocks is the smallest artifacts.minimum_retention_blocks:
-// the largest receipt_pending_blocks, the time a receipt may wait for the
-// recording Builder's check. The material of such a task is asked for only after
-// that wait. A chain halt during the wait adds its blocks to it, up to
-// outage_extension_max_blocks (14,400 recommended): 57,600 in all, which the
-// recommended retention covers.
-const MinEvidenceRetentionBlocks = 43200
+// DefaultEvidenceRetentionBlocks aligns the default local evidence retention
+// floor with a 24-hour verification window at 1 block/second.
+const DefaultEvidenceRetentionBlocks = 86400
+
+// MinEvidenceRetentionBlocks is the smallest artifacts.minimum_retention_blocks
+// accepted. Chain-side verification finality and V1 recheck_possible=false
+// enforce the authoritative retention boundary; this floor prevents
+// accidental near-zero values while permitting shortened retention windows on
+// testnets and 24-hour alignment across block-time regimes.
+const MinEvidenceRetentionBlocks = 60
+
+// DefaultSweepGracePeriod bounds how long a retired task directory stays in
+// trash/ before physical removal. Five minutes keeps total post-verification
+// physical deletion within the <= 15 minute target alongside the 5-minute
+// automatic cleanup interval.
+const DefaultSweepGracePeriod = 5 * time.Minute
+
+// DefaultAutoCleanupInterval is how often the background evidence cleanup
+// scheduler evaluates verified orders and drains trash.
+const DefaultAutoCleanupInterval = 5 * time.Minute
 
 // DefaultSupportCheckIntervalMS is keeper.support_check_interval_ms when the
 // file leaves it out.
@@ -1668,6 +1681,20 @@ type ArtifactsConfig struct {
 	RetentionPolicyVersion string        `yaml:"retention_policy_version"`
 	MinimumRetentionBlocks uint64        `yaml:"minimum_retention_blocks"`
 	SweepGracePeriod       time.Duration `yaml:"sweep_grace_period"`
+	// AutoCleanupEnabled controls the background automatic retirement and
+	// physical deletion of verified task artifacts. Nil defaults to true.
+	AutoCleanupEnabled *bool `yaml:"auto_cleanup_enabled"`
+	// AutoCleanupInterval spaces background automatic cleanup passes.
+	// Zero defaults to DefaultAutoCleanupInterval (5m).
+	AutoCleanupInterval time.Duration `yaml:"auto_cleanup_interval"`
+}
+
+// AutoCleanupOn reports whether background automatic artifact cleanup is enabled.
+func (c ArtifactsConfig) AutoCleanupOn() bool {
+	if c.AutoCleanupEnabled == nil {
+		return true
+	}
+	return *c.AutoCleanupEnabled
 }
 
 type StoreConfig struct {
@@ -2005,69 +2032,69 @@ func DeploymentOverrideKeys() []string {
 }
 
 var deploymentEnvironment = map[string]string{
-	"CORTEX_MODE":                               "mode",
-	"CORTEX_CHAIN_ID":                           "chain_id",
-	"CORTEX_ADMIN_SOCKET":                       "admin_socket",
-	"CORTEX_MODEL_ENDPOINT":                     "model_endpoint",
-	"CORTEX_MODEL_TRANSPORT":                    "model_transport",
-	"CORTEX_MODEL_MAX_CONCURRENCY":                   "model_max_concurrency",
-	"CORTEX_MODEL_IDLE_CONN_TIMEOUT_MS":              "model_idle_conn_timeout_ms",
-	"CORTEX_NODE_RPC":                           "node_rpc",
-	"CORTEX_NODE_REST":                          "node_rest",
-	"CORTEX_NODE_GRPC":                          "node_grpc",
-	"CORTEX_KEEPER_API":                         "keeper_api",
-	"CORTEX_KEEPER_POLL_INTERVAL_MS":            "keeper_poll_interval_ms",
-	"CORTEX_KEEPER_MAX_LAG_BLOCKS":              "keeper_max_lag_blocks",
-	"CORTEX_KEEPER_READ_BEHIND_BLOCKS":          "keeper_read_behind_blocks",
-	"CORTEX_KEEPER_FAST_JOIN_LOOKBACK_BLOCKS":   "keeper_fast_join_lookback_blocks",
-	"CORTEX_INVENTORY_ENABLED":                  "inventory_enabled",
-	"CORTEX_INVENTORY_SOURCE":                   "inventory_source",
-	"CORTEX_INVENTORY_NVIDIA_SMI_PATH":          "inventory_nvidia_smi_path",
-	"CORTEX_INVENTORY_REGION":                   "inventory_region",
-	"CORTEX_INVENTORY_REFRESH_INTERVAL_MS":      "inventory_refresh_interval_ms",
-	"CORTEX_INVENTORY_VALIDITY_BLOCKS":          "inventory_validity_blocks",
-	"CORTEX_TASK_RETRY_DELAY_MS":                "task_retry_delay_ms",
-	"CORTEX_TASK_MAX_RETRY_ATTEMPTS":            "task_max_retry_attempts",
-	"CORTEX_TASK_INPUT_RESOLVER":                "task_input_resolver",
-	"CORTEX_TASK_FIXTURE_ROOT":                  "task_fixture_root",
-	"CORTEX_TASK_MAX_OUTPUT_BYTES":                   "task_max_output_bytes",
-	"CORTEX_TASK_ASYNC_OUTPUT_FRAME_PERSISTENCE":     "task_async_output_frame_persistence",
-	"CORTEX_NEXUS_INGRESS":                      "nexus_ingress",
-	"CORTEX_NEXUS_AUTH_TOKEN_FILE":              "nexus_auth_token_file",
-	"CORTEX_MODEL_API_KEY_FILE":                 "model_api_key_file",
-	"CORTEX_MODEL_SERVICE_TLS_CA_FILE":          "model_service_tls_ca_file",
-	"CORTEX_MODEL_SERVICE_TLS_PUBKEY_HASH":      "model_service_tls_pubkey_hash",
-	"CORTEX_NODE_TLS_CA_FILE":                   "node_tls_ca_file",
-	"CORTEX_NODE_TLS_PUBKEY_HASH":               "node_tls_pubkey_hash",
-	"CORTEX_NEXUS_BUILDER_OPERATOR":             "nexus_builder_operator_address",
-	"CORTEX_NEXUS_ALLOW_INSECURE_DESCRIPTOR":    "nexus_allow_insecure_descriptor",
-	"CORTEX_NEXUS_DOWNGRADE_DESCRIPTOR_TLS":     "nexus_downgrade_descriptor_tls",
-	"CORTEX_EVIDENCE_ROOT":                      "evidence_root",
-	"CORTEX_ARTIFACTS_ROOT":                     "artifacts_root",
-	"CORTEX_STORE_PATH":                         "store_path",
-	"CORTEX_SIGNER_URI":                         "signer_uri",
-	"CORTEX_SIGNER_READINESS_PROOF_INTERVAL_MS": "signer_readiness_proof_interval_ms",
-	"CORTEX_SIGNER_PASSWORD_ENV":                "signer_password_env",
-	"CORTEX_SIGNER_PASSWORD_FILE":               "signer_password_file",
-	"CORTEX_SIGNER_PASSWORD_STDIN":              "signer_password_stdin",
-	"CORTEX_OPERATOR_ADDRESS":                   "operator_address",
-	"CORTEX_SERVICE_KEY_REF":                    "service_key_ref",
-	"CORTEX_MODEL_PROFILES":                     "model_profiles",
-	"CORTEX_MODEL_SERVICE_ID":                   "model_service_id",
-	"CORTEX_HEALTH_BIND":                        "health_bind",
-	"CORTEX_DISPATCH_BUILDERS":                  "dispatch_builders",
-	"CORTEX_ANCHOR_ADMISSION_FILE":              "anchor_admission_file",
-	"CORTEX_ANCHOR_ADMISSION_MAX_AGE_S":         "anchor_admission_max_age_s",
-	"CORTEX_INTAKE_GATE_FILE":                   "intake_gate_file",
-	"CORTEX_INTAKE_GATE_MAX_AGE_S":              "intake_gate_max_age_s",
-	"CORTEX_BILLING_ATTACH_TOKEN_METADATA":      "billing_attach_token_metadata",
-	"CORTEX_INLINE_OUTPUT_MAX_BYTES":            "inline_output_max_bytes",
-	"CORTEX_INLINE_UPLOAD_MAX_MS":               "inline_upload_max_ms",
-	"CORTEX_INLINE_UPLOAD_STALL_MS":             "inline_upload_stall_ms",
-	"CORTEX_RELEASE_SLOT_AT_DELIVERY":           "release_slot_at_delivery",
-	"CORTEX_FINISHING_PER_SLOT":                 "finishing_per_slot",
-	"CORTEX_FINISHING_MAX_BYTES":                "finishing_max_bytes",
-	"CORTEX_ASR_ENFORCE_PAID_DURATION_CAP":      "asr_enforce_paid_duration_cap",
+	"CORTEX_MODE":                                "mode",
+	"CORTEX_CHAIN_ID":                            "chain_id",
+	"CORTEX_ADMIN_SOCKET":                        "admin_socket",
+	"CORTEX_MODEL_ENDPOINT":                      "model_endpoint",
+	"CORTEX_MODEL_TRANSPORT":                     "model_transport",
+	"CORTEX_MODEL_MAX_CONCURRENCY":               "model_max_concurrency",
+	"CORTEX_MODEL_IDLE_CONN_TIMEOUT_MS":          "model_idle_conn_timeout_ms",
+	"CORTEX_NODE_RPC":                            "node_rpc",
+	"CORTEX_NODE_REST":                           "node_rest",
+	"CORTEX_NODE_GRPC":                           "node_grpc",
+	"CORTEX_KEEPER_API":                          "keeper_api",
+	"CORTEX_KEEPER_POLL_INTERVAL_MS":             "keeper_poll_interval_ms",
+	"CORTEX_KEEPER_MAX_LAG_BLOCKS":               "keeper_max_lag_blocks",
+	"CORTEX_KEEPER_READ_BEHIND_BLOCKS":           "keeper_read_behind_blocks",
+	"CORTEX_KEEPER_FAST_JOIN_LOOKBACK_BLOCKS":    "keeper_fast_join_lookback_blocks",
+	"CORTEX_INVENTORY_ENABLED":                   "inventory_enabled",
+	"CORTEX_INVENTORY_SOURCE":                    "inventory_source",
+	"CORTEX_INVENTORY_NVIDIA_SMI_PATH":           "inventory_nvidia_smi_path",
+	"CORTEX_INVENTORY_REGION":                    "inventory_region",
+	"CORTEX_INVENTORY_REFRESH_INTERVAL_MS":       "inventory_refresh_interval_ms",
+	"CORTEX_INVENTORY_VALIDITY_BLOCKS":           "inventory_validity_blocks",
+	"CORTEX_TASK_RETRY_DELAY_MS":                 "task_retry_delay_ms",
+	"CORTEX_TASK_MAX_RETRY_ATTEMPTS":             "task_max_retry_attempts",
+	"CORTEX_TASK_INPUT_RESOLVER":                 "task_input_resolver",
+	"CORTEX_TASK_FIXTURE_ROOT":                   "task_fixture_root",
+	"CORTEX_TASK_MAX_OUTPUT_BYTES":               "task_max_output_bytes",
+	"CORTEX_TASK_ASYNC_OUTPUT_FRAME_PERSISTENCE": "task_async_output_frame_persistence",
+	"CORTEX_NEXUS_INGRESS":                       "nexus_ingress",
+	"CORTEX_NEXUS_AUTH_TOKEN_FILE":               "nexus_auth_token_file",
+	"CORTEX_MODEL_API_KEY_FILE":                  "model_api_key_file",
+	"CORTEX_MODEL_SERVICE_TLS_CA_FILE":           "model_service_tls_ca_file",
+	"CORTEX_MODEL_SERVICE_TLS_PUBKEY_HASH":       "model_service_tls_pubkey_hash",
+	"CORTEX_NODE_TLS_CA_FILE":                    "node_tls_ca_file",
+	"CORTEX_NODE_TLS_PUBKEY_HASH":                "node_tls_pubkey_hash",
+	"CORTEX_NEXUS_BUILDER_OPERATOR":              "nexus_builder_operator_address",
+	"CORTEX_NEXUS_ALLOW_INSECURE_DESCRIPTOR":     "nexus_allow_insecure_descriptor",
+	"CORTEX_NEXUS_DOWNGRADE_DESCRIPTOR_TLS":      "nexus_downgrade_descriptor_tls",
+	"CORTEX_EVIDENCE_ROOT":                       "evidence_root",
+	"CORTEX_ARTIFACTS_ROOT":                      "artifacts_root",
+	"CORTEX_STORE_PATH":                          "store_path",
+	"CORTEX_SIGNER_URI":                          "signer_uri",
+	"CORTEX_SIGNER_READINESS_PROOF_INTERVAL_MS":  "signer_readiness_proof_interval_ms",
+	"CORTEX_SIGNER_PASSWORD_ENV":                 "signer_password_env",
+	"CORTEX_SIGNER_PASSWORD_FILE":                "signer_password_file",
+	"CORTEX_SIGNER_PASSWORD_STDIN":               "signer_password_stdin",
+	"CORTEX_OPERATOR_ADDRESS":                    "operator_address",
+	"CORTEX_SERVICE_KEY_REF":                     "service_key_ref",
+	"CORTEX_MODEL_PROFILES":                      "model_profiles",
+	"CORTEX_MODEL_SERVICE_ID":                    "model_service_id",
+	"CORTEX_HEALTH_BIND":                         "health_bind",
+	"CORTEX_DISPATCH_BUILDERS":                   "dispatch_builders",
+	"CORTEX_ANCHOR_ADMISSION_FILE":               "anchor_admission_file",
+	"CORTEX_ANCHOR_ADMISSION_MAX_AGE_S":          "anchor_admission_max_age_s",
+	"CORTEX_INTAKE_GATE_FILE":                    "intake_gate_file",
+	"CORTEX_INTAKE_GATE_MAX_AGE_S":               "intake_gate_max_age_s",
+	"CORTEX_BILLING_ATTACH_TOKEN_METADATA":       "billing_attach_token_metadata",
+	"CORTEX_INLINE_OUTPUT_MAX_BYTES":             "inline_output_max_bytes",
+	"CORTEX_INLINE_UPLOAD_MAX_MS":                "inline_upload_max_ms",
+	"CORTEX_INLINE_UPLOAD_STALL_MS":              "inline_upload_stall_ms",
+	"CORTEX_RELEASE_SLOT_AT_DELIVERY":            "release_slot_at_delivery",
+	"CORTEX_FINISHING_PER_SLOT":                  "finishing_per_slot",
+	"CORTEX_FINISHING_MAX_BYTES":                 "finishing_max_bytes",
+	"CORTEX_ASR_ENFORCE_PAID_DURATION_CAP":       "asr_enforce_paid_duration_cap",
 }
 
 func setDeploymentValue(cfg *Config, key, value string) error {
@@ -2490,7 +2517,7 @@ func (c *Config) Validate() error {
 		c.Artifacts.RetentionPolicyVersion = "retention-v1"
 	}
 	if c.Artifacts.MinimumRetentionBlocks == 0 {
-		c.Artifacts.MinimumRetentionBlocks = 100800
+		c.Artifacts.MinimumRetentionBlocks = DefaultEvidenceRetentionBlocks
 	}
 	if c.Artifacts.MinimumRetentionBlocks < MinEvidenceRetentionBlocks {
 		problems = append(problems, fmt.Sprintf("artifacts.minimum_retention_blocks must be at least %d", MinEvidenceRetentionBlocks))
@@ -2503,10 +2530,16 @@ func (c *Config) Validate() error {
 			MinFastJoinLookbackBlocks, c.Artifacts.MinimumRetentionBlocks))
 	}
 	if c.Artifacts.SweepGracePeriod == 0 {
-		c.Artifacts.SweepGracePeriod = time.Hour
+		c.Artifacts.SweepGracePeriod = DefaultSweepGracePeriod
 	}
 	if c.Artifacts.SweepGracePeriod <= 0 {
 		problems = append(problems, "artifacts.sweep_grace_period must be greater than zero")
+	}
+	if c.Artifacts.AutoCleanupInterval == 0 {
+		c.Artifacts.AutoCleanupInterval = DefaultAutoCleanupInterval
+	}
+	if c.Artifacts.AutoCleanupInterval < 0 {
+		problems = append(problems, "artifacts.auto_cleanup_interval must not be negative")
 	}
 	if c.Mode != ModeFake && c.Mode != ModeReal && c.Mode != ModeIntegration {
 		problems = append(problems, "mode must be fake, real or integration")
@@ -2750,7 +2783,8 @@ func defaults() Config {
 			AsyncOutputFramePersistence: boolPtr(true),
 		},
 		Artifacts: ArtifactsConfig{
-			SweepGracePeriod: time.Hour,
+			SweepGracePeriod:    DefaultSweepGracePeriod,
+			AutoCleanupInterval: DefaultAutoCleanupInterval,
 		},
 		Signer:     SignerConfig{ReadinessProofIntervalMS: 30000},
 		Dispatch:   DispatchConfig{Handraise: HandraiseConfig{RootHistory: DefaultHandraiseRootHistory}},

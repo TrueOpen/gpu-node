@@ -168,22 +168,40 @@ func newDiffusionJudge(cfg config.Config, rt *daemon.Runtime) (*auditduty.Diffus
 	if spoolDir == "" {
 		spoolDir = filepath.Join(checker.WorkDir, "cas-spool")
 	}
+	panelStore := daemon.DiffusionPanelStore{Dir: filepath.Join(checker.WorkDir, "material"), LoraCacheBytes: cfg.Verifier.Audit.LoraCacheBytes}
+	if removed, cErr := panelStore.CleanStaleMaterial(nil); cErr != nil {
+		slog.Warn("startup verifier material sweep encountered errors", "dir", panelStore.Dir, "error", cErr)
+	} else if removed > 0 {
+		slog.Info("swept orphaned verifier material copies on startup", "dir", panelStore.Dir, "removed", removed)
+	}
+	if removed, cErr := imgvid.CleanStaleWorkDir(checker.WorkDir, nil); cErr != nil {
+		slog.Warn("startup verifier work_dir sweep encountered errors", "dir", checker.WorkDir, "error", cErr)
+	} else if removed > 0 {
+		slog.Info("swept orphaned verifier checker files on startup", "dir", checker.WorkDir, "removed", removed)
+	}
+	for _, extra := range cfg.Verifier.Audit.MoreCheckers {
+		if removed, cErr := imgvid.CleanStaleWorkDir(extra.WorkDir, nil); cErr != nil {
+			slog.Warn("startup extra verifier work_dir sweep encountered errors", "dir", extra.WorkDir, "error", cErr)
+		} else if removed > 0 {
+			slog.Info("swept orphaned extra verifier checker files on startup", "dir", extra.WorkDir, "removed", removed)
+		}
+	}
 	return &auditduty.DiffusionJudge{
 		More:     more,
 		Order:    daemon.DiffusionPanelOrders{Chain: orders, Profiles: daemon.NewRegisteredProfileCache(profiles)},
 		Registry: registry,
 		Material: daemon.NewDiffusionPanelMaterial(daemon.DiffusionPanelConfig{
-			Chain:      orders,
-			Builders:   rt.SelectedTaskBuilders,
-			Endpoints:  rt.BuilderEndpoints,
-			TaskData:   rt.Dependencies.TaskData,
-			Auth:       rt.TaskDataAuth,
+			Chain:     orders,
+			Builders:  rt.SelectedTaskBuilders,
+			Endpoints: rt.BuilderEndpoints,
+			TaskData:  rt.Dependencies.TaskData,
+			Auth:      rt.TaskDataAuth,
 			SpoolDir:  spoolDir,
 			MediaCAS:  rt.MediaCAS,
 			Transport: builderclient.TaskDataTransport{
 				AllowInsecureEndpoint: cfg.Nexus.AllowInsecureDescriptor, DowngradeEndpointTLS: cfg.Nexus.DowngradeDescriptorTLS},
 		}),
-		Store:   daemon.DiffusionPanelStore{Dir: filepath.Join(checker.WorkDir, "material"), LoraCacheBytes: cfg.Verifier.Audit.LoraCacheBytes},
+		Store:   panelStore,
 		Checker: newChecker(checker),
 	}, nil
 }

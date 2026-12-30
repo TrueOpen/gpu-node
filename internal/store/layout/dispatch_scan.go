@@ -56,6 +56,21 @@ func DispatchScopeOwner(ctx context.Context, s *store.Store, scope StoredHash) (
 	return out, found, err
 }
 
+// TaskHashHasDispatchTicket reports whether any retained dispatch ticket
+// references taskHash, so orphan reconciliation leaves namespaces still tied
+// to dispatch records alone.
+func TaskHashHasDispatchTicket(ctx context.Context, s *store.Store, taskHash StoredHash) (bool, error) {
+	found := false
+	err := scanDispatchRecords(ctx, s, func(r DispatchRecord) error {
+		if r.TaskHash == taskHash {
+			found = true
+			return errStopScan
+		}
+		return nil
+	})
+	return found, err
+}
+
 // DispatchAnchorSlotHolders returns the records whose ticket holds an audit
 // slot of the anchor admission gate while the node runs: an accepted or
 // pending-claim ticket; a recorded ticket whose task still holds a Worker

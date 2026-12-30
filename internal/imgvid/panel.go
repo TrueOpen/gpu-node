@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 )
 
@@ -105,6 +106,23 @@ type Store interface {
 	Put(name string, content []byte) (path string, err error)
 }
 
+// StoreRemover is an optional extension of Store that deletes temporary files
+// written by Put once verification completes.
+type StoreRemover interface {
+	Remove(path string) error
+}
+
+func removeVerifiedCopy(store Store, path string) {
+	if path == "" {
+		return
+	}
+	if r, ok := store.(StoreRemover); ok {
+		_ = r.Remove(path)
+		return
+	}
+	_ = os.Remove(path)
+}
+
 // LoraStore is the optional part of a Store that gives a task its own LoRA
 // directory, the checker's lora_dir, and removes it once the member voted
 // (section 5.5: a panel member may delete after it voted).
@@ -155,6 +173,8 @@ var ErrCASGatewayFileUnavailable = errors.New("gateway MediaCAS failed to serve 
 // it earned in time to commit it, not a silent member: a member left silent
 // by the Worker is a member faulted for the Worker's doing.
 func Decide(ctx context.Context, task PanelTask, registry Registry, material Material, store Store, checker *Checker) (Vote, error) {
+	releaseActive := trackActiveVerifyTask(task.TaskID)
+	defer releaseActive()
 	fetchCtx, cancel := ctx, context.CancelFunc(func() {})
 	if !task.FetchDeadline.IsZero() {
 		fetchCtx, cancel = context.WithDeadline(ctx, task.FetchDeadline)
@@ -296,10 +316,12 @@ func Decide(ctx context.Context, task PanelTask, registry Registry, material Mat
 	if err != nil {
 		return Vote{}, err
 	}
+	defer removeVerifiedCopy(store, inputPath)
 	openingPath, err := store.Put(task.TaskID+".ivo", opening)
 	if err != nil {
 		return Vote{}, err
 	}
+	defer removeVerifiedCopy(store, openingPath)
 	orderLoras := make([]LoraRef, len(request.Loras))
 	copy(orderLoras, request.Loras)
 	// The receipt's output_hash always goes to the checker: check 7 compares it
@@ -310,9 +332,9 @@ func Decide(ctx context.Context, task PanelTask, registry Registry, material Mat
 		InputFile: inputPath, InputSHA: hex.EncodeToString(task.InputHash[:]),
 		OrderLoras: orderLoras,
 		Opening:    openingPath, OpeningSHA: hex.EncodeToString(task.OpeningHash[:]),
-		ReceiptFileSHA:           hex.EncodeToString(task.OutputHash[:]),
-		Steps:                    steps, Positions: []uint64{task.Positions[0], task.Positions[1]},
-		Label:                    task.TaskID, LoraDir: loraDir, CASDir: casDir,
+		ReceiptFileSHA: hex.EncodeToString(task.OutputHash[:]),
+		Steps:          steps, Positions: []uint64{task.Positions[0], task.Positions[1]},
+		Label: task.TaskID, LoraDir: loraDir, CASDir: casDir,
 		ExpectedRegistrationHash: canonicalRegHash,
 		ExpectedRegistrySHA256:   registry.SHA256,
 	}
@@ -330,6 +352,7 @@ func Decide(ctx context.Context, task PanelTask, registry Registry, material Mat
 		if err != nil {
 			return Vote{}, err
 		}
+		defer removeVerifiedCopy(store, path)
 		verifyTask.Delivered = path
 	}
 	verifyCtx := ctx

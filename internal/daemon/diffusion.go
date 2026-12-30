@@ -385,6 +385,11 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 	}
 	w.reconcilePrivateCASLoRAsOnStartup()
 	w.reconcileMM7TasksOnStartup()
+	if removed, oErr := w.SweepOrphanOpenings(); oErr != nil {
+		w.log.Warn("startup orphan opening sweep encountered errors", "error", oErr)
+	} else if removed > 0 {
+		w.log.Info("swept orphaned diffusion opening files on startup", "removed", removed)
+	}
 	if cfg.MediaCAS != nil && cfg.MediaCAS.HasEndpoints() {
 		spoolBase := w.casSpoolBaseDir()
 		casSpool := cfg.MediaCAS.SpoolDir()
@@ -2383,11 +2388,78 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	return nil
 }
 
-func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, record *diffusionTaskRecord, why string) error {
-	if !d.serviceHealthProbed.Load() {
-		if !record.PendingDelete && !(d.keepsVideo(*record) && d.videoAuditMaterialEnabled()) {
-			return nil
+// HasTask reports whether this worker currently holds a persisted diffusion
+// task record for taskID (lowercase 64-hex).
+func (d *DiffusionWorker) HasTask(taskID string) bool {
+	if d == nil {
+		return false
+	}
+	_, err := d.tasks.get(strings.ToLower(strings.TrimSpace(taskID)))
+	return err == nil
+}
+
+// SweepOrphanOpenings removes any <StateDir>/openings/<task_id>.ivo file (or
+// leftover .tmp) that is no longer referenced by a persisted task record.
+// This recovers orphaned opening files left behind by crashes.
+func (d *DiffusionWorker) SweepOrphanOpenings() (int, error) {
+	if d == nil || strings.TrimSpace(d.cfg.StateDir) == "" {
+		return 0, nil
+	}
+	records, err := d.tasks.list()
+	if err != nil {
+		return 0, err
+	}
+	active := make(map[string]bool, len(records))
+	for _, rec := range records {
+		active[strings.ToLower(strings.TrimSpace(rec.TaskID))] = true
+	}
+	openingsDir := filepath.Join(d.cfg.StateDir, "openings")
+	entries, err := os.ReadDir(openingsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
 		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".tmp") {
+			if rmErr := os.Remove(filepath.Join(openingsDir, name)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				errs = append(errs, rmErr)
+				continue
+			}
+			removed++
+			continue
+		}
+		if !strings.HasSuffix(name, ".ivo") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".ivo")
+		if len(id) != imgvid.RequestIDSize || strings.Trim(id, "0123456789abcdef") != "" {
+			continue
+		}
+		if active[id] || d.files.Registered(id) {
+			continue
+		}
+		if rmErr := os.Remove(filepath.Join(openingsDir, name)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			errs = append(errs, rmErr)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
+}
+
+func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, record *diffusionTaskRecord, why string) error {
+	if d.cfg.Service == nil || strings.TrimSpace(d.cfg.Service.BaseURL) == "" {
+		return nil
+	}
+	if !d.serviceHealthProbed.Load() {
 		probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
 		health, err := d.cfg.Service.Health(probeCtx)
 		cancel()

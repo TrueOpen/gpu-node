@@ -53,6 +53,20 @@ type NodeState struct {
 	// SequenceWaitsGivenUp counts the messages given up while they waited for an account
 	// sequence; nil unless tx.shared_sequences is set.
 	SequenceWaitsGivenUp *uint64
+	// AutoCleanup is nil unless background automatic artifact cleanup is wired.
+	AutoCleanup *AutoCleanupState
+}
+
+// AutoCleanupState reports background artifact auto-cleanup counters and health.
+type AutoCleanupState struct {
+	Runs                uint64
+	CleanedTasks        uint64
+	RemovedTrash        uint64
+	OrphansReaped       uint64
+	Errors              uint64
+	ConsecutiveFailures uint64
+	LastSuccessUnix     int64
+	RetainedBytes       uint64
 }
 
 // ProfileTokenizerRow is one profile's tokenizer vocabulary state: State is
@@ -131,37 +145,45 @@ type NodeStateSource func(context.Context) (NodeState, error)
 const scrapeTimeout = 5 * time.Second
 
 var (
-	buildInfoDesc       = prometheus.NewDesc("cortex_build_info", "Version of the running cortexd binary; always 1.", []string{"version"}, nil)
-	chainCursorDesc     = prometheus.NewDesc("cortex_chain_cursor_height", "Last chain height whose Keeper events this node has consumed.", nil, nil)
-	chainTipDesc        = prometheus.NewDesc("cortex_chain_tip_height", "Latest chain height this node has observed.", nil, nil)
-	chainLagDesc        = prometheus.NewDesc("cortex_chain_sync_lag_blocks", "Blocks between the chain tip and the event cursor; 0 when the cursor is at or above the tip.", nil, nil)
-	readyDesc           = prometheus.NewDesc("cortex_ready", "1 when /readyz answers ready, 0 otherwise.", nil, nil)
-	dependencyReadyDesc = prometheus.NewDesc("cortex_dependency_ready", "Readiness of each dependency /readyz gates on.", []string{"dependency"}, nil)
-	taskQueueRowsDesc   = prometheus.NewDesc("cortex_task_queue_rows", "Active task queue rows by role and status.", []string{"role", "status"}, nil)
-	autoHaltedDesc      = prometheus.NewDesc("cortex_task_queue_auto_halted", "Active task queue rows the scheduler has deliberately halted, by role.", []string{"role"}, nil)
-	dispatchAnswersDesc = prometheus.NewDesc("cortex_dispatch_answers", "Retained dispatch tickets by Builder and answer; side=builder rejects are the Builder's (CD §5.1 2a).", []string{"builder", "answer", "side"}, nil)
-	anchorAcceptingDesc = prometheus.NewDesc("cortex_anchor_admission_accepting", "1 when the anchor sidecar's admission signal admits new audit obligations, 0 while the gate is closed; absent when no gate is configured.", nil, nil)
-	anchorRefusedDesc   = prometheus.NewDesc("cortex_anchor_admission_refused_offers_total", "Dispatch offers refused NO_CAPACITY because the anchor admission gate was closed, since process start.", nil, nil)
-	anchorSlotsDesc     = prometheus.NewDesc("cortex_anchor_admission_slots", "Audit slots the anchor sidecar grants this node beyond the tasks it already accounts for; absent while the sidecar publishes none.", nil, nil)
-	anchorReservedDesc  = prometheus.NewDesc("cortex_anchor_admission_reserved_slots", "Audit slots held by accepted tickets the sidecar does not account for yet.", nil, nil)
-	anchorFreeDesc      = prometheus.NewDesc("cortex_anchor_admission_free_slots", "Audit slots not held: what the node may still accept under a Profile requiring WORKER_ANCHOR_OPENING.", nil, nil)
-	intakeAcceptingDesc = prometheus.NewDesc("cortex_intake_gate_accepting", "1 when the operator's intake signal lets this node take new orders, 0 while the node drains; absent when no gate is configured.", nil, nil)
-	intakeChangesDesc   = prometheus.NewDesc("cortex_intake_gate_changes_total", "Times the intake gate closed or opened, since process start.", nil, nil)
-	chainNodeInUseDesc  = prometheus.NewDesc("cortex_chain_node_in_use", "1 for the configured chain node this process reads from and submits to; node 0 is the preferred one. Absent without node.backups.", []string{"node"}, nil)
-	chainNodeUpDesc     = prometheus.NewDesc("cortex_chain_node_up", "1 when the chain node answered the last poll.", []string{"node"}, nil)
-	chainNodeHeightDesc = prometheus.NewDesc("cortex_chain_node_height", "Last height read from the chain node.", []string{"node"}, nil)
-	chainNodeFailedDesc = prometheus.NewDesc("cortex_chain_node_failed_changes_total", "Changes of the chain node that were tried and given up, since process start.", nil, nil)
-	chainNodeMovesDesc  = prometheus.NewDesc("cortex_chain_node_changes_total", "Times the chain node in use changed, since process start.", nil, nil)
-	engineInFlightDesc  = prometheus.NewDesc("cortex_diffusion_engine_generations_in_flight", "Generation requests of network orders this node has out to its diffusion engine now; absent when no diffusion Worker runs here.", nil, nil)
-	scrapeErrorDesc     = prometheus.NewDesc("cortex_node_state_scrape_error", "The node state could not be read.", nil, nil)
-	panelOpenDesc       = prometheus.NewDesc("cortex_panel_open_duties", "Open panel duties: assigned rounds not committed yet plus hand-raised rounds not drawn yet; absent when the audit capability is off.", nil, nil)
-	panelMaxDesc        = prometheus.NewDesc("cortex_panel_max_open_duties", "verifier.audit.max_open_panel_duties in effect.", nil, nil)
-	sequenceGaveUpDesc  = prometheus.NewDesc("cortex_tx_sequence_waits_given_up_total", "Messages given up while they waited for an account sequence, since process start.", nil, nil)
-	panelSkippedDesc    = prometheus.NewDesc("cortex_panel_handraises_held_back_total", "Panel rounds whose hand-raise was held back because the open panel duties were at capacity, since process start.", nil, nil)
-	tokenizerStateDesc  = prometheus.NewDesc("cortex_profile_tokenizer_state", "1 for the current tokenizer vocabulary state of each configured text profile, 0 for the others; any state but ok means its committed outputs are built from the engine's per-token bytes.", []string{"model_id", "profile_version", "state"}, nil)
-	tokenizerLoadDesc   = prometheus.NewDesc("cortex_profile_tokenizer_load_seconds", "Duration of the latest tokenizer vocabulary load of each configured text profile (fetch, hash, parse); absent before the first load ends.", []string{"model_id", "profile_version"}, nil)
-	warmupRefusalsDesc  = prometheus.NewDesc("cortex_profile_tokenizer_warmup_refusals_total", "Worker handraises and order acceptances refused because the profile's tokenizer vocabulary was on its first load, since process start.", nil, nil)
-	unknownIDDesc       = prometheus.NewDesc("cortex_vocabulary_unknown_id_fallbacks_total", "Chat outputs built from the engine's per-token bytes because a committed token id was not in the profile's loaded vocabulary, since process start.", nil, nil)
+	buildInfoDesc                = prometheus.NewDesc("cortex_build_info", "Version of the running cortexd binary; always 1.", []string{"version"}, nil)
+	chainCursorDesc              = prometheus.NewDesc("cortex_chain_cursor_height", "Last chain height whose Keeper events this node has consumed.", nil, nil)
+	chainTipDesc                 = prometheus.NewDesc("cortex_chain_tip_height", "Latest chain height this node has observed.", nil, nil)
+	chainLagDesc                 = prometheus.NewDesc("cortex_chain_sync_lag_blocks", "Blocks between the chain tip and the event cursor; 0 when the cursor is at or above the tip.", nil, nil)
+	readyDesc                    = prometheus.NewDesc("cortex_ready", "1 when /readyz answers ready, 0 otherwise.", nil, nil)
+	dependencyReadyDesc          = prometheus.NewDesc("cortex_dependency_ready", "Readiness of each dependency /readyz gates on.", []string{"dependency"}, nil)
+	taskQueueRowsDesc            = prometheus.NewDesc("cortex_task_queue_rows", "Active task queue rows by role and status.", []string{"role", "status"}, nil)
+	autoHaltedDesc               = prometheus.NewDesc("cortex_task_queue_auto_halted", "Active task queue rows the scheduler has deliberately halted, by role.", []string{"role"}, nil)
+	dispatchAnswersDesc          = prometheus.NewDesc("cortex_dispatch_answers", "Retained dispatch tickets by Builder and answer; side=builder rejects are the Builder's (CD §5.1 2a).", []string{"builder", "answer", "side"}, nil)
+	anchorAcceptingDesc          = prometheus.NewDesc("cortex_anchor_admission_accepting", "1 when the anchor sidecar's admission signal admits new audit obligations, 0 while the gate is closed; absent when no gate is configured.", nil, nil)
+	anchorRefusedDesc            = prometheus.NewDesc("cortex_anchor_admission_refused_offers_total", "Dispatch offers refused NO_CAPACITY because the anchor admission gate was closed, since process start.", nil, nil)
+	anchorSlotsDesc              = prometheus.NewDesc("cortex_anchor_admission_slots", "Audit slots the anchor sidecar grants this node beyond the tasks it already accounts for; absent while the sidecar publishes none.", nil, nil)
+	anchorReservedDesc           = prometheus.NewDesc("cortex_anchor_admission_reserved_slots", "Audit slots held by accepted tickets the sidecar does not account for yet.", nil, nil)
+	anchorFreeDesc               = prometheus.NewDesc("cortex_anchor_admission_free_slots", "Audit slots not held: what the node may still accept under a Profile requiring WORKER_ANCHOR_OPENING.", nil, nil)
+	intakeAcceptingDesc          = prometheus.NewDesc("cortex_intake_gate_accepting", "1 when the operator's intake signal lets this node take new orders, 0 while the node drains; absent when no gate is configured.", nil, nil)
+	intakeChangesDesc            = prometheus.NewDesc("cortex_intake_gate_changes_total", "Times the intake gate closed or opened, since process start.", nil, nil)
+	chainNodeInUseDesc           = prometheus.NewDesc("cortex_chain_node_in_use", "1 for the configured chain node this process reads from and submits to; node 0 is the preferred one. Absent without node.backups.", []string{"node"}, nil)
+	chainNodeUpDesc              = prometheus.NewDesc("cortex_chain_node_up", "1 when the chain node answered the last poll.", []string{"node"}, nil)
+	chainNodeHeightDesc          = prometheus.NewDesc("cortex_chain_node_height", "Last height read from the chain node.", []string{"node"}, nil)
+	chainNodeFailedDesc          = prometheus.NewDesc("cortex_chain_node_failed_changes_total", "Changes of the chain node that were tried and given up, since process start.", nil, nil)
+	chainNodeMovesDesc           = prometheus.NewDesc("cortex_chain_node_changes_total", "Times the chain node in use changed, since process start.", nil, nil)
+	engineInFlightDesc           = prometheus.NewDesc("cortex_diffusion_engine_generations_in_flight", "Generation requests of network orders this node has out to its diffusion engine now; absent when no diffusion Worker runs here.", nil, nil)
+	scrapeErrorDesc              = prometheus.NewDesc("cortex_node_state_scrape_error", "The node state could not be read.", nil, nil)
+	panelOpenDesc                = prometheus.NewDesc("cortex_panel_open_duties", "Open panel duties: assigned rounds not committed yet plus hand-raised rounds not drawn yet; absent when the audit capability is off.", nil, nil)
+	panelMaxDesc                 = prometheus.NewDesc("cortex_panel_max_open_duties", "verifier.audit.max_open_panel_duties in effect.", nil, nil)
+	sequenceGaveUpDesc           = prometheus.NewDesc("cortex_tx_sequence_waits_given_up_total", "Messages given up while they waited for an account sequence, since process start.", nil, nil)
+	panelSkippedDesc             = prometheus.NewDesc("cortex_panel_handraises_held_back_total", "Panel rounds whose hand-raise was held back because the open panel duties were at capacity, since process start.", nil, nil)
+	tokenizerStateDesc           = prometheus.NewDesc("cortex_profile_tokenizer_state", "1 for the current tokenizer vocabulary state of each configured text profile, 0 for the others; any state but ok means its committed outputs are built from the engine's per-token bytes.", []string{"model_id", "profile_version", "state"}, nil)
+	tokenizerLoadDesc            = prometheus.NewDesc("cortex_profile_tokenizer_load_seconds", "Duration of the latest tokenizer vocabulary load of each configured text profile (fetch, hash, parse); absent before the first load ends.", []string{"model_id", "profile_version"}, nil)
+	warmupRefusalsDesc           = prometheus.NewDesc("cortex_profile_tokenizer_warmup_refusals_total", "Worker handraises and order acceptances refused because the profile's tokenizer vocabulary was on its first load, since process start.", nil, nil)
+	unknownIDDesc                = prometheus.NewDesc("cortex_vocabulary_unknown_id_fallbacks_total", "Chat outputs built from the engine's per-token bytes because a committed token id was not in the profile's loaded vocabulary, since process start.", nil, nil)
+	autoCleanupRunsDesc          = prometheus.NewDesc("cortex_auto_cleanup_runs_total", "Background automatic artifact cleanup passes started since process start.", nil, nil)
+	autoCleanupCleanedDesc       = prometheus.NewDesc("cortex_auto_cleanup_cleaned_tasks_total", "Verified task evidence namespaces automatically retired since process start.", nil, nil)
+	autoCleanupTrashRemovedDesc  = prometheus.NewDesc("cortex_auto_cleanup_removed_trash_total", "Retired trash directories physically deleted since process start.", nil, nil)
+	autoCleanupOrphansReapedDesc = prometheus.NewDesc("cortex_auto_cleanup_orphans_reaped_total", "Crash-orphaned artifact, opening, and verifier scratch files/directories reaped since process start.", nil, nil)
+	autoCleanupErrorsDesc        = prometheus.NewDesc("cortex_auto_cleanup_errors_total", "Background automatic artifact cleanup passes that reported an error since process start.", nil, nil)
+	autoCleanupConsecFailsDesc   = prometheus.NewDesc("cortex_auto_cleanup_consecutive_failures", "Consecutive failed automatic artifact cleanup passes; resets to 0 on a clean pass.", nil, nil)
+	autoCleanupLastSuccessDesc   = prometheus.NewDesc("cortex_auto_cleanup_last_success_timestamp_seconds", "Unix timestamp of the last error-free automatic artifact cleanup pass; 0 before the first success.", nil, nil)
+	autoCleanupRetainedBytesDesc = prometheus.NewDesc("cortex_auto_cleanup_retained_bytes", "Total bytes currently indexed in the local evidence store as of the last automatic cleanup pass.", nil, nil)
 )
 
 // NewMetricsHandler serves the node state together with the standard Go runtime
@@ -183,7 +205,7 @@ type nodeCollector struct {
 }
 
 func (c nodeCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{buildInfoDesc, chainCursorDesc, chainTipDesc, chainLagDesc, readyDesc, dependencyReadyDesc, taskQueueRowsDesc, autoHaltedDesc, dispatchAnswersDesc, anchorAcceptingDesc, anchorRefusedDesc, anchorSlotsDesc, anchorReservedDesc, anchorFreeDesc, intakeAcceptingDesc, intakeChangesDesc, chainNodeInUseDesc, chainNodeUpDesc, chainNodeHeightDesc, chainNodeMovesDesc, chainNodeFailedDesc, engineInFlightDesc, scrapeErrorDesc, panelOpenDesc, panelMaxDesc, panelSkippedDesc, sequenceGaveUpDesc, tokenizerStateDesc, tokenizerLoadDesc, unknownIDDesc, warmupRefusalsDesc} {
+	for _, desc := range []*prometheus.Desc{buildInfoDesc, chainCursorDesc, chainTipDesc, chainLagDesc, readyDesc, dependencyReadyDesc, taskQueueRowsDesc, autoHaltedDesc, dispatchAnswersDesc, anchorAcceptingDesc, anchorRefusedDesc, anchorSlotsDesc, anchorReservedDesc, anchorFreeDesc, intakeAcceptingDesc, intakeChangesDesc, chainNodeInUseDesc, chainNodeUpDesc, chainNodeHeightDesc, chainNodeMovesDesc, chainNodeFailedDesc, engineInFlightDesc, scrapeErrorDesc, panelOpenDesc, panelMaxDesc, panelSkippedDesc, sequenceGaveUpDesc, tokenizerStateDesc, tokenizerLoadDesc, unknownIDDesc, warmupRefusalsDesc, autoCleanupRunsDesc, autoCleanupCleanedDesc, autoCleanupTrashRemovedDesc, autoCleanupOrphansReapedDesc, autoCleanupErrorsDesc, autoCleanupConsecFailsDesc, autoCleanupLastSuccessDesc, autoCleanupRetainedBytesDesc} {
 		ch <- desc
 	}
 }
@@ -276,6 +298,16 @@ func (c nodeCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	if n := state.TokenizerWarmupRefusals; n != nil {
 		ch <- prometheus.MustNewConstMetric(warmupRefusalsDesc, prometheus.CounterValue, float64(*n))
+	}
+	if a := state.AutoCleanup; a != nil {
+		ch <- prometheus.MustNewConstMetric(autoCleanupRunsDesc, prometheus.CounterValue, float64(a.Runs))
+		ch <- prometheus.MustNewConstMetric(autoCleanupCleanedDesc, prometheus.CounterValue, float64(a.CleanedTasks))
+		ch <- prometheus.MustNewConstMetric(autoCleanupTrashRemovedDesc, prometheus.CounterValue, float64(a.RemovedTrash))
+		ch <- prometheus.MustNewConstMetric(autoCleanupOrphansReapedDesc, prometheus.CounterValue, float64(a.OrphansReaped))
+		ch <- prometheus.MustNewConstMetric(autoCleanupErrorsDesc, prometheus.CounterValue, float64(a.Errors))
+		gauge(autoCleanupConsecFailsDesc, float64(a.ConsecutiveFailures))
+		gauge(autoCleanupLastSuccessDesc, float64(a.LastSuccessUnix))
+		gauge(autoCleanupRetainedBytesDesc, float64(a.RetainedBytes))
 	}
 }
 
