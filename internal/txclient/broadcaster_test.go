@@ -359,8 +359,8 @@ func TestBroadcasterReturnsRejectedObservationForInsufficientFundsAndRejectedCod
 
 			obs, err := b.Submit(context.Background(), Request{
 				TaskID:   "task-1",
-				Kind:     MsgBatchConfirmModelSupport,
-				Payload:  validPayload(t, MsgBatchConfirmModelSupport),
+				Kind:     MsgDeclareModelSupport,
+				Payload:  validPayload(t, MsgDeclareModelSupport),
 				FeeCap:   Coin{Amount: 200, Denom: "uctx"},
 				GasPayer: "cortex1operator",
 			})

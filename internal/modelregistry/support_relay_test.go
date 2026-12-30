@@ -186,7 +186,7 @@ func TestTxSupportConfirmerRelaysWhenItCannotPay(t *testing.T) {
 					t.Fatalf("err = %v, want %q in it", err, want)
 				}
 			}
-			if tc.relay != nil && len(tc.relay.calls) != tc.relays || len(tx.requests) != 1 || signatures != 1 {
+			if tc.relay != nil && len(tc.relay.calls) != tc.relays || len(tx.requests) != 1 || !tx.requests[0].CallerRetries || signatures != 1 {
 				t.Fatalf("relay = %+v, %d transactions, %d signatures", tc.relay, len(tx.requests), signatures)
 			}
 		})

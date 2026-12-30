@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TrueOpen/cortex/internal/config"
+	"github.com/TrueOpen/cortex/internal/modelregistry"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 )
 
@@ -26,9 +27,9 @@ import (
 // the rest of it as retry budget.
 type SupportRenewer struct {
 	cfg SupportRenewerConfig
-	// submittedAt is when the last successful submission was made while support
-	// still reads stale; zero once the chain shows support fresh. Only Run's
-	// goroutine touches it.
+	// submittedAt is when the last submission succeeded, or was refused for its
+	// fee, while support still reads stale; zero once the chain shows support
+	// fresh. Only Run's goroutine touches it.
 	submittedAt time.Time
 	// withdrawnAt spaces the withdrawals of support for models this node
 	// cannot judge, per model.
@@ -216,6 +217,10 @@ func (r *SupportRenewer) RunOnce(ctx context.Context) (settled bool) {
 		}
 		if err := r.cfg.Confirmer.RenewDailySupport(ctx, profile.ModelID); err != nil {
 			r.report(profile.ModelID, fmt.Errorf("renew daily support: %w", err))
+			if errors.Is(err, modelregistry.ErrSupportFeeRefused) {
+				// Money does not arrive between two ticks: spaced like a submission.
+				r.submittedAt = now
+			}
 			return false
 		}
 		r.submittedAt = now

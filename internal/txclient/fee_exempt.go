@@ -18,6 +18,8 @@ var protocolFeeExemptKinds = map[Kind]bool{
 	MsgReportDataUnavailable:       true,
 	MsgRequestAdmissionCheck:       true,
 	MsgClaimDispatchCompensation:   true,
+	// The node's own renewal, once in an epoch.
+	MsgBatchConfirmModelSupport: true,
 	// Free only on a chain whose transaction policy is on, within the node's challenge allowance.
 	MsgChallengeDispatchOmission:       true,
 	MsgChallengeDispatchDraw:           true,
@@ -28,14 +30,15 @@ var protocolFeeExemptKinds = map[Kind]bool{
 // transaction; one signed with more pays.
 const ProtocolFeeExemptMaxGas = 1_000_000
 
-// challengeExemptMaxGas is that bound for a dispatch challenge, whose evidence is larger
-// (max_challenge_tx_gas of the chain's recommended transaction policy).
+// challengeExemptMaxGas is that bound for a dispatch challenge, whose evidence is larger, and for
+// the renewal of model support, which grows with the models it names (max_challenge_tx_gas of the
+// chain's recommended transaction policy).
 const challengeExemptMaxGas = 12_000_000
 
 // exemptMaxGas is the gas_wanted bound of an exempt transaction of kind.
 func exemptMaxGas(kind Kind) uint64 {
 	switch kind {
-	case MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable:
+	case MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable, MsgBatchConfirmModelSupport:
 		return challengeExemptMaxGas
 	}
 	return ProtocolFeeExemptMaxGas
