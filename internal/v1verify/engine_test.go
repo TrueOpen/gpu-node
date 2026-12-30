@@ -584,6 +584,37 @@ func TestTransportFailureReportedAfterAQuarterOfTheWindow(t *testing.T) {
 	}
 }
 
+// Once this node has the material and fails to recompute it, the failure is its own: no
+// failed try before or after that is reported as a missing material.
+func TestNoFetchFailureIsReportedOnceTheMaterialCame(t *testing.T) {
+	f := newFixture(t)
+	f.fetch.fail = errors.New("connection refused")
+	f.compute.err = errors.New("the checker exited 3")
+	f.track()
+	f.step()
+	if r := f.record(); r.FetchFailures != 1 {
+		t.Fatalf("the first try must count: %+v", r)
+	}
+	f.fetch.mu.Lock()
+	f.fetch.fail = nil
+	f.fetch.mu.Unlock()
+	for h := uint64(112); h <= 199; h += 3 {
+		f.chain.set(func(c *fakeChain) { c.height = h })
+		_ = f.engine.Step(context.Background(), f.taskHex)
+		if h == 121 { // asked too often
+			f.fetch.mu.Lock()
+			f.fetch.fail = errors.New("too many requests, try again later")
+			f.fetch.mu.Unlock()
+		}
+	}
+	if r := f.record(); r.FetchFailures != 0 || len(f.tx.reports) != 0 || len(f.tx.commits) != 0 {
+		t.Fatalf("a failure of this node was reported as a missing material: %+v %v", r, f.tx.reports)
+	}
+	if f.engine.Stats().LocalFaults == 0 {
+		t.Fatal("the failed recomputes are counted for the operator")
+	}
+}
+
 // The deadline is read from the chain on every step: an outage extension
 // that moves it delays the last-chance report, a near deadline forces it.
 func TestReportMarginFollowsTheChainDeadline(t *testing.T) {

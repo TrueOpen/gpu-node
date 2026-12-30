@@ -624,8 +624,8 @@ func resetForMaterial(rec *Record, lockHeight uint64, bundleHash string) {
 	rec.Refusals, rec.NextTx, rec.LastRefusal, rec.CommitBlocked = nil, nil, "", false
 	rec.Sample, rec.Salt, rec.ValueRoot, rec.CommitHash = nil, "", "", ""
 	rec.CommitSentHeight, rec.CommitConfirmed, rec.RevealConfirmed = 0, false, false
-	rec.ReferenceReadyHeight = 0
-	rec.FetchFailures, rec.FirstFailHeight, rec.LastFailHeight, rec.LastFailure, rec.LastFailureKind = 0, 0, 0, "", ""
+	rec.ReferenceReadyHeight, rec.MaterialReceived = 0, false
+	rec.clearFetchFailures()
 }
 
 func (e *Engine) stepSeat(ctx context.Context, rec *Record, id [32]byte, view *taskv1.V1AuditMaterialViewV1, height uint64) error {
@@ -749,6 +749,13 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 			e.log.Error("ALARM: this node could not ask for the V1 material (its own fault, not reported)", "task", rec.TaskID, "error", err)
 			return err
 		}
+		if rec.MaterialReceived {
+			// This node had the material and failed to use it. Asking again and again
+			// runs into the source's bounds, which says nothing about the material.
+			e.localFault(ctx, rec, height)
+			e.log.Error("ALARM: this node had the V1 material, could not use it and cannot fetch it again (its own fault, not reported)", "task", rec.TaskID, "error", err)
+			return err
+		}
 		if now, herr := e.chain.Height(ctx); herr == nil && now > height {
 			height = now
 		}
@@ -781,7 +788,7 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 		switch {
 		case errors.As(err, &check):
 			return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureCorrupt, err)
-		case errors.As(err, &key):
+		case errors.As(err, &key) && !rec.MaterialReceived:
 			return e.fetchFailed(ctx, rec, id, height, deadline, stage, FailureUnavailable, err)
 		}
 		e.localFault(ctx, rec, height)
@@ -790,6 +797,15 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 	}
 	defer bundle.Zero()
 	rec.Stage = StageChecked
+	// The material was served whole and matches the chain. The tries that failed before are
+	// over, and a later one is no missing material.
+	if !rec.MaterialReceived {
+		rec.MaterialReceived = true
+		rec.clearFetchFailures()
+		if err := e.save(ctx, rec, height); err != nil { // before the compute: a restart must know
+			return err
+		}
+	}
 	slotCtx, slotCancel := e.untilHeight(ctx, limit)
 	select {
 	case e.sem <- struct{}{}:
@@ -857,7 +873,6 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 	}
 	rec.Sample = &sample
 	rec.Stage = StageComputed
-	rec.FetchFailures, rec.FirstFailHeight, rec.LastFailHeight, rec.LastFailure, rec.LastFailureKind = 0, 0, 0, "", ""
 	return e.save(ctx, rec, height)
 }
 

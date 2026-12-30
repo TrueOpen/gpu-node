@@ -136,6 +136,8 @@ type Record struct {
 	CommitSentHeight uint64 `json:"commit_sent_height,omitempty"`
 	CommitConfirmed  bool   `json:"commit_confirmed,omitempty"`
 	RevealConfirmed  bool   `json:"reveal_confirmed,omitempty"`
+	// MaterialReceived: the current material arrived here whole and matched the chain.
+	MaterialReceived bool `json:"material_received,omitempty"`
 	// Fetch failures on the current material.
 	FetchFailures   int    `json:"fetch_failures,omitempty"`
 	FirstFailHeight uint64 `json:"first_fail_height,omitempty"`
@@ -202,6 +204,11 @@ const (
 	// not have; reported at once, and this node stops there.
 	FailureVersion = "check_version"
 )
+
+// clearFetchFailures forgets the failed tries for a material.
+func (r *Record) clearFetchFailures() {
+	r.FetchFailures, r.FirstFailHeight, r.LastFailHeight, r.LastFailure, r.LastFailureKind = 0, 0, 0, "", ""
+}
 
 // TaskBytes decodes the task id.
 func (r Record) TaskBytes() ([32]byte, error) { return ParseTaskID(r.TaskID) }
