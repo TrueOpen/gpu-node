@@ -155,7 +155,7 @@ func TestDiskFreePrecheckBoundaryOnReserveAndBrake(t *testing.T) {
 	}
 	var freeBytes uint64
 	var freeErr error
-	d.freeSpace = func(string) (uint64, error) { return freeBytes, freeErr }
+	d.cfg.FreeSpace = func(string) (uint64, error) { return freeBytes, freeErr }
 
 	ks, err := OpenKeyStoreWithDisk(r.ram, true, Limits{MaxBytes: 4 << 30, MaxTasks: 100}, d)
 	if err != nil {

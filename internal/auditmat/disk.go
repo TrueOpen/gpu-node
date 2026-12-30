@@ -71,7 +71,10 @@ type DiskConfig struct {
 	// MinFreeBytes: no bundle is parked (parked.go) when that would leave less
 	// free on the disk, which the copies of sampled tasks need too. 0: no limit.
 	MinFreeBytes uint64
-	Log          *slog.Logger
+	// FreeSpace, when set (tests), is asked instead of the file system for the
+	// free bytes of Dir.
+	FreeSpace func(dir string) (uint64, error)
+	Log       *slog.Logger
 }
 
 // DiskCopy is the disk side of a KeyStore.
@@ -87,14 +90,11 @@ type DiskCopy struct {
 	// failed are the tasks whose last job did not succeed, and whether that
 	// job was a removal.
 	failed map[[32]byte]bool
-	// freeSpace, when non-nil (tests), replaces syscall.Statfs when checking
-	// available bytes on cfg.Dir.
-	freeSpace func(string) (uint64, error)
 }
 
 func (d *DiskCopy) freeBytes() (uint64, error) {
-	if d.freeSpace != nil {
-		return d.freeSpace(d.cfg.Dir)
+	if d.cfg.FreeSpace != nil {
+		return d.cfg.FreeSpace(d.cfg.Dir)
 	}
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(d.cfg.Dir, &st); err != nil {
