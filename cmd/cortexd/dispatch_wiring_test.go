@@ -71,6 +71,13 @@ func TestEvidenceCleanupStatusFollowsTheScopeOwner(t *testing.T) {
 			t.Fatalf("audit possible %v: %+v, %v", chain.possible, status, err)
 		}
 	}
+
+	// Unknown V1 audit state with CleanupHeight==0 fails closed.
+	unknownChain := &unknownRecheckView{}
+	ccUnknown := newEvidenceCleanupConfig(config.Config{}, &daemon.Runtime{Store: db, Dependencies: daemon.Dependencies{Keeper: unknownChain}}, 10)
+	if status, err := ccUnknown.TaskStatus(ctx, codec.Hash(scope)); err != nil || !status.OpenChallenge {
+		t.Fatalf("unknown V1 with zero CleanupHeight must fail closed: %+v, %v", status, err)
+	}
 }
 
 type recheckView struct {
@@ -80,4 +87,12 @@ type recheckView struct {
 
 func (c *recheckView) V1AuditMaterial(context.Context, []byte) (*taskv1.V1AuditMaterialViewV1, error) {
 	return &taskv1.V1AuditMaterialViewV1{AuditKnown: true, DrawHeight: 5, RecheckPossible: c.possible}, nil
+}
+
+type unknownRecheckView struct {
+	daemon.KeeperClient
+}
+
+func (*unknownRecheckView) V1AuditMaterial(context.Context, []byte) (*taskv1.V1AuditMaterialViewV1, error) {
+	return &taskv1.V1AuditMaterialViewV1{AuditKnown: false}, nil
 }

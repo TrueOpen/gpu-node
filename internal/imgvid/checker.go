@@ -447,9 +447,22 @@ func trackActiveVerifyTask(taskID string) func() {
 	}
 }
 
+// IsVerifyTaskActive reports whether taskID (64-hex, case-insensitive) is
+// currently executing Decide or Checker.Verify in this process. Checked per
+// entry after os.ReadDir so periodic orphan sweeps avoid stale-snapshot races.
+func IsVerifyTaskActive(taskID string) bool {
+	norm := strings.ToLower(strings.TrimSpace(taskID))
+	if norm == "" {
+		return false
+	}
+	activeVerifyTasksMu.Lock()
+	active := activeVerifyTasks[norm] > 0
+	activeVerifyTasksMu.Unlock()
+	return active
+}
+
 // ActiveVerifyTaskIDs returns a snapshot of lowercase 64-hex task IDs
-// currently executing Decide or Checker.Verify in this process, so periodic
-// orphan sweeps never touch in-flight verifier scratch files.
+// currently executing Decide or Checker.Verify in this process.
 func ActiveVerifyTaskIDs() map[string]bool {
 	activeVerifyTasksMu.Lock()
 	defer activeVerifyTasksMu.Unlock()
@@ -463,10 +476,45 @@ func ActiveVerifyTaskIDs() map[string]bool {
 	return out
 }
 
+// parseWorkDirTaskID extracts the 64-hex lowercase task ID embedded in a
+// checker work-directory filename (including atomic *.tmp siblings), if any.
+func parseWorkDirTaskID(name string) (id string, matched bool) {
+	base := name
+	isTmp := strings.HasSuffix(base, ".tmp")
+	if isTmp {
+		// Strip trailing .<rand>.tmp or .tmp so patterned prefixes still match.
+		if idx := strings.Index(base, ".json."); idx > 0 {
+			base = base[:idx+len(".json")]
+		}
+	}
+	for _, prefix := range []string{"tasks-", "verdict-", "batches-", "commit-"} {
+		if strings.HasPrefix(base, prefix) && strings.HasSuffix(base, ".json") {
+			cand := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(base, prefix), ".json"))
+			if len(cand) == RequestIDSize && isLowerHex(cand) {
+				return cand, true
+			}
+			return "", false
+		}
+	}
+	if isTmp {
+		if dot := strings.IndexByte(name, '.'); dot == RequestIDSize {
+			cand := strings.ToLower(name[:dot])
+			if isLowerHex(cand) {
+				return cand, true
+			}
+		}
+		return "", true
+	}
+	return "", false
+}
+
 // CleanStaleWorkDir removes orphaned checker request/verdict JSON and temp
-// files left in workDir after a crash. Files whose task ID appears in
-// activeTaskIDs (lowercase 64-hex) are left alone.
-func CleanStaleWorkDir(workDir string, activeTaskIDs map[string]bool) (int, error) {
+// files left in workDir after a crash. When minAge > 0 (periodic live sweeps),
+// files newer than minAge are left alone so in-flight writes and newly started
+// verifications are never disturbed; isActive is consulted after os.ReadDir
+// and os.Lstat immediately before unlinking. Startup sweeps before verifier
+// runners start may pass isActive=nil, minAge=0.
+func CleanStaleWorkDir(workDir string, isActive func(taskID string) bool, minAge time.Duration) (int, error) {
 	dir := strings.TrimSpace(workDir)
 	if dir == "" {
 		return 0, nil
@@ -478,6 +526,7 @@ func CleanStaleWorkDir(workDir string, activeTaskIDs map[string]bool) (int, erro
 	if err != nil {
 		return 0, err
 	}
+	now := time.Now()
 	removed := 0
 	var errs []error
 	for _, entry := range entries {
@@ -485,31 +534,29 @@ func CleanStaleWorkDir(workDir string, activeTaskIDs map[string]bool) (int, erro
 			continue
 		}
 		name := entry.Name()
-		var id string
-		switch {
-		case strings.HasPrefix(name, "tasks-") && strings.HasSuffix(name, ".json"):
-			id = strings.TrimSuffix(strings.TrimPrefix(name, "tasks-"), ".json")
-		case strings.HasPrefix(name, "verdict-") && strings.HasSuffix(name, ".json"):
-			id = strings.TrimSuffix(strings.TrimPrefix(name, "verdict-"), ".json")
-		case strings.HasPrefix(name, "batches-") && strings.HasSuffix(name, ".json"):
-			id = strings.TrimSuffix(strings.TrimPrefix(name, "batches-"), ".json")
-		case strings.HasPrefix(name, "commit-") && strings.HasSuffix(name, ".json"):
-			id = strings.TrimSuffix(strings.TrimPrefix(name, "commit-"), ".json")
-		case strings.HasSuffix(name, ".tmp"):
-			id = ""
-		default:
+		id, matched := parseWorkDirTaskID(name)
+		if !matched {
 			continue
 		}
-		if id != "" {
-			norm := strings.ToLower(id)
-			if len(norm) != RequestIDSize || !isLowerHex(norm) {
-				continue
-			}
-			if activeTaskIDs[norm] {
-				continue
-			}
+		path := filepath.Join(dir, name)
+		info, lErr := os.Lstat(path)
+		if errors.Is(lErr, os.ErrNotExist) {
+			continue
 		}
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if lErr != nil {
+			errs = append(errs, lErr)
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			continue
+		}
+		if minAge > 0 && now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		if id != "" && isActive != nil && isActive(id) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 			continue
 		}

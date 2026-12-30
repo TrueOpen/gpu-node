@@ -320,13 +320,13 @@ func newV1StepComputer(cfg config.Config, rt *daemon.Runtime, chain daemon.V1Ver
 		all = append(all, held{registry: registry, checker: chk})
 	}
 	store := daemon.DiffusionPanelStore{Dir: filepath.Join(primary.WorkDir, "v1-material"), LoraCacheBytes: cfg.Verifier.Audit.LoraCacheBytes}
-	if removed, cErr := store.CleanStaleMaterial(nil); cErr != nil {
+	if removed, cErr := store.CleanStaleMaterial(nil, 0); cErr != nil {
 		slog.Warn("startup v1 verifier material sweep encountered errors", "dir", store.Dir, "error", cErr)
 	} else if removed > 0 {
 		slog.Info("swept orphaned v1 verifier material copies on startup", "dir", store.Dir, "removed", removed)
 	}
 	for _, c := range append([]config.CheckerConfig{primary}, cfg.Verifier.Audit.MoreCheckers...) {
-		if removed, cErr := imgvid.CleanStaleWorkDir(c.WorkDir, nil); cErr != nil {
+		if removed, cErr := imgvid.CleanStaleWorkDir(c.WorkDir, nil, 0); cErr != nil {
 			slog.Warn("startup v1 verifier work_dir sweep encountered errors", "dir", c.WorkDir, "error", cErr)
 		} else if removed > 0 {
 			slog.Info("swept orphaned v1 verifier checker files on startup", "dir", c.WorkDir, "removed", removed)

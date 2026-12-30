@@ -385,7 +385,7 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 	}
 	w.reconcilePrivateCASLoRAsOnStartup()
 	w.reconcileMM7TasksOnStartup()
-	if removed, oErr := w.SweepOrphanOpenings(); oErr != nil {
+	if removed, oErr := w.SweepOrphanOpenings(0); oErr != nil {
 		w.log.Warn("startup orphan opening sweep encountered errors", "error", oErr)
 	} else if removed > 0 {
 		w.log.Info("swept orphaned diffusion opening files on startup", "removed", removed)
@@ -2398,10 +2398,30 @@ func (d *DiffusionWorker) HasTask(taskID string) bool {
 	return err == nil
 }
 
+// HeldTaskIDs returns all persisted diffusion task IDs (lowercase 64-hex).
+func (d *DiffusionWorker) HeldTaskIDs() ([]string, error) {
+	if d == nil {
+		return nil, nil
+	}
+	records, err := d.tasks.list()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(records))
+	for _, rec := range records {
+		if id := strings.ToLower(strings.TrimSpace(rec.TaskID)); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 // SweepOrphanOpenings removes any <StateDir>/openings/<task_id>.ivo file (or
 // leftover .tmp) that is no longer referenced by a persisted task record.
-// This recovers orphaned opening files left behind by crashes.
-func (d *DiffusionWorker) SweepOrphanOpenings() (int, error) {
+// When minAge > 0 (periodic sweeps on a live worker), files newer than minAge
+// are skipped so in-flight atomic writes or newly written openings are never
+// disturbed. Startup sweeps pass minAge = 0 before live work resumes.
+func (d *DiffusionWorker) SweepOrphanOpenings(minAge time.Duration) (int, error) {
 	if d == nil || strings.TrimSpace(d.cfg.StateDir) == "" {
 		return 0, nil
 	}
@@ -2421,6 +2441,7 @@ func (d *DiffusionWorker) SweepOrphanOpenings() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	now := time.Now()
 	removed := 0
 	var errs []error
 	for _, entry := range entries {
@@ -2428,25 +2449,45 @@ func (d *DiffusionWorker) SweepOrphanOpenings() (int, error) {
 			continue
 		}
 		name := entry.Name()
-		if strings.HasSuffix(name, ".tmp") {
-			if rmErr := os.Remove(filepath.Join(openingsDir, name)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				errs = append(errs, rmErr)
+		var id string
+		switch {
+		case strings.HasSuffix(name, ".tmp"):
+			if dot := strings.IndexByte(name, '.'); dot == imgvid.RequestIDSize {
+				prefix := strings.ToLower(name[:dot])
+				if strings.Trim(prefix, "0123456789abcdef") == "" {
+					id = prefix
+				}
+			}
+		case strings.HasSuffix(name, ".ivo"):
+			cand := strings.TrimSuffix(name, ".ivo")
+			if len(cand) != imgvid.RequestIDSize || strings.Trim(cand, "0123456789abcdef") != "" {
 				continue
 			}
-			removed++
+			id = cand
+		default:
 			continue
 		}
-		if !strings.HasSuffix(name, ".ivo") {
+		path := filepath.Join(openingsDir, name)
+		info, lErr := os.Lstat(path)
+		if errors.Is(lErr, os.ErrNotExist) {
 			continue
 		}
-		id := strings.TrimSuffix(name, ".ivo")
-		if len(id) != imgvid.RequestIDSize || strings.Trim(id, "0123456789abcdef") != "" {
+		if lErr != nil {
+			errs = append(errs, lErr)
 			continue
 		}
-		if active[id] || d.files.Registered(id) {
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			continue
 		}
-		if rmErr := os.Remove(filepath.Join(openingsDir, name)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		if minAge > 0 && now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		// Re-check live task state after os.ReadDir/Lstat to avoid TOCTOU
+		// against tasks persisted while the sweep is iterating.
+		if id != "" && (active[id] || d.HasTask(id) || d.files.Registered(id)) {
+			continue
+		}
+		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			errs = append(errs, rmErr)
 			continue
 		}
@@ -2487,7 +2528,7 @@ func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, recor
 	deleted, err := d.cfg.Service.DeleteOrder(ctx, record.TaskID)
 	if err != nil {
 		var svcErr *imgvid.ServiceError
-		if errors.As(err, &svcErr) && (svcErr.Status == http.StatusNotFound || svcErr.Status == http.StatusMethodNotAllowed) {
+		if errors.As(err, &svcErr) && (svcErr.Status == http.StatusNotFound || svcErr.Status == http.StatusMethodNotAllowed || svcErr.Status == http.StatusNotImplemented) {
 			probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
 			health, hErr := d.cfg.Service.Health(probeCtx)
 			cancel()

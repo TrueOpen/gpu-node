@@ -318,20 +318,30 @@ func TestEvidenceAutoCleanerZeroResidueAndCrashOrphanRecovery(t *testing.T) {
 	}
 	orphanTaskHex := strings.Repeat("c", 64)
 	activeTaskHex := strings.Repeat("d", 64)
-	for _, p := range []string{
+	stalePaths := []string{
 		filepath.Join(verifierWorkDir, "tasks-"+orphanTaskHex+".json"),
 		filepath.Join(verifierWorkDir, "verdict-"+orphanTaskHex+".json"),
 		filepath.Join(verifierMatDir, orphanTaskHex+".input.bin"),
 		filepath.Join(verifierMatDir, orphanTaskHex+".ivo"),
 		filepath.Join(verifierMatDir, orphanTaskHex+".bin"),
 		filepath.Join(verifierMatDir, activeTaskHex+".input.bin"),
-	} {
+	}
+	oldTime := time.Now().Add(-10 * time.Minute)
+	for _, p := range stalePaths {
 		if err := os.WriteFile(p, []byte("scratch"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Fresh in-flight atomic *.tmp must survive periodic sweeps.
+	freshMatTmp := filepath.Join(verifierMatDir, orphanTaskHex+".ivo.live123.tmp")
+	if err := os.WriteFile(freshMatTmp, []byte("inflight"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	// 3. Diffusion state dir with one orphaned opening .ivo file.
+	// 3. Diffusion state dir with one stale orphaned opening .ivo and one fresh .tmp.
 	diffStateDir := t.TempDir()
 	diffWorker, err := NewDiffusionWorker(DiffusionWorkerConfig{
 		Service:       &imgvid.Service{},
@@ -344,6 +354,13 @@ func TestEvidenceAutoCleanerZeroResidueAndCrashOrphanRecovery(t *testing.T) {
 	}
 	orphanOpening := filepath.Join(diffStateDir, "openings", orphanTaskHex+".ivo")
 	if err := os.WriteFile(orphanOpening, []byte("orphan opening bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(orphanOpening, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	freshOpeningTmp := filepath.Join(diffStateDir, "openings", orphanTaskHex+".ivo.live999.tmp")
+	if err := os.WriteFile(freshOpeningTmp, []byte("inflight opening"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -364,7 +381,7 @@ func TestEvidenceAutoCleanerZeroResidueAndCrashOrphanRecovery(t *testing.T) {
 		Diffusion:              diffWorker,
 		VerifierWorkDirs:       []string{verifierWorkDir},
 		VerifierMaterialDirs:   []string{verifierMatDir},
-		ActiveVerifierTasks:    func() map[string]bool { return map[string]bool{activeTaskHex: true} },
+		IsVerifierTaskActive:   func(tid string) bool { return tid == activeTaskHex },
 		RetentionPolicyVersion: "retention-v1",
 		MinimumRetentionBlocks: 60,
 		SweepGracePeriod:       0,
@@ -387,9 +404,15 @@ func TestEvidenceAutoCleanerZeroResidueAndCrashOrphanRecovery(t *testing.T) {
 	if files != 0 || bytesLeft != 0 {
 		t.Fatalf("evidence root residual files=%d bytes=%d, want 0/0", files, bytesLeft)
 	}
-	// Orphan opening must be gone.
+	// Stale orphan opening must be gone; fresh in-flight *.tmp files must survive.
 	if _, err := os.Stat(orphanOpening); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("orphan opening still exists: %v", err)
+	}
+	if _, err := os.Stat(freshOpeningTmp); err != nil {
+		t.Fatalf("fresh in-flight opening tmp was deleted: %v", err)
+	}
+	if _, err := os.Stat(freshMatTmp); err != nil {
+		t.Fatalf("fresh in-flight verifier material tmp was deleted: %v", err)
 	}
 	// Active verifier file must stay; orphan verifier files must be gone.
 	if _, err := os.Stat(filepath.Join(verifierMatDir, activeTaskHex+".input.bin")); err != nil {
@@ -745,6 +768,300 @@ func TestEvidenceAutoCleanerAuditPlaneHoldsTaskBlocksRetirement(t *testing.T) {
 	}
 	files, bytesLeft := walkResidualFiles(t, root)
 	if files != 0 || bytesLeft != 0 {
+		t.Fatalf("residual files=%d bytes=%d, want 0/0", files, bytesLeft)
+	}
+}
+
+func TestEvidenceAutoCleanerFailClosedOnNilKeeperAndZeroProcessedHeight(t *testing.T) {
+	ctx := context.Background()
+	root, db, evStore := openAutoCleanFixture(t)
+
+	id := [32]byte{0x71}
+	taskID := hex.EncodeToString(id[:])
+	taskHash := codec.HashBytes([]byte("fail-closed-height-guard"))
+	if _, err := evStore.Write(ctx, evidence.WriteRequest{
+		TaskHash: taskHash, SessionID: "s1", TaskID: taskID,
+		Kind: string(layout.ArtifactTaskInput), Data: []byte("prompt"),
+		FinalityHeight: 100, CleanupHeight: 160,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.MergeEvidence(ctx, db, layout.StoredHash(taskHash), layout.Evidence{
+		TaskID: taskID, SessionID: "s1", TerminalOrSettled: true,
+		RetentionStartHeight: 100, CleanupHeight: 160,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: Keeper == nil with processed > 0 must fail closed and return an error.
+	if err := db.SetKeeperLastProcessedHeight(ctx, 500); err != nil {
+		t.Fatal(err)
+	}
+	nilCleaner, err := NewEvidenceAutoCleaner(EvidenceAutoCleanerConfig{
+		Root: root, Store: db, Keeper: nil,
+		RetentionPolicyVersion: "retention-v1", MinimumRetentionBlocks: 60, SweepGracePeriod: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := nilCleaner.StepWithResult(ctx)
+	if err == nil || res.ChainReadable || res.Cleaned != 0 {
+		t.Fatalf("nil keeper should fail closed with error: res=%+v err=%v", res, err)
+	}
+
+	// Case 2: KeeperLastProcessedHeight == 0 while chain tip is 500 must fail closed (0 cleaned).
+	if err := db.SetKeeperLastProcessedHeight(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	keeper := &autoCleanKeeperStub{
+		height: 500,
+		views: map[[32]byte]*taskv1.V1AuditMaterialViewV1{
+			id: {TaskId: id[:], AuditKnown: true, DrawHeight: 105, RecheckPossible: false},
+		},
+	}
+	zeroProcCleaner, err := NewEvidenceAutoCleaner(EvidenceAutoCleanerConfig{
+		Root: root, Store: db, Keeper: keeper,
+		RetentionPolicyVersion: "retention-v1", MinimumRetentionBlocks: 60, SweepGracePeriod: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = zeroProcCleaner.StepWithResult(ctx)
+	if err != nil || res.ChainReadable || res.Cleaned != 0 {
+		t.Fatalf("processed==0 must fail closed without jumping to tip: res=%+v err=%v", res, err)
+	}
+	if err := evStore.VerifyTaskObjects(ctx, taskHash); err != nil {
+		t.Fatalf("evidence lost while processed==0: %v", err)
+	}
+}
+
+func TestEvidenceAutoCleanerTwoPassUnknownGuardAppliesWithoutV1RequiredOrWorked(t *testing.T) {
+	ctx := context.Background()
+	root, db, evStore := openAutoCleanFixture(t)
+
+	id := [32]byte{0x72}
+	taskID := hex.EncodeToString(id[:])
+	taskHash := codec.HashBytes([]byte("verifier-unknown-two-pass"))
+	if _, err := evStore.Write(ctx, evidence.WriteRequest{
+		TaskHash: taskHash, SessionID: "s1", TaskID: taskID,
+		Kind: string(layout.ArtifactTaskInput), Data: []byte("verifier-input"),
+		FinalityHeight: 100, CleanupHeight: 160,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Worked == nil and V1Required == false.
+	if err := layout.MergeEvidence(ctx, db, layout.StoredHash(taskHash), layout.Evidence{
+		TaskID: taskID, SessionID: "s1", TerminalOrSettled: true,
+		RetentionStartHeight: 100, CleanupHeight: 160,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetKeeperLastProcessedHeight(ctx, 300); err != nil {
+		t.Fatal(err)
+	}
+	keeper := &autoCleanKeeperStub{height: 300, views: map[[32]byte]*taskv1.V1AuditMaterialViewV1{}}
+
+	cleaner, err := NewEvidenceAutoCleaner(EvidenceAutoCleanerConfig{
+		Root: root, Store: db, Keeper: keeper,
+		RetentionPolicyVersion: "retention-v1", MinimumRetentionBlocks: 60,
+		SweepGracePeriod: 0, V1Required: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass 1 at height 300: unknown V1 must hold even when V1Required=false & Worked=nil.
+	res, err := cleaner.StepWithResult(ctx)
+	if err != nil || res.Cleaned != 0 {
+		t.Fatalf("pass 1 bypassed two-pass guard: res=%+v err=%v", res, err)
+	}
+
+	// Pass 2 at strictly higher height 305: now clears.
+	keeper.height = 305
+	if err := db.SetKeeperLastProcessedHeight(ctx, 305); err != nil {
+		t.Fatal(err)
+	}
+	res, err = cleaner.StepWithResult(ctx)
+	if err != nil || res.Cleaned != 1 {
+		t.Fatalf("pass 2 did not clear unknown task: res=%+v err=%v", res, err)
+	}
+	if files, bytesLeft := walkResidualFiles(t, root); files != 0 || bytesLeft != 0 {
+		t.Fatalf("residual files=%d bytes=%d, want 0/0", files, bytesLeft)
+	}
+}
+
+func TestEvidenceAutoCleanerChildScopeAfterDispatchGCAndMissingOwnerDoesNotAbort(t *testing.T) {
+	ctx := context.Background()
+	root, db, evStore := openAutoCleanFixture(t)
+
+	// Task A: DispatchRecord was already deleted by dispatch_gc, but owner
+	// Evidence still carries Worked.DispatchTicketHash. Both scope and owner must retire.
+	idA := [32]byte{0x81}
+	taskIDA := hex.EncodeToString(idA[:])
+	ownerA := codec.HashBytes([]byte("owner-A-post-dispatch-gc"))
+	ticketA := layout.StoredHash{0x91}
+	scopeA := codec.Hash(layout.DispatchEvidenceScope(layout.StoredHash(ownerA), ticketA))
+	if _, err := evStore.Write(ctx, evidence.WriteRequest{
+		TaskHash: ownerA, SessionID: "s1", TaskID: taskIDA,
+		Kind: string(layout.ArtifactTaskInput), Data: []byte("prompt-A"),
+		FinalityHeight: 100, CleanupHeight: 160,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evStore.Write(ctx, evidence.WriteRequest{
+		TaskHash: scopeA, SessionID: "s1", TaskID: taskIDA,
+		Kind: string(layout.ArtifactWorkerOutput), Data: []byte("output-A"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.InferAssignmentBatch(ctx, db, layout.StoredHash(ownerA), layout.TaskRecord{}, layout.InferRecord{
+		TaskID: taskIDA, DispatchTicketHash: ticketA, Stage: layout.StageSucceeded,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.TaskTerminalBatch(ctx, db, layout.StoredHash(ownerA), layout.Evidence{
+		TaskID: taskIDA, SessionID: "s1", TerminalOrSettled: true,
+		RetentionStartHeight: 100, CleanupHeight: 160,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Task B: DispatchRecord still exists and points to a missing owner Evidence row,
+	// while scopeB has matured RetentionStartHeight. Must NOT head-of-line abort Task A.
+	ownerB := codec.HashBytes([]byte("missing-owner-B"))
+	ticketB := layout.StoredHash{0x92}
+	scopeB := codec.Hash(layout.DispatchEvidenceScope(layout.StoredHash(ownerB), ticketB))
+	if _, _, err := layout.PutDispatchOffer(ctx, db, layout.DispatchRecord{
+		TicketHash: ticketB, TaskID: layout.StoredHash{0x82}, TaskHash: layout.StoredHash(ownerB),
+		Builder: "trueopen1builder", Ticket: []byte{1}, SignedOrder: []byte{1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evStore.Write(ctx, evidence.WriteRequest{
+		TaskHash: scopeB, SessionID: "s1", TaskID: hex.EncodeToString((&[32]byte{0x82})[:]),
+		Kind: string(layout.ArtifactWorkerOutput), Data: []byte("dangling-scope-B"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.MergeEvidence(ctx, db, layout.StoredHash(scopeB), layout.Evidence{
+		RetentionStartHeight: 100, CleanupHeight: 160, TerminalOrSettled: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.SetKeeperLastProcessedHeight(ctx, 300); err != nil {
+		t.Fatal(err)
+	}
+	keeper := &autoCleanKeeperStub{
+		height: 300,
+		views: map[[32]byte]*taskv1.V1AuditMaterialViewV1{
+			idA: {TaskId: idA[:], AuditKnown: true, DrawHeight: 105, RecheckPossible: false},
+		},
+	}
+	cleaner, err := NewEvidenceAutoCleaner(EvidenceAutoCleanerConfig{
+		Root: root, Store: db, Keeper: keeper,
+		RetentionPolicyVersion: "retention-v1", MinimumRetentionBlocks: 60, SweepGracePeriod: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := cleaner.StepWithResult(ctx)
+	if err != nil {
+		t.Fatalf("StepWithResult aborted on missing owner: %v", err)
+	}
+	if res.Cleaned != 2 {
+		t.Fatalf("expected both ownerA and scopeA cleaned after dispatch_gc, got %+v", res)
+	}
+	if _, err := layout.GetEvidenceRecord(ctx, db, layout.StoredHash(ownerA)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("ownerA still indexed: %v", err)
+	}
+	if _, err := layout.GetEvidenceRecord(ctx, db, layout.StoredHash(scopeA)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("scopeA leaked after dispatch_gc: %v", err)
+	}
+}
+
+func TestEvidenceAutoCleanerAuditPlaneProtectsUnindexedBundleViaTaskIDMapping(t *testing.T) {
+	ctx := context.Background()
+	root, db, evStore := openAutoCleanFixture(t)
+
+	// Distinct taskID != taskHash != scopeHash.
+	id := [32]byte{0x99}
+	taskID := hex.EncodeToString(id[:])
+	taskHash := codec.HashBytes([]byte("distinct-task-hash"))
+	ticketHash := layout.StoredHash{0x9a}
+	scopeHash := codec.Hash(layout.DispatchEvidenceScope(layout.StoredHash(taskHash), ticketHash))
+
+	// Publish a bundle directly under scopeHash (PublishBundle writes no Evidence index row).
+	if _, err := evStore.PublishBundle(ctx, evidence.BundleRequest{
+		ID:        evidence.WorkerTokenBundle(scopeHash),
+		Manifest:  []byte(`{"v":1}`),
+		Artifacts: [][]byte{[]byte("token-ids-payload")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Record InferRecord linking taskID -> taskHash + ticketHash, then mark task held in AuditMaterialPlane.
+	if err := layout.InferAssignmentBatch(ctx, db, layout.StoredHash(taskHash), layout.TaskRecord{}, layout.InferRecord{
+		TaskID: taskID, DispatchTicketHash: ticketHash, Stage: layout.StageSucceeded,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := auditmat.OpenKeyStore(filepath.Join(t.TempDir(), "keys"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.UpdateTaskState(id, func(s *auditmat.TaskState) bool {
+		s.SampledHeight = 105
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plane := &AuditMaterialPlane{keys: keys}
+
+	if err := db.SetKeeperLastProcessedHeight(ctx, 300); err != nil {
+		t.Fatal(err)
+	}
+	keeper := &autoCleanKeeperStub{height: 300, views: map[[32]byte]*taskv1.V1AuditMaterialViewV1{}}
+	cleaner, err := NewEvidenceAutoCleaner(EvidenceAutoCleanerConfig{
+		Root: root, Store: db, Keeper: keeper, AuditPlane: plane,
+		RetentionPolicyVersion: "retention-v1", MinimumRetentionBlocks: 60, SweepGracePeriod: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass 1: ReconcileOrphans must NOT reap unindexed scopeHash while AuditPlane holds taskID.
+	res, err := cleaner.StepWithResult(ctx)
+	if err != nil {
+		t.Fatalf("pass 1: %v", err)
+	}
+	if res.OrphansTrashed != 0 {
+		t.Fatalf("ReconcileOrphans trashed active bundle scope while AuditPlane held taskID: %+v", res)
+	}
+	if _, _, err := evStore.ReadBundleManifest(evidence.WorkerTokenBundle(scopeHash)); err != nil {
+		t.Fatalf("bundle lost while AuditPlane held taskID: %v", err)
+	}
+
+	// Once InferRecord is cleared and AuditPlane destroys taskID, ReconcileOrphans reaps it cleanly.
+	if err := layout.TaskTerminalBatch(ctx, db, layout.StoredHash(taskHash), layout.Evidence{
+		TaskID: taskID, TerminalOrSettled: true, RetentionStartHeight: 100, CleanupHeight: 160,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Destroy(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&evidence.LayoutStoreIndex{Store: db}).DeleteEvidence(ctx, taskHash); err != nil {
+		t.Fatal(err)
+	}
+	res, err = cleaner.StepWithResult(ctx)
+	if err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	if res.OrphansTrashed != 1 {
+		t.Fatalf("expected unindexed scope reaped after release, got %+v", res)
+	}
+	if files, bytesLeft := walkResidualFiles(t, root); files != 0 || bytesLeft != 0 {
 		t.Fatalf("residual files=%d bytes=%d, want 0/0", files, bytesLeft)
 	}
 }

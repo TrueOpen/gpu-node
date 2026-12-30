@@ -169,18 +169,18 @@ func newDiffusionJudge(cfg config.Config, rt *daemon.Runtime) (*auditduty.Diffus
 		spoolDir = filepath.Join(checker.WorkDir, "cas-spool")
 	}
 	panelStore := daemon.DiffusionPanelStore{Dir: filepath.Join(checker.WorkDir, "material"), LoraCacheBytes: cfg.Verifier.Audit.LoraCacheBytes}
-	if removed, cErr := panelStore.CleanStaleMaterial(nil); cErr != nil {
+	if removed, cErr := panelStore.CleanStaleMaterial(nil, 0); cErr != nil {
 		slog.Warn("startup verifier material sweep encountered errors", "dir", panelStore.Dir, "error", cErr)
 	} else if removed > 0 {
 		slog.Info("swept orphaned verifier material copies on startup", "dir", panelStore.Dir, "removed", removed)
 	}
-	if removed, cErr := imgvid.CleanStaleWorkDir(checker.WorkDir, nil); cErr != nil {
+	if removed, cErr := imgvid.CleanStaleWorkDir(checker.WorkDir, nil, 0); cErr != nil {
 		slog.Warn("startup verifier work_dir sweep encountered errors", "dir", checker.WorkDir, "error", cErr)
 	} else if removed > 0 {
 		slog.Info("swept orphaned verifier checker files on startup", "dir", checker.WorkDir, "removed", removed)
 	}
 	for _, extra := range cfg.Verifier.Audit.MoreCheckers {
-		if removed, cErr := imgvid.CleanStaleWorkDir(extra.WorkDir, nil); cErr != nil {
+		if removed, cErr := imgvid.CleanStaleWorkDir(extra.WorkDir, nil, 0); cErr != nil {
 			slog.Warn("startup extra verifier work_dir sweep encountered errors", "dir", extra.WorkDir, "error", cErr)
 		} else if removed > 0 {
 			slog.Info("swept orphaned extra verifier checker files on startup", "dir", extra.WorkDir, "removed", removed)

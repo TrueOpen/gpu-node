@@ -254,6 +254,118 @@ func TestReconcileOrphansReapsUnindexedAndStagingFailClosed(t *testing.T) {
 	}
 }
 
+func TestCleanupPostPlanRecheckEnforcesRecheckClosedForZeroCleanupHeight(t *testing.T) {
+	ctx := context.Background()
+	root, index := newEvidenceFixture(t)
+	evStore, err := NewStore(root, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskHash := codec.HashBytes([]byte("recheck-flip-mid-cleanup"))
+	if _, err := evStore.Write(ctx, WriteRequest{
+		TaskHash: taskHash, TaskID: "v1-task", Kind: string(layout.ArtifactTaskInput), Data: []byte("prompt"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.MergeEvidence(ctx, index.Store, layout.StoredHash(taskHash), layout.Evidence{
+		TerminalOrSettled:    true,
+		RetentionStartHeight: 100,
+		CleanupHeight:        0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := 0
+	res, err := Cleanup(ctx, CleanupConfig{
+		Root: root, Index: index, CurrentHeight: 200, MinimumRetentionBlocks: 60,
+		AutoConfirm: true, SweepGracePeriod: 0,
+		TaskStatus: func(context.Context, codec.Hash) (TaskCleanupStatus, error) {
+			calls++
+			// Pass 1 (PlanCleanup): RecheckClosed=true; Pass 2 (Cleanup recheck): flips false.
+			return TaskCleanupStatus{TerminalOrSettled: true, RecheckClosed: calls == 1}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if res.Cleaned != 0 || res.Trashed != 0 {
+		t.Fatalf("post-plan recheck allowed deletion after RecheckClosed flipped false: %+v", res)
+	}
+	if err := evStore.VerifyTaskObjects(ctx, taskHash); err != nil {
+		t.Fatalf("expected evidence intact after recheck flip: %v", err)
+	}
+}
+
+func TestReconcileOrphansSkipsIsActiveForIndexedWithoutStaging(t *testing.T) {
+	ctx := context.Background()
+	root, index := newEvidenceFixture(t)
+	evStore, err := NewStore(root, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexedHash := codec.HashBytes([]byte("indexed-clean-no-staging"))
+	if _, err := evStore.Write(ctx, WriteRequest{
+		TaskHash: indexedHash, TaskID: "idx-clean", Kind: string(layout.ArtifactTaskInput), Data: []byte("kept"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Remove the empty .staging parent left by Write so the directory is settled.
+	if err := os.RemoveAll(filepath.Join(root, taskRelDir(indexedHash), stagingName)); err != nil {
+		t.Fatal(err)
+	}
+
+	callbackCalls := 0
+	res, err := ReconcileOrphans(ctx, CleanupConfig{
+		Root:  root,
+		Index: index,
+		IsActiveNamespace: func(context.Context, codec.Hash) (bool, error) {
+			callbackCalls++
+			return false, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileOrphans: %v", err)
+	}
+	if res.Scanned != 1 || res.Trashed != 0 || res.StagingPruned != 0 {
+		t.Fatalf("unexpected res: %+v", res)
+	}
+	if callbackCalls != 0 {
+		t.Fatalf("IsActiveNamespace called %d times for indexed dir without .staging, want 0", callbackCalls)
+	}
+}
+
+type sharedLockSpyIndex struct {
+	MetadataStore
+	sharedLockCalls int
+}
+
+func (s *sharedLockSpyIndex) WithSharedArtifactLock(fn func() error) error {
+	s.sharedLockCalls++
+	return s.MetadataStore.WithSharedArtifactLock(fn)
+}
+
+func TestPublishBundleAcquiresSharedArtifactLock(t *testing.T) {
+	ctx := context.Background()
+	root, index := newEvidenceFixture(t)
+	spy := &sharedLockSpyIndex{MetadataStore: index}
+	evStore, err := NewStore(root, spy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskHash := codec.HashBytes([]byte("bundle-lock-task"))
+	req := BundleRequest{
+		ID:        WorkerTokenBundle(taskHash),
+		Manifest:  []byte(`{"v":1}`),
+		Artifacts: [][]byte{[]byte("token-bytes")},
+	}
+	if _, err := evStore.PublishBundle(ctx, req); err != nil {
+		t.Fatalf("PublishBundle: %v", err)
+	}
+	if spy.sharedLockCalls != 1 {
+		t.Fatalf("WithSharedArtifactLock calls = %d, want 1", spy.sharedLockCalls)
+	}
+}
+
 func walkFiles(t *testing.T, root string) (count int, totalBytes int64) {
 	t.Helper()
 	err := filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {

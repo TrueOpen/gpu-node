@@ -107,11 +107,51 @@ func (p *AuditMaterialPlane) HoldsTask(id [32]byte) bool {
 	if p.keys == nil {
 		return false
 	}
-	if p.keys.Has(id) {
+	if p.keys.Has(id) || p.keys.HasReservation(id) {
 		return true
 	}
 	_, parked := p.keys.ParkedTask(id)
 	return parked
+}
+
+// HeldTaskIDs returns all task IDs currently held by this plane across active
+// watch entries, sampled keys, parked bundles, and reservations.
+func (p *AuditMaterialPlane) HeldTaskIDs() ([][32]byte, error) {
+	if p == nil {
+		return nil, nil
+	}
+	seen := map[[32]byte]struct{}{}
+	add := func(id [32]byte) {
+		seen[id] = struct{}{}
+	}
+	if p.watch != nil {
+		for _, id := range p.watch.ids() {
+			add(id)
+		}
+	}
+	if p.keys != nil {
+		tasks, err := p.keys.Tasks()
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range tasks {
+			add(id)
+		}
+		for _, id := range p.keys.ParkedTasks() {
+			add(id)
+		}
+		for _, id := range p.keys.Reserved() {
+			add(id)
+		}
+	}
+	if len(seen) == 0 {
+		return nil, nil
+	}
+	out := make([][32]byte, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 // parkVideo parks a video order's audit material on disk and, when minHeight is

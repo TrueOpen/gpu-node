@@ -174,7 +174,11 @@ func Cleanup(ctx context.Context, cfg CleanupConfig) (CleanupResult, error) {
 			if decErr == nil && len(raw) == len(codec.Hash{}) {
 				var h codec.Hash
 				copy(h[:], raw)
-				if ownerHash, isScope, err := cfg.ResolveOwner(ctx, h); err == nil && isScope && ownerHash != h {
+				ownerHash, isScope, oErr := cfg.ResolveOwner(ctx, h)
+				if oErr != nil {
+					return CleanupResult{}, cleanupFailure(h, "resolve scope owner", oErr)
+				}
+				if isScope && ownerHash != h {
 					ordered = append(ordered, item)
 					continue
 				}
@@ -199,7 +203,8 @@ func Cleanup(ctx context.Context, cfg CleanupConfig) (CleanupResult, error) {
 		if err != nil {
 			return result, cleanupFailure(taskHash, "recheck task cleanup status", err)
 		}
-		if !status.TerminalOrSettled || status.OpenChallenge {
+		cleanupHeightMatured := item.CleanupHeight > 0 && item.CleanupHeight <= cfg.CurrentHeight
+		if !status.TerminalOrSettled || status.OpenChallenge || (!cleanupHeightMatured && !status.RecheckClosed) {
 			continue
 		}
 		// Move the whole task directory out of the live tree before the index
@@ -441,13 +446,17 @@ func ReconcileOrphans(ctx context.Context, cfg CleanupConfig) (OrphanReconcileRe
 				copy(taskHash[:], rawHash)
 				result.Scanned++
 
-				active, aErr := cfg.IsActiveNamespace(ctx, taskHash)
-				if aErr != nil || active {
-					continue
-				}
+				// Check the metadata index and .staging presence before
+				// consulting IsActiveNamespace so already-indexed settled
+				// directories without .staging incur zero callback overhead
+				// under the exclusive artifact lock.
 				_, idxErr := cfg.Index.Evidence(ctx, taskHash)
 				switch {
 				case errors.Is(idxErr, store.ErrNotFound):
+					active, aErr := cfg.IsActiveNamespace(ctx, taskHash)
+					if aErr != nil || active {
+						continue
+					}
 					moved, mErr := trashTaskDirectory(cfg.Root, taskHash)
 					if mErr != nil {
 						return cleanupFailure(taskHash, "trash orphan task directory", mErr)
@@ -468,6 +477,10 @@ func ReconcileOrphans(ctx context.Context, cfg CleanupConfig) (OrphanReconcileRe
 					}
 					info, lErr := os.Lstat(stagingPath)
 					if lErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+						continue
+					}
+					active, aErr := cfg.IsActiveNamespace(ctx, taskHash)
+					if aErr != nil || active {
 						continue
 					}
 					if rmErr := os.RemoveAll(stagingPath); rmErr != nil {

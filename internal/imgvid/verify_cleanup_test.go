@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDecideAndCheckerVerifyLeaveZeroResidualFiles(t *testing.T) {
@@ -108,7 +109,7 @@ func TestCleanStaleWorkDirSkipsActiveTasksAndReapsOrphans(t *testing.T) {
 	release := trackActiveVerifyTask(activeID)
 	defer release()
 
-	removed, err := CleanStaleWorkDir(workDir, ActiveVerifyTaskIDs())
+	removed, err := CleanStaleWorkDir(workDir, IsVerifyTaskActive, 0)
 	if err != nil {
 		t.Fatalf("CleanStaleWorkDir: %v", err)
 	}
@@ -122,6 +123,51 @@ func TestCleanStaleWorkDirSkipsActiveTasksAndReapsOrphans(t *testing.T) {
 	}
 	for _, mustGo := range []string{"tasks-" + orphanID + ".json", "verdict-" + orphanID + ".json", "leftover.tmp"} {
 		if _, err := os.Stat(filepath.Join(workDir, mustGo)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be deleted: %v", mustGo, err)
+		}
+	}
+}
+
+func TestCleanStaleWorkDirPeriodicMinAgeAndLiveTmpProtection(t *testing.T) {
+	workDir := t.TempDir()
+	orphanID := "1111111111111111111111111111111111111111111111111111111111111111"
+	activeID := "2222222222222222222222222222222222222222222222222222222222222222"
+
+	staleOrphanJSON := filepath.Join(workDir, "tasks-"+orphanID+".json")
+	staleOrphanTmp := filepath.Join(workDir, "tasks-"+orphanID+".json.abc123.tmp")
+	staleActiveTmp := filepath.Join(workDir, "tasks-"+activeID+".json.abc123.tmp")
+	freshOrphanJSON := filepath.Join(workDir, "verdict-"+orphanID+".json")
+	freshGenericTmp := filepath.Join(workDir, "inflight.999.tmp")
+
+	for _, p := range []string{staleOrphanJSON, staleOrphanTmp, staleActiveTmp, freshOrphanJSON, freshGenericTmp} {
+		if err := os.WriteFile(p, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-10 * time.Minute)
+	for _, p := range []string{staleOrphanJSON, staleOrphanTmp, staleActiveTmp} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	release := trackActiveVerifyTask(activeID)
+	defer release()
+
+	removed, err := CleanStaleWorkDir(workDir, IsVerifyTaskActive, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("CleanStaleWorkDir periodic: %v", err)
+	}
+	if removed != 2 {
+		t.Fatalf("removed = %d, want 2 (only stale orphan json + stale orphan tmp)", removed)
+	}
+	for _, mustStay := range []string{staleActiveTmp, freshOrphanJSON, freshGenericTmp} {
+		if _, err := os.Stat(mustStay); err != nil {
+			t.Fatalf("expected %s to survive periodic sweep: %v", mustStay, err)
+		}
+	}
+	for _, mustGo := range []string{staleOrphanJSON, staleOrphanTmp} {
+		if _, err := os.Stat(mustGo); !os.IsNotExist(err) {
 			t.Fatalf("expected %s to be deleted: %v", mustGo, err)
 		}
 	}

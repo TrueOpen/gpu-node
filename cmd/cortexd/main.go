@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/modelservice"
 	"github.com/TrueOpen/cortex/internal/observability"
 	"github.com/TrueOpen/cortex/internal/signer"
+	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	"github.com/TrueOpen/cortex/internal/taskfacts"
 	"github.com/TrueOpen/cortex/internal/txclient"
@@ -362,6 +364,7 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	var auditMaterialHolder atomic.Pointer[daemon.AuditMaterialPlane]
 	adminServer := adminapi.NewServer(cfg.Admin.UDSPath, adminapi.New(adminapi.ServiceConfig{
 		ModelRegistry: registry,
 		TreasuryStatus: adminapi.TreasuryStatus{
@@ -374,9 +377,9 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 		},
 		Diagnostics:                dependencies.Diagnostics,
 		DiagnosticsProvider:        func(context.Context) diagnostics.Diagnostics { return runtime.DiagnosticsSnapshot() },
-		EvidenceCleanupPlan:        evidenceCleanupPlanner(cfg, runtime),
-		EvidenceCleanupExecute:     evidenceCleanupExecutor(cfg, runtime),
-		EvidenceCleanupDiagnostics: evidenceCleanupDiagnostics(cfg, runtime),
+		EvidenceCleanupPlan:        evidenceCleanupPlanner(cfg, runtime, &auditMaterialHolder),
+		EvidenceCleanupExecute:     evidenceCleanupExecutor(cfg, runtime, &auditMaterialHolder),
+		EvidenceCleanupDiagnostics: evidenceCleanupDiagnostics(cfg, runtime, &auditMaterialHolder),
 		TaskQueueRequeue:           taskQueueRequeuer(runtime, taskManager),
 		TaskQueueList:              taskQueueLister(runtime, taskManager),
 		TaskSettlement:             taskSettlementSubmitter(runtime),
@@ -455,6 +458,7 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 		_ = server.Shutdown(context.Background())
 		return err
 	}
+	auditMaterialHolder.Store(auditMaterial)
 	runners = append(runners, auditMaterialRunners(auditMaterial)...)
 	v1Verify, err := newV1Verify(cfg, runtime)
 	if err != nil {
@@ -718,7 +722,7 @@ func taskQueueLister(rt *daemon.Runtime, managers ...*daemon.TaskRunner) func(co
 	}
 }
 
-func evidenceCleanupPlanner(cfg config.Config, runtime *daemon.Runtime) func(context.Context) (evidence.CleanupPlan, error) {
+func evidenceCleanupPlanner(cfg config.Config, runtime *daemon.Runtime, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) func(context.Context) (evidence.CleanupPlan, error) {
 	return func(ctx context.Context) (evidence.CleanupPlan, error) {
 		if runtime == nil || runtime.Store == nil {
 			return evidence.CleanupPlan{}, fmt.Errorf("evidence cleanup store is unavailable")
@@ -729,11 +733,11 @@ func evidenceCleanupPlanner(cfg config.Config, runtime *daemon.Runtime) func(con
 			return evidence.CleanupPlan{}, err
 		}
 		height = processedHeight
-		return evidence.PlanCleanup(ctx, newEvidenceCleanupConfig(cfg, runtime, height))
+		return evidence.PlanCleanup(ctx, newEvidenceCleanupConfig(cfg, runtime, height, auditHolder...))
 	}
 }
 
-func evidenceCleanupExecutor(cfg config.Config, runtime *daemon.Runtime) func(context.Context, string) (evidence.CleanupResult, error) {
+func evidenceCleanupExecutor(cfg config.Config, runtime *daemon.Runtime, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) func(context.Context, string) (evidence.CleanupResult, error) {
 	return func(ctx context.Context, digest string) (evidence.CleanupResult, error) {
 		if runtime == nil || runtime.Store == nil {
 			return evidence.CleanupResult{}, fmt.Errorf("evidence cleanup store is unavailable")
@@ -744,13 +748,13 @@ func evidenceCleanupExecutor(cfg config.Config, runtime *daemon.Runtime) func(co
 			return evidence.CleanupResult{}, err
 		}
 		height = processedHeight
-		cfg := newEvidenceCleanupConfig(cfg, runtime, height)
+		cfg := newEvidenceCleanupConfig(cfg, runtime, height, auditHolder...)
 		cfg.ConfirmDigest = digest
 		return evidence.Cleanup(ctx, cfg)
 	}
 }
 
-func evidenceCleanupDiagnostics(cfg config.Config, runtime *daemon.Runtime) func(context.Context) (evidence.CleanupDiagnosticsReport, error) {
+func evidenceCleanupDiagnostics(cfg config.Config, runtime *daemon.Runtime, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) func(context.Context) (evidence.CleanupDiagnosticsReport, error) {
 	return func(ctx context.Context) (evidence.CleanupDiagnosticsReport, error) {
 		if runtime == nil || runtime.Store == nil {
 			return evidence.CleanupDiagnosticsReport{}, fmt.Errorf("evidence cleanup store is unavailable")
@@ -761,7 +765,7 @@ func evidenceCleanupDiagnostics(cfg config.Config, runtime *daemon.Runtime) func
 			return evidence.CleanupDiagnosticsReport{}, err
 		}
 		height = processedHeight
-		return evidence.CleanupDiagnostics(ctx, newEvidenceCleanupConfig(cfg, runtime, height))
+		return evidence.CleanupDiagnostics(ctx, newEvidenceCleanupConfig(cfg, runtime, height, auditHolder...))
 	}
 }
 
@@ -810,7 +814,7 @@ func newEvidenceAutoCleaner(
 		Diffusion:              diffusion,
 		VerifierWorkDirs:       workDirs,
 		VerifierMaterialDirs:   materialDirs,
-		ActiveVerifierTasks:    imgvid.ActiveVerifyTaskIDs,
+		IsVerifierTaskActive:   imgvid.IsVerifyTaskActive,
 		RetentionPolicyVersion: cfg.Artifacts.RetentionPolicyVersion,
 		MinimumRetentionBlocks: cfg.Artifacts.MinimumRetentionBlocks,
 		SweepGracePeriod:       cfg.Artifacts.SweepGracePeriod,
@@ -820,43 +824,108 @@ func newEvidenceAutoCleaner(
 	})
 }
 
-func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height uint64) evidence.CleanupConfig {
+func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height uint64, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) evidence.CleanupConfig {
+	index := &evidence.LayoutStoreIndex{Store: runtime.Store}
+	var auditPlane *daemon.AuditMaterialPlane
+	if len(auditHolder) > 0 && auditHolder[0] != nil {
+		auditPlane = auditHolder[0].Load()
+	}
+	resolveOwner := func(ctx context.Context, taskHash codec.Hash) (codec.Hash, bool, error) {
+		if rec, ok, err := layout.DispatchScopeOwner(ctx, runtime.Store, layout.StoredHash(taskHash)); err != nil {
+			return codec.Hash{}, false, err
+		} else if ok {
+			return codec.Hash(rec.TaskHash), true, nil
+		}
+		entries, err := index.ListEvidence(ctx)
+		if err != nil {
+			return codec.Hash{}, false, err
+		}
+		for _, entry := range entries {
+			if entry.Evidence.Worked == nil || entry.Evidence.Worked.DispatchTicketHash.IsZero() {
+				continue
+			}
+			scope := codec.Hash(layout.DispatchEvidenceScope(layout.StoredHash(entry.TaskHash), entry.Evidence.Worked.DispatchTicketHash))
+			if scope == taskHash {
+				return codec.Hash(entry.TaskHash), true, nil
+			}
+		}
+		return codec.Hash{}, false, nil
+	}
+	hasActiveRows := func(ctx context.Context, ownerHash codec.Hash) (bool, error) {
+		sh := layout.StoredHash(ownerHash)
+		if _, err := layout.GetTaskRecord(ctx, runtime.Store, sh); err == nil {
+			return true, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return true, err
+		}
+		if _, err := layout.GetInferRecord(ctx, runtime.Store, sh); err == nil {
+			return true, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return true, err
+		}
+		if _, err := layout.GetVerifyRecord(ctx, runtime.Store, sh); err == nil {
+			return true, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return true, err
+		}
+		return false, nil
+	}
 	return evidence.CleanupConfig{
-		Root: cfg.Artifacts.Root, Index: &evidence.LayoutStoreIndex{Store: runtime.Store}, CurrentHeight: height,
+		Root: cfg.Artifacts.Root, Index: index, CurrentHeight: height,
 		RetentionPolicyVersion: cfg.Artifacts.RetentionPolicyVersion,
 		MinimumRetentionBlocks: cfg.Artifacts.MinimumRetentionBlocks,
 		SweepGracePeriod:       cfg.Artifacts.SweepGracePeriod,
-		ResolveOwner: func(ctx context.Context, taskHash codec.Hash) (codec.Hash, bool, error) {
-			rec, ok, err := layout.DispatchScopeOwner(ctx, runtime.Store, layout.StoredHash(taskHash))
-			if err != nil || !ok {
-				return codec.Hash{}, false, err
-			}
-			return codec.Hash(rec.TaskHash), true, nil
-		},
+		ResolveOwner:           resolveOwner,
 		TaskStatus: func(ctx context.Context, taskHash codec.Hash) (evidence.TaskCleanupStatus, error) {
-			if rec, ok, err := layout.DispatchScopeOwner(ctx, runtime.Store, layout.StoredHash(taskHash)); err != nil {
+			ownerHash := taskHash
+			if resolved, ok, err := resolveOwner(ctx, taskHash); err != nil {
 				return evidence.TaskCleanupStatus{}, err
 			} else if ok {
 				// A per-ticket evidence scope (S5 Q8) follows its task (S6 Q9).
-				taskHash = codec.Hash(rec.TaskHash)
+				ownerHash = resolved
 			}
-			metadata, err := (&evidence.LayoutStoreIndex{Store: runtime.Store}).Evidence(ctx, taskHash)
+			if active, err := hasActiveRows(ctx, ownerHash); err != nil {
+				return evidence.TaskCleanupStatus{}, err
+			} else if active {
+				return evidence.TaskCleanupStatus{TerminalOrSettled: false, OpenChallenge: true}, nil
+			}
+			metadata, err := index.Evidence(ctx, ownerHash)
+			if errors.Is(err, store.ErrNotFound) && ownerHash != taskHash {
+				metadata, err = index.Evidence(ctx, taskHash)
+				if errors.Is(err, store.ErrNotFound) {
+					return evidence.TaskCleanupStatus{TerminalOrSettled: false, OpenChallenge: true}, nil
+				}
+			}
 			if err != nil {
 				return evidence.TaskCleanupStatus{}, err
+			}
+			if auditPlane != nil && metadata.TaskID != "" {
+				if raw, decErr := hex.DecodeString(strings.TrimPrefix(strings.TrimSpace(metadata.TaskID), "0x")); decErr == nil && len(raw) == 32 {
+					var id [32]byte
+					copy(id[:], raw)
+					if auditPlane.HoldsTask(id) {
+						return evidence.TaskCleanupStatus{TerminalOrSettled: true, OpenChallenge: true}, nil
+					}
+				}
 			}
 			decision, err := daemon.EvaluateAuditMaterialForCleanup(ctx, runtime.Dependencies.Keeper, metadata)
 			if err != nil {
 				return evidence.TaskCleanupStatus{}, err
 			}
 			openChallenge := decision.Needed
-			if reader, ok := runtime.Dependencies.Keeper.(interface {
-				TaskChallengeSummary(context.Context, string, string) (chainclient.TaskChallengeSummarySnapshot, error)
-			}); ok && metadata.SessionID != "" && metadata.TaskID != "" {
-				summary, err := reader.TaskChallengeSummary(ctx, metadata.SessionID, metadata.TaskID)
-				if err != nil {
-					return evidence.TaskCleanupStatus{}, err
+			if decision.Unknown && (metadata.CleanupHeight == 0 || height < metadata.CleanupHeight) {
+				openChallenge = true
+			}
+			if !openChallenge {
+				if reader, ok := runtime.Dependencies.Keeper.(interface {
+					TaskChallengeSummary(context.Context, string, string) (chainclient.TaskChallengeSummarySnapshot, error)
+				}); ok && reader != nil && metadata.SessionID != "" && metadata.TaskID != "" {
+					summary, err := reader.TaskChallengeSummary(ctx, metadata.SessionID, metadata.TaskID)
+					if err != nil {
+						return evidence.TaskCleanupStatus{}, err
+					}
+					openChallenge = summary.OpenChallengeCount > 0
 				}
-				openChallenge = openChallenge || summary.OpenChallengeCount > 0
 			}
 			return evidence.TaskCleanupStatus{
 				TerminalOrSettled: metadata.TerminalOrSettled,

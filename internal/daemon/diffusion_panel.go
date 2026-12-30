@@ -707,9 +707,12 @@ func (s DiffusionPanelStore) Remove(path string) error {
 }
 
 // CleanStaleMaterial removes orphaned input/opening/delivered copies left in
-// Dir after a crash (never touching lora-cache). Files whose task ID is in
-// activeTaskIDs are skipped.
-func (s DiffusionPanelStore) CleanStaleMaterial(activeTaskIDs map[string]bool) (int, error) {
+// Dir after a crash (never touching lora-cache). When minAge > 0 (periodic
+// live sweeps), files newer than minAge are skipped so in-flight atomic writes
+// and newly started verifications are never disturbed; isActive is consulted
+// after os.ReadDir and os.Lstat immediately before unlinking. Startup sweeps
+// before verifier runners start may pass isActive=nil, minAge=0.
+func (s DiffusionPanelStore) CleanStaleMaterial(isActive func(taskID string) bool, minAge time.Duration) (int, error) {
 	dir := strings.TrimSpace(s.Dir)
 	if dir == "" {
 		return 0, nil
@@ -721,6 +724,7 @@ func (s DiffusionPanelStore) CleanStaleMaterial(activeTaskIDs map[string]bool) (
 	if err != nil {
 		return 0, err
 	}
+	now := time.Now()
 	removed := 0
 	var errs []error
 	for _, entry := range entries {
@@ -731,25 +735,52 @@ func (s DiffusionPanelStore) CleanStaleMaterial(activeTaskIDs map[string]bool) (
 		var id string
 		switch {
 		case strings.HasSuffix(name, ".input.bin"):
-			id = strings.TrimSuffix(name, ".input.bin")
+			cand := strings.TrimSuffix(name, ".input.bin")
+			if validPanelTaskID(cand) != nil {
+				continue
+			}
+			id = strings.ToLower(cand)
 		case strings.HasSuffix(name, ".ivo"):
-			id = strings.TrimSuffix(name, ".ivo")
+			cand := strings.TrimSuffix(name, ".ivo")
+			if validPanelTaskID(cand) != nil {
+				continue
+			}
+			id = strings.ToLower(cand)
 		case strings.HasSuffix(name, ".bin"):
-			id = strings.TrimSuffix(name, ".bin")
+			cand := strings.TrimSuffix(name, ".bin")
+			if validPanelTaskID(cand) != nil {
+				continue
+			}
+			id = strings.ToLower(cand)
 		case strings.HasSuffix(name, ".tmp"):
-			id = ""
+			if dot := strings.IndexByte(name, '.'); dot == imgvid.RequestIDSize {
+				cand := name[:dot]
+				if validPanelTaskID(cand) == nil {
+					id = strings.ToLower(cand)
+				}
+			}
 		default:
 			continue
 		}
-		if id != "" {
-			if validPanelTaskID(id) != nil {
-				continue
-			}
-			if activeTaskIDs[strings.ToLower(id)] {
-				continue
-			}
+		path := filepath.Join(dir, name)
+		info, lErr := os.Lstat(path)
+		if errors.Is(lErr, os.ErrNotExist) {
+			continue
 		}
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if lErr != nil {
+			errs = append(errs, lErr)
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			continue
+		}
+		if minAge > 0 && now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		if id != "" && isActive != nil && isActive(id) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 			continue
 		}
