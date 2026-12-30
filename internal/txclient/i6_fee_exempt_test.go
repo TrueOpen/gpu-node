@@ -11,13 +11,13 @@ import (
 // I6 (product decision 2026-12-15): the V1 protocol kinds of a Worker and a Verifier.
 func TestI6ProtocolFeeExemptKinds(t *testing.T) {
 	for _, kind := range []Kind{MsgSubmitSignedMaterialReceipt, MsgSubmitInferReceipt, MsgSubmitVerifyCommit,
-		MsgSubmitVerifyResult, MsgSubmitReferenceVerdict, MsgReportDataUnavailable, MsgRequestAdmissionCheck, MsgClaimDispatchCompensation, MsgBatchConfirmModelSupport,
+		MsgSubmitVerifyResult, MsgSubmitReferenceVerdict, MsgReportDataUnavailable, MsgRequestAdmissionCheck, MsgClaimDispatchCompensation, MsgBatchConfirmModelSupport, MsgWithdrawModelSupport,
 		MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable} {
 		if !ProtocolFeeExempt(kind) {
 			t.Fatalf("%s is not exempt", kind)
 		}
 	}
-	for _, kind := range []Kind{MsgDeclareModelSupport, MsgWithdrawModelSupport,
+	for _, kind := range []Kind{MsgDeclareModelSupport,
 		MsgSettleTask, MsgSweepDeadline, MsgSubmitAnchorOpening, MsgSwitchServiceRoleLock, MsgSetVerifierCapacity,
 		MsgDeclareOperatorEnvClass} {
 		if ProtocolFeeExempt(kind) {
@@ -136,9 +136,9 @@ func TestI6ConfiguredGasAboveTheExemptBoundIsNotPaidFor(t *testing.T) {
 	}
 }
 
-// The renewal of model support goes without a fee. A chain that does not know that yet refuses it
-// for its fee: the node then pays, and one that cannot is told so after that one try.
-func TestRenewalOnAChainWithAndWithoutTheExemption(t *testing.T) {
+// What a node keeps its own standing with goes without a fee. A chain that does not know that yet
+// refuses it for its fee: the node then pays, and one that cannot is told so after that one try.
+func TestNodeUpkeepOnAChainWithAndWithoutTheExemption(t *testing.T) {
 	noFee := BroadcastResult{Code: CodeInsufficientFee, Log: "insufficient fees; got:  required: 1500uusdc: insufficient fee"}
 	noFunds := BroadcastResult{Code: CodeInsufficientFunds, Log: "spendable balance 0uusdc is smaller than 1075uusdc: insufficient funds"}
 	ok := BroadcastResult{Code: CodeOK, TxHash: "0xrenewed"}
@@ -151,24 +151,26 @@ func TestRenewalOnAChainWithAndWithoutTheExemption(t *testing.T) {
 		"not exempt, with money":    {[]BroadcastResult{noFee, ok}, false, true},
 		"not exempt, without money": {[]BroadcastResult{noFee, noFunds}, true, true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			signer := &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}
-			rpc := &pricedRPC{simulatingRPC: &simulatingRPC{scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
-				results: tc.results}, used: 150_000}, price: big.NewRat(1, 200), known: true}
-			b := NewBroadcaster(BroadcasterConfig{ChainID: "trueopen-devnet-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000,
-				FeeDenom: "uusdc", GasLimit: 400_000, FundsWait: time.Hour, Signer: signer, RPC: rpc, Confirmer: confirmAlways()})
-			req := feeRequest(t, MsgBatchConfirmModelSupport, 1_000_000)
-			req.CallerRetries = true
-			obs, err := b.Submit(context.Background(), req)
-			if err != nil || obs.Rejected != tc.refused || obs.FeeRefused() != tc.refused || len(rpc.broadcasts) != len(tc.results) {
-				t.Fatalf("Submit = %+v, %v after %d broadcasts, want %d", obs, err, len(rpc.broadcasts), len(tc.results))
-			}
-			if tc.refused && !strings.Contains(obs.RejectReason, "insufficient funds") {
-				t.Fatalf("reason = %q", obs.RejectReason)
-			}
-			if last := signer.requests[len(signer.requests)-1]; (last.Fee.Amount > 0) != tc.paid {
-				t.Fatalf("last fee %d, want paid = %v", last.Fee.Amount, tc.paid)
-			}
-		})
+		for _, kind := range []Kind{MsgBatchConfirmModelSupport, MsgWithdrawModelSupport} {
+			t.Run(name+string(kind), func(t *testing.T) {
+				signer := &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}
+				rpc := &pricedRPC{simulatingRPC: &simulatingRPC{scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
+					results: tc.results}, used: 150_000}, price: big.NewRat(1, 200), known: true}
+				b := NewBroadcaster(BroadcasterConfig{ChainID: "trueopen-devnet-1", GasPayer: "cortex1operator", MaxFeeAmount: 1_000_000,
+					FeeDenom: "uusdc", GasLimit: 400_000, FundsWait: time.Hour, Signer: signer, RPC: rpc, Confirmer: confirmAlways()})
+				req := feeRequest(t, kind, 1_000_000)
+				req.CallerRetries = true
+				obs, err := b.Submit(context.Background(), req)
+				if err != nil || obs.Rejected != tc.refused || obs.FeeRefused() != tc.refused || len(rpc.broadcasts) != len(tc.results) {
+					t.Fatalf("Submit = %+v, %v after %d broadcasts, want %d", obs, err, len(rpc.broadcasts), len(tc.results))
+				}
+				if tc.refused && !strings.Contains(obs.RejectReason, "insufficient funds") {
+					t.Fatalf("reason = %q", obs.RejectReason)
+				}
+				if last := signer.requests[len(signer.requests)-1]; (last.Fee.Amount > 0) != tc.paid {
+					t.Fatalf("last fee %d, want paid = %v", last.Fee.Amount, tc.paid)
+				}
+			})
+		}
 	}
 }

@@ -20,6 +20,8 @@ var protocolFeeExemptKinds = map[Kind]bool{
 	MsgClaimDispatchCompensation:   true,
 	// The node's own renewal, once in an epoch.
 	MsgBatchConfirmModelSupport: true,
+	// While the model is still declared.
+	MsgWithdrawModelSupport: true,
 	// Free only on a chain whose transaction policy is on, within the node's challenge allowance.
 	MsgChallengeDispatchOmission:       true,
 	MsgChallengeDispatchDraw:           true,

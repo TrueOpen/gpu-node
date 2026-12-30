@@ -939,7 +939,7 @@ func V1WithdrawSupport(rt *Runtime, operator string) func(ctx context.Context, m
 			return err
 		}
 		obs, err := tx.Submit(ctx, txclient.Request{TaskID: "model-support-withdraw:" + operator + ":" + modelID, Kind: txclient.MsgWithdrawModelSupport,
-			Payload: payload, FeeCap: rt.TxFeeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_SUPPORT_WITHDRAW_V1", []byte(operator), model)})
+			Payload: payload, FeeCap: rt.TxFeeCap(), MaterialDigest: codec.HashWithDomain("TRUEOPEN_V1_SUPPORT_WITHDRAW_V1", []byte(operator), model), CallerRetries: true})
 		if err != nil {
 			return err
 		}

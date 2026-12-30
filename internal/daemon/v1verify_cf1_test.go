@@ -80,7 +80,7 @@ func TestV1WithdrawSupportSendsTheCF1Message(t *testing.T) {
 	if err := V1WithdrawSupport(rt, op)(context.Background(), model); err != nil {
 		t.Fatal(err)
 	}
-	if len(capture.reqs) != 1 || capture.reqs[0].Kind != txclient.MsgWithdrawModelSupport || capture.reqs[0].FeeCap.Amount != 1000 {
+	if len(capture.reqs) != 1 || capture.reqs[0].Kind != txclient.MsgWithdrawModelSupport || capture.reqs[0].FeeCap.Amount != 1000 || !capture.reqs[0].CallerRetries {
 		t.Fatalf("requests %+v", capture.reqs)
 	}
 	var msg hubv1.MsgWithdrawModelSupport
