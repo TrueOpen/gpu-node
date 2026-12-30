@@ -325,6 +325,8 @@ type Entry struct {
 	StrengthMilli         uint64   `json:"strength_milli,omitempty"`
 	MaxSteps              uint64   `json:"max_steps,omitempty"`
 	DefaultNegativePrompt string   `json:"default_negative_prompt,omitempty"`
+	// MaxStageBundleBytes is the registered limit on an image order's input, delivered file and opening together; 0: none.
+	MaxStageBundleBytes uint64 `json:"max_stage_bundle_bytes,omitempty"`
 	N                     int      `json:"n,omitempty"`
 	Profile          string   `json:"profile,omitempty"`
 	CFGRule          string `json:"cfg_rule,omitempty"`

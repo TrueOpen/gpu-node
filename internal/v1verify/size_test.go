@@ -35,7 +35,41 @@ func sizedComputer(max uint64, asked *int) StepComputer {
 		}}
 }
 
-// A file above the model's limit is a REJECT without asking the checker; one at the limit is checked.
+// The registered limit on an image task's files together: 72 MiB, with every file within its own limit.
+func TestStepComputerKeepsTheRegisteredBundleLimit(t *testing.T) {
+	const image, video = sharedv1.TaskType_TASK_TYPE_IMAGE_GENERATION, sharedv1.TaskType_TASK_TYPE_VIDEO_GENERATION
+	entry := imgvid.Entry{MaxStageBundleBytes: 72 << 20}
+	for _, c := range []struct {
+		name                      string
+		task                      sharedv1.TaskType
+		input, opening, delivered int
+		reject                    bool
+	}{
+		{"73 MiB together", image, 1 << 20, 40 << 20, 32 << 20, true},
+		{"at the limit", image, 1 << 20, 40 << 20, 31 << 20, false},
+		{"one byte above the limit", image, 1<<20 + 1, 40 << 20, 31 << 20, true},
+		{"the largest registered image", image, 1 << 20, 15466508, 7080039, false},
+		{"a video has no such limit", video, 1 << 20, 40 << 20, 32 << 20, false},
+	} {
+		asked := 0
+		in := stepInput(t, addr(t, 0xA1), c.task)
+		in.Bundle.Files[0].Data, in.Bundle.Files[1].Data, in.Bundle.Files[2].Data = make([]byte, c.input), make([]byte, c.delivered), make([]byte, c.opening)
+		step := sizedComputer(48<<20, &asked)
+		step.AboveBundleLimit = func(registration string, sizes ...int) bool {
+			return registration != "" && entry.AboveBundleLimit(imgvid.ImageGeneration, sizes...)
+		}
+		s, err := step.Compute(context.Background(), in)
+		want, calls := []uint32{StepSlotPass, StepSlotPass}, 1
+		if c.reject {
+			want, calls = []uint32{StepSlotReject, StepSlotReject}, 0
+		}
+		if err != nil || !slices.Equal(s.PrimaryMetrics, want) || asked != calls || s.Forged {
+			t.Errorf("%s: %+v, checker asked %d times, %v", c.name, s, asked, err)
+		}
+	}
+}
+
+// A file above the model's limit is a REJECT; one at the limit is checked.
 func TestStepComputerRejectsAFileAboveTheLimit(t *testing.T) {
 	const image, video, speech = sharedv1.TaskType_TASK_TYPE_IMAGE_GENERATION, sharedv1.TaskType_TASK_TYPE_VIDEO_GENERATION, sharedv1.TaskType_TASK_TYPE_SPEECH_GENERATION
 	for _, c := range []struct {
@@ -85,8 +119,7 @@ func sizeFixture(t *testing.T, size uint64, committed bool, profiles ProfileRead
 	return f, asked
 }
 
-// The size the Worker committed to is above the model's limit: rejected, and nothing is downloaded or
-// reported against a Task Builder.
+// A committed size above the model's limit is a REJECT.
 func TestCommittedSizeAboveTheLimitIsRejected(t *testing.T) {
 	const limit = 2<<20 + 64<<20 + 64<<20 + 16<<20
 	for _, size := range []uint64{limit + 1, 2 << 30, 1 << 40} {
@@ -108,8 +141,7 @@ func TestCommittedSizeAboveTheLimitIsRejected(t *testing.T) {
 	}
 }
 
-// Without the Worker's commitment the size is a Task Builder's word, and without the profile there is no
-// limit: neither is held against the Worker.
+// The size limit needs the Worker's commitment and the profile.
 func TestSizeIsNotJudgedWithoutTheCommitmentOrTheProfile(t *testing.T) {
 	f, _ := sizeFixture(t, 1<<40, false, sizedProfiles{max: 1 << 20})
 	_ = f.engine.Step(context.Background(), f.taskHex)

@@ -10,8 +10,7 @@ import (
 	sharedv1 "github.com/TrueOpen/cortex/proto/shared/v1"
 )
 
-// Size limits of a step-sampled task's material. A Worker of this program stays well below them: it
-// builds no opening above the profile's max_encoded_size_bytes, and no bundle above 256 MiB.
+// Size limits of a step-sampled task's material.
 const (
 	// openingSizeMargin is applied to the profile's max_encoded_size_bytes.
 	openingSizeMargin = 2
@@ -21,8 +20,7 @@ const (
 	materialOverheadBytes = 16 << 20
 )
 
-// maxDeliveredBytes is the most a delivered file of the task type may hold. It is far above what the
-// registered sizes and lengths come to.
+// maxDeliveredBytes is the most a delivered file of the task type may hold.
 func maxDeliveredBytes(t sharedv1.TaskType) uint64 {
 	if t == sharedv1.TaskType_TASK_TYPE_VIDEO_GENERATION {
 		return 128 << 20

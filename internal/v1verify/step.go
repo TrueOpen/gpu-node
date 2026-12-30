@@ -91,6 +91,9 @@ type StepComputer struct {
 	// so a speech task is refused without it (no V1 speech before the chain
 	// serves W).
 	WorkUnits func(ctx context.Context, taskID [32]byte) (uint64, error)
+	// AboveBundleLimit reports whether an image task's files are together above the limit its
+	// registration names; nil applies none.
+	AboveBundleLimit func(registrationHash string, sizes ...int) bool
 }
 
 // StepPositions draws the task's raw positions (shared wire code,
@@ -221,8 +224,9 @@ func (c StepComputer) Compute(ctx context.Context, in ComputeInput) (Sample, err
 	if err != nil {
 		return Sample{}, err
 	}
-	if limit := maxOpeningBytes(profile); limit != 0 && uint64(len(opening)) > limit || uint64(len(delivered)) > maxDeliveredBytes(f.TaskType) {
-		// The checker takes no file of this size, so it could not judge it.
+	if limit := maxOpeningBytes(profile); limit != 0 && uint64(len(opening)) > limit || uint64(len(delivered)) > maxDeliveredBytes(f.TaskType) ||
+		f.TaskType == sharedv1.TaskType_TASK_TYPE_IMAGE_GENERATION && c.AboveBundleLimit != nil && c.AboveBundleLimit(registration, len(input), len(delivered), len(opening)) {
+		// Above the size limits of the model.
 		return rejectedSteps(in, work)
 	}
 	task := imgvid.PanelTask{TaskID: hex.EncodeToString(in.TaskID[:]), RegistrationHash: registration, WorkUnits: work,
