@@ -204,6 +204,9 @@ type PreviousServiceKeySnapshot struct {
 	// RetiredHeight is the strict proof cutoff: material bound to this height
 	// or later is not provable by the previous key.
 	RetiredHeight uint64 `json:"retired_height"`
+	// Revoked is how the key ended: true when it was revoked, false when an
+	// ordinary rotation retired it or the chain does not have the field.
+	Revoked bool `json:"revoked,omitempty"`
 }
 
 type ModelSnapshot struct {

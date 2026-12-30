@@ -52,6 +52,8 @@ type ServiceKey struct {
 	Previous              []byte
 	PreviousNonce         uint64
 	PreviousRetiredHeight uint64
+	// PreviousRevoked is how the previous key ended, as the chain records it.
+	PreviousRevoked bool
 }
 
 // Chain is the read-only chain view the Worker side needs.
@@ -934,7 +936,7 @@ func (s *Service) verifyBuilderSignature(ctx context.Context, r *taskv1.SignedMa
 	switch nonce := r.GetServiceAuthorizationNonce(); {
 	case nonce != 0 && nonce == key.CurrentNonce && key.CurrentActive:
 		pub = key.Current
-	case nonce != 0 && nonce == key.PreviousNonce && key.PreviousRetiredHeight != 0 && r.GetReceivedHeightHint() < key.PreviousRetiredHeight:
+	case nonce != 0 && nonce == key.PreviousNonce && key.PreviousRetiredHeight != 0 && !key.PreviousRevoked && r.GetReceivedHeightHint() < key.PreviousRetiredHeight:
 		pub = key.Previous
 	default:
 		return fmt.Errorf("no ACTIVE or retained Builder key matches nonce %d", nonce)

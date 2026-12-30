@@ -75,7 +75,15 @@ func TestCommittedCurrentServiceKeyExposesPreviousGenerationAndRevokeCutoff(t *t
 		{name: "previous", edit: func(v *hubv1.CurrentServiceKeyViewV1) {
 			v.PreviousServicePubkey, v.PreviousServiceAuthorizationNonce, v.PreviousRetiredHeight = previous, u64(2), u64(1_000)
 		}, check: func(t *testing.T, s ServiceKeySnapshot) {
-			if !s.HasPrevious || s.Previous.ServicePubkey != hex.EncodeToString(previous) || s.Previous.AuthorizationNonce != 2 || s.Previous.RetiredHeight != 1_000 {
+			if !s.HasPrevious || s.Previous.ServicePubkey != hex.EncodeToString(previous) || s.Previous.AuthorizationNonce != 2 || s.Previous.RetiredHeight != 1_000 || s.Previous.Revoked {
+				t.Fatalf("previous = %+v", s.Previous)
+			}
+		}},
+		{name: "previous revoked", edit: func(v *hubv1.CurrentServiceKeyViewV1) {
+			v.PreviousServicePubkey, v.PreviousServiceAuthorizationNonce, v.PreviousRetiredHeight = previous, u64(2), u64(1_000)
+			v.PreviousKeyRevoked = true
+		}, check: func(t *testing.T, s ServiceKeySnapshot) {
+			if !s.HasPrevious || !s.Previous.Revoked {
 				t.Fatalf("previous = %+v", s.Previous)
 			}
 		}},
