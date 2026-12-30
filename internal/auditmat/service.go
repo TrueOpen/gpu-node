@@ -120,8 +120,8 @@ type Builders interface {
 // Rescuer broadcasts MsgSubmitSignedMaterialReceipt and, for a material this
 // Worker commits to, MsgRegisterAuditMaterial.
 type Rescuer interface {
-	SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt) error
-	RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial) error
+	SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt, until uint64) error
+	RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial, until uint64) error
 }
 
 // Config configures the Worker side.
@@ -218,6 +218,12 @@ type taskState struct {
 	windowDue, windowSeen uint64
 	registerNext          time.Time
 	registerFailures      int
+	// rescueNext spaces the receipts of a committed bundle the chain refuses.
+	rescueNext time.Time
+	// receiptSeen is the height at which the receipt for receiptFP was first seen
+	// in the window ending at receiptDue.
+	receiptFP               [32]byte
+	receiptDue, receiptSeen uint64
 }
 
 // New builds a Service.
@@ -389,11 +395,12 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 		st.drawSaved = d
 	}
 	m := view.GetMaterial()
+	committed := byWorker(view)
 	await, reupload := awaiting(m)
 	if !await {
 		// LOCKED: the Verifiers work; keep the key for FetchAuditKey and offer
 		// the envelope to the task's other Task Builders.
-		if byWorker(view) && m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+		if committed && m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
 			return s.offerCommitted(ctx, st, task, m), nil
 		}
 		return s.offerCopies(ctx, st, task, m), nil
@@ -403,8 +410,8 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	// rescued on chain when the window is about to close.
 	if held, fp, ok, err := s.heldReceipt(task.TaskID, m, reupload); err != nil {
 		return StatusPending, err
-	} else if ok && byWorker(view) {
-		return StatusPending, s.driveCommitted(ctx, st, task, m, head, held, fp)
+	} else if ok && committed {
+		return StatusPending, s.driveCommitted(ctx, st, task, view, head, held, fp)
 	} else if ok {
 		return StatusPending, s.maybeRescue(ctx, st, task, m, head, held, fp)
 	}
@@ -412,19 +419,19 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	if s.unsupported(st) {
 		return StatusIdle, nil
 	}
-	alone := byWorker(view) && s.actAlone(st, m, head)
-	if byWorker(view) && !alone && s.cfg.Keys.Unopened(task.TaskID, phaseKey) {
+	alone := committed && s.actAlone(st, m, head)
+	if committed && !alone && s.cfg.Keys.Unopened(task.TaskID, phaseKey) {
 		// A Task Builder may still lock the bundle committed to before the
 		// reboot: another one is built only when none did.
 		return StatusPending, nil
 	}
 	if alone {
 		// The uploads go on as well: a Task Builder may still take the bundle.
-		if err := s.register(ctx, st, task, phaseKey); err != nil {
+		if err := s.register(ctx, st, task, m, head, phaseKey); err != nil {
 			s.cfg.Log.Error("audit material not registered", "task", fmt.Sprintf("%x", task.TaskID), "due_height", m.GetDueHeight(), "error", err)
 		}
 	}
-	s.startUpload(ctx, st, task, m, reupload, phaseKey, byWorker(view))
+	s.startUpload(ctx, st, task, m, reupload, phaseKey, committed)
 	return StatusPending, nil
 }
 
@@ -527,7 +534,11 @@ func (s *Service) rescue(ctx context.Context, st *taskState, task TaskRef, m *ta
 		return nil
 	}
 	msg := &taskv1.MsgSubmitSignedMaterialReceipt{Receipt: proto.Clone(r).(*taskv1.SignedMaterialReceiptV1), SubmitterAddress: s.cfg.WorkerServiceAddress}
-	if err := s.rescuer.SubmitSignedMaterialReceipt(ctx, task.TaskID, msg); err != nil {
+	if err := s.rescuer.SubmitSignedMaterialReceipt(ctx, task.TaskID, msg, submitUntil(m, head)); err != nil {
+		if s.lockedMeanwhile(ctx, task, refOfReceipt(r, fp)) {
+			st.rescued[fp] = true
+			return nil
+		}
 		return fmt.Errorf("auditmat: self-rescue of task %x: %w", task.TaskID, err)
 	}
 	st.rescued[fp] = true
@@ -712,8 +723,13 @@ func (e *errBuilder) Unwrap() error { return e.err }
 // until one signs a receipt this node accepts. A Task Builder that says the
 // bundle fails a check is only one voice (it may lie, or its storage may have
 // changed the bytes): the next one is asked, and it goes last from then on. The
-// error is errAllRefused when every one of them said so.
+// error is errAllRefused when every one of them said so, and errAllBusy when none had
+// room; that is asked before the bundle, which can be large, is read.
 func (s *Service) upload(ctx, life context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, reupload bool, phaseKey string, commit bool) error {
+	builders, listErr := s.builderOrder(ctx, task)
+	if s.allBusy(builders) {
+		return errAllBusy
+	}
 	fp, key, envelope, err := s.material(ctx, st, task, phaseKey, commit)
 	if err != nil {
 		return err
@@ -723,9 +739,8 @@ func (s *Service) upload(ctx, life context.Context, st *taskState, task TaskRef,
 	if err != nil {
 		return err
 	}
-	builders, err := s.builderOrder(ctx, task)
-	if err != nil {
-		return err
+	if listErr != nil {
+		return listErr // the bundle is kept all the same: its sources may go
 	}
 	last := s.askLast(st, builders)
 	if reupload {
@@ -745,7 +760,7 @@ func (s *Service) upload(ctx, life context.Context, st *taskState, task TaskRef,
 		return 1
 	})
 	var errs []error
-	refused := 0
+	refused, busy := 0, 0
 	for i, builder := range builders {
 		var err error
 		if commit {
@@ -770,6 +785,9 @@ func (s *Service) upload(ctx, life context.Context, st *taskState, task TaskRef,
 			return err // a local failure: another Builder cannot help
 		}
 		errs = append(errs, err)
+		if errors.Is(err, errBuilderBusy) {
+			busy++
+		}
 		if be.refused {
 			refused++
 			s.mu.Lock()
@@ -781,6 +799,9 @@ func (s *Service) upload(ctx, life context.Context, st *taskState, task TaskRef,
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	if busy == len(builders) {
+		return errAllBusy
 	}
 	if refused == len(builders) {
 		errs = append([]error{errAllRefused}, errs...)

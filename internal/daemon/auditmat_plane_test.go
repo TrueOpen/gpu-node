@@ -327,3 +327,55 @@ func TestReconcilerHandsAuditMaterialEventsToTheObserver(t *testing.T) {
 		t.Fatal("task id from the attributes")
 	}
 }
+
+// stuckKeeper never answers for one task until it is let go.
+type stuckKeeper struct {
+	*planeKeeper
+	stuck [32]byte
+	let   chan struct{}
+}
+
+func (k *stuckKeeper) V1AuditMaterial(ctx context.Context, id []byte) (*taskv1.V1AuditMaterialViewV1, error) {
+	if [32]byte(id) == k.stuck {
+		<-k.let
+	}
+	return k.planeKeeper.V1AuditMaterial(ctx, id)
+}
+
+// A task that does not come back holds up neither the tasks sampled after it nor
+// itself later: it is advanced once at a time, and again once it is back.
+func TestStuckAuditMaterialTaskDoesNotHoldUpTheOthers(t *testing.T) {
+	keeper := &stuckKeeper{planeKeeper: &planeKeeper{height: 100, views: map[[32]byte]*taskv1.V1AuditMaterialViewV1{}}, stuck: [32]byte{0xc1}, let: make(chan struct{})}
+	p := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{Keeper: keeper, PollEvery: 20 * time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = p.Run(ctx) }()
+	let := sync.OnceFunc(func() { close(keeper.let) })
+	defer func() { let(); cancel(); <-done }()
+	sample := func(id [32]byte) {
+		keeper.mu.Lock()
+		keeper.views[id] = lockedView(id, "trueopen1worker")
+		keeper.mu.Unlock()
+		_ = p.ObserveEvent(ctx, auditEvent(eventTaskSampledForAudit, id, "trueopen1worker", 95))
+	}
+	reads := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); keeper.readCount() < n; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%d tasks read, want %d", keeper.readCount(), n)
+			}
+		}
+	}
+	sample(keeper.stuck)
+	time.Sleep(50 * time.Millisecond)
+	sample([32]byte{0xc2})
+	reads(1)
+	sample([32]byte{0xc3})
+	reads(2)
+	let()
+	reads(3)
+	time.Sleep(100 * time.Millisecond)
+	if n := keeper.readCount(); n != 3 {
+		t.Fatalf("%d reads: the stuck task was advanced more than once at a time", n)
+	}
+}

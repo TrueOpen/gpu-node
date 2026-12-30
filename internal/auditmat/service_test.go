@@ -2,6 +2,7 @@ package auditmat
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -115,9 +116,27 @@ type fakeRescuer struct {
 	// registered records the Worker's own registrations; refuse fails them.
 	registered []*taskv1.MsgRegisterAuditMaterial
 	refuse     error
+	// refuseReceipts fails the receipts alone.
+	refuseReceipts error
+	// before runs ahead of every transaction; attempts counts them.
+	before   func()
+	attempts int
+	until    uint64 // of the last one
 }
 
-func (r *fakeRescuer) RegisterAuditMaterial(_ context.Context, _ [32]byte, m *taskv1.MsgRegisterAuditMaterial) error {
+func (r *fakeRescuer) attempt(until uint64) {
+	r.mu.Lock()
+	r.attempts++
+	r.until = until
+	before := r.before
+	r.mu.Unlock()
+	if before != nil {
+		before()
+	}
+}
+
+func (r *fakeRescuer) RegisterAuditMaterial(_ context.Context, _ [32]byte, m *taskv1.MsgRegisterAuditMaterial, until uint64) error {
+	r.attempt(until)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.refuse == nil {
@@ -126,9 +145,13 @@ func (r *fakeRescuer) RegisterAuditMaterial(_ context.Context, _ [32]byte, m *ta
 	return r.refuse
 }
 
-func (r *fakeRescuer) SubmitSignedMaterialReceipt(_ context.Context, _ [32]byte, m *taskv1.MsgSubmitSignedMaterialReceipt) error {
+func (r *fakeRescuer) SubmitSignedMaterialReceipt(_ context.Context, _ [32]byte, m *taskv1.MsgSubmitSignedMaterialReceipt, until uint64) error {
+	r.attempt(until)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := cmp.Or(r.refuse, r.refuseReceipts); err != nil {
+		return err
+	}
 	r.sent = append(r.sent, m)
 	return nil
 }
@@ -405,6 +428,7 @@ func newFixtureWithLimits(t *testing.T, limits Limits) *fixture {
 	chain.views[task] = &taskv1.V1AuditMaterialViewV1{
 		TaskId: task[:], AuditKnown: true, Sampled: true, DrawHeight: 90, Worker: worker, MaterialKnown: true,
 		Material: &taskv1.MaterialLockState{TaskId: task[:], Worker: worker, Phase: taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD, DueHeight: 315},
+		Panel:    &taskv1.V1PanelAssignmentState{},
 	}
 	content := bundleFiles()
 	facts := func(id [32]byte) auditmaterial.Facts {

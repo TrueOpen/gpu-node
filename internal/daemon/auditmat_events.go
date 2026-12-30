@@ -280,6 +280,7 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	defer pollTicker.Stop()
 	defer reconcileTicker.Stop()
 	defer p.svc.Wait()
+	defer p.drives.Wait()
 	followed := make(chan struct{})
 	go func() {
 		defer close(followed)
@@ -300,27 +301,82 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	}
 }
 
-// auditDriveParallel bounds the tasks advanced at once: each has a deadline of
-// its own on chain, so a slow one must not hold up the rest.
-const auditDriveParallel = 8
+const (
+	// auditDriveParallel bounds the tasks advanced at once: each has a deadline
+	// of its own on chain, so a slow one must not hold up the rest.
+	auditDriveParallel = 32
+	// auditDriveWait is how long one round waits for its tasks; one that takes
+	// longer goes on beside the next rounds, which leave it out.
+	auditDriveWait = time.Second
+)
 
-// drive advances every watched task that has work, and returns once each was.
+// drive advances every watched task that has work, and returns once each was or
+// auditDriveWait is over. Tasks that find no free place wait for the next round.
 func (p *AuditMaterialPlane) drive(ctx context.Context) {
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, auditDriveParallel)
-	for _, task := range p.watch.active() {
-		slots <- struct{}{}
+	timer := time.NewTimer(auditDriveWait)
+	defer timer.Stop()
+	tasks := p.watch.active()
+	ended := make(chan struct{}, len(tasks))
+	running := 0
+	wait := func() bool {
+		select {
+		case <-ended:
+			running--
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	for _, task := range tasks {
 		if ctx.Err() != nil {
 			break
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			p.driveOne(ctx, task)
-		}()
+		for {
+			started, full := p.claim(task.TaskID)
+			if started {
+				running++
+				p.drives.Add(1)
+				go func() {
+					defer p.drives.Done()
+					defer func() { ended <- struct{}{} }()
+					defer p.release(task.TaskID)
+					p.driveOne(ctx, task)
+				}()
+			} else if full {
+				if !wait() {
+					return
+				}
+				continue
+			}
+			break
+		}
 	}
-	wg.Wait()
+	for running > 0 && wait() {
+	}
+}
+
+// claim takes a place for advancing the task. started is false when it is being
+// advanced already, or, with full, when every place is taken.
+func (p *AuditMaterialPlane) claim(id [32]byte) (started, full bool) {
+	p.drivingMu.Lock()
+	defer p.drivingMu.Unlock()
+	if p.driving[id] {
+		return false, false
+	}
+	if len(p.driving) >= auditDriveParallel {
+		return false, true
+	}
+	if p.driving == nil {
+		p.driving = map[[32]byte]bool{}
+	}
+	p.driving[id] = true
+	return true, false
+}
+
+func (p *AuditMaterialPlane) release(id [32]byte) {
+	p.drivingMu.Lock()
+	defer p.drivingMu.Unlock()
+	delete(p.driving, id)
 }
 
 func (p *AuditMaterialPlane) driveOne(ctx context.Context, task auditmat.TaskRef) {
@@ -356,8 +412,12 @@ func (p *AuditMaterialPlane) reconcile(ctx context.Context) {
 		if p.watch.add(id, "") {
 			continue
 		}
+		if started, _ := p.claim(id); !started {
+			continue // being advanced, or every place is taken: on the next pass
+		}
 		status := p.advance(ctx, auditmat.TaskRef{TaskID: id})
 		p.svc.Forget(id)
+		p.release(id)
 		if status == auditmat.StatusDone && p.cfg.Diffusion != nil {
 			p.cfg.Diffusion.OnV1AuditMaterialDone(ctx, hex.EncodeToString(id[:]))
 		}

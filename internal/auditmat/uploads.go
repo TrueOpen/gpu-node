@@ -32,7 +32,11 @@ const (
 	confirmBytesPerSecond = 8 << 20
 )
 
-var errBuilderBusy = errors.New("this node's uploads to it are all in use")
+var (
+	errBuilderBusy = errors.New("this node's uploads to it are all in use")
+	// errAllBusy: so for every Task Builder of the task, and none of them was asked.
+	errAllBusy = errors.New("this node's uploads to every selected Task Builder are all in use")
+)
 
 func putTimeout(size int) time.Duration {
 	return transferBase + time.Duration(size/putBytesPerSecond)*time.Second
@@ -81,6 +85,7 @@ func (s *Service) startUpload(ctx context.Context, st *taskState, task TaskRef, 
 // uploaded records and logs the outcome of an upload.
 func (s *Service) uploaded(ctx context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, err error) {
 	s.mu.Lock()
+	waited := errors.Is(st.uploadErr, errAllBusy)
 	st.uploading, st.uploadErr = false, err
 	ended := st.ended
 	switch {
@@ -88,6 +93,9 @@ func (s *Service) uploaded(ctx context.Context, st *taskState, task TaskRef, m *
 		st.unsupported = true
 	case errors.Is(err, errAllRefused):
 		st.refusals++
+	case errors.Is(err, errAllBusy):
+		// Nothing was asked of anyone: the next poll tries again.
+		st.lastAttempt = time.Time{}
 	}
 	rounds := st.refusals
 	s.mu.Unlock()
@@ -107,6 +115,10 @@ func (s *Service) uploaded(ctx context.Context, st *taskState, task TaskRef, m *
 	case errors.Is(err, errAllRefused):
 		s.cfg.Log.Error("every selected Task Builder refused the audit material as invalid; trying them again while the chain awaits it",
 			"task", id, "rounds", rounds, "due_height", m.GetDueHeight(), "error", err)
+	case errors.Is(err, errAllBusy):
+		if !waited { // once, not on every poll
+			s.cfg.Log.Info("audit material waits for this node's other uploads", "task", id, "due_height", m.GetDueHeight())
+		}
 	default:
 		s.cfg.Log.Warn("audit material not uploaded", "task", id, "due_height", m.GetDueHeight(), "error", err)
 	}
@@ -152,6 +164,18 @@ func (s *Service) isSlow(builder string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cfg.Now().Before(s.slow[builder])
+}
+
+// allBusy reports that no Task Builder of the list has room for another upload.
+func (s *Service) allBusy(builders []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, b := range builders {
+		if s.inUse[b] < builderParallel {
+			return false
+		}
+	}
+	return len(builders) > 0
 }
 
 // withBuilder runs one upload to a Task Builder, unless it already holds its

@@ -30,6 +30,13 @@ func (f *fixture) run() {
 	f.svc.offers.Wait()
 }
 
+// received is the upload and the poll after it, which sees the receipt.
+func (f *fixture) received() {
+	f.t.Helper()
+	f.run()
+	f.run()
+}
+
 func (b *fakeBuilder) taken() []*taskv1.WorkerMaterialCommitmentV1 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -97,7 +104,7 @@ func TestTaskBuilderWithoutTheCallIsSkipped(t *testing.T) {
 // registration, for as long as the chain shows no lock.
 func TestWorkerActsAloneFromHalfTheWindow(t *testing.T) {
 	f := newFixture(t).committed()
-	f.run()
+	f.received()
 	f.chain.head = 207 // window seen from 100, due 315
 	f.advance(time.Minute)
 	f.run()

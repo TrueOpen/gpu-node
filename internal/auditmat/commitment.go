@@ -39,10 +39,13 @@ const (
 var ErrBundleInvalid = errors.New("auditmat: this node's own bundle fails the Verifier's checks")
 
 // byWorker reports whether the task's material is locked by the Worker's
-// commitment: the chain sets the check version on such a task's panel when it
-// is sampled.
+// commitment: the chain sets the check version on such a task's panel. A sampled
+// task without a panel is a rechecked order, which gets one only after its
+// material is locked: the chain rechecks only orders under material_lock_rule 1,
+// whatever the rule is now.
 func byWorker(view *taskv1.V1AuditMaterialViewV1) bool {
-	return view.GetPanel().GetJudge().GetMaterialCheckVersion() != 0
+	panel := view.GetPanel()
+	return panel == nil || panel.GetJudge().GetMaterialCheckVersion() != 0
 }
 
 // bundleRef is what a commitment names.
@@ -175,8 +178,19 @@ func (s *Service) actAlone(st *taskState, m *taskv1.MaterialLockState, head uint
 	return head-min(head, st.windowSeen) >= due-head
 }
 
+// lockedMeanwhile reports whether the chain already locked this bundle, so that a
+// refused transaction of this Worker only came second to a Task Builder's.
+func (s *Service) lockedMeanwhile(ctx context.Context, task TaskRef, ref bundleRef) bool {
+	view, err := s.chain.AuditMaterial(ctx, task.TaskID)
+	if err != nil {
+		return false
+	}
+	m := view.GetMaterial()
+	return m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED && refOfLock(m) == ref
+}
+
 // register locks the bundle on chain without a Task Builder.
-func (s *Service) register(ctx context.Context, st *taskState, task TaskRef, phaseKey string) error {
+func (s *Service) register(ctx context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, head uint64, phaseKey string) error {
 	now := s.cfg.Now()
 	if now.Before(st.registerNext) {
 		return nil
@@ -191,7 +205,11 @@ func (s *Service) register(ctx context.Context, st *taskState, task TaskRef, pha
 	ref := refOf(envelope, fp)
 	msg := &taskv1.MsgRegisterAuditMaterial{TaskId: task.TaskID[:], MaterialBundleHash: ref.hash[:], MaterialSizeBytes: ref.size,
 		AuditKeyFingerprint: ref.fp[:], SubmitterAddress: s.cfg.WorkerServiceAddress}
-	if err := s.rescuer.RegisterAuditMaterial(ctx, task.TaskID, msg); err != nil {
+	if err := s.rescuer.RegisterAuditMaterial(ctx, task.TaskID, msg, submitUntil(m, head)); err != nil {
+		if s.lockedMeanwhile(ctx, task, ref) {
+			st.registerFailures = 0
+			return nil
+		}
 		return fmt.Errorf("auditmat: register the material of task %x: %w", task.TaskID, err)
 	}
 	st.registerNext, st.registerFailures = s.cfg.Now().Add(registerAgain), 0
@@ -200,22 +218,56 @@ func (s *Service) register(ctx context.Context, st *taskState, task TaskRef, pha
 	return nil
 }
 
+const (
+	// receiptLockBlocks is how long the Task Builders have to lock a bundle from
+	// when this Worker first saw their receipt for it. For a rechecked order this
+	// Worker then submits the receipt itself: many orders are rechecked at once,
+	// so it does not wait for half the window.
+	receiptLockBlocks = 10
+	// submitBlocks bounds the wait for one of this Worker's own transactions. One
+	// a Task Builder's came before may never be in a block; after the wait the
+	// lock is read again.
+	submitBlocks = 30
+)
+
+// submitUntil is the last height a transaction of this Worker sent at head may
+// be included at.
+func submitUntil(m *taskv1.MaterialLockState, head uint64) uint64 {
+	if due := m.GetDueHeight(); due != 0 {
+		return min(head+submitBlocks, due)
+	}
+	return head + submitBlocks
+}
+
 // driveCommitted waits for the lock of a bundle a Task Builder signed for: the
 // commitment goes to every Task Builder, and once this Worker acts alone the
 // receipt is submitted first (it names a holder), then the bare registration.
-func (s *Service) driveCommitted(ctx context.Context, st *taskState, task TaskRef, m *taskv1.MaterialLockState, head uint64, r *taskv1.SignedMaterialReceiptV1, fp [32]byte) error {
+func (s *Service) driveCommitted(ctx context.Context, st *taskState, task TaskRef, view *taskv1.V1AuditMaterialViewV1, head uint64, r *taskv1.SignedMaterialReceiptV1, fp [32]byte) error {
+	m := view.GetMaterial()
 	s.commitToAll(ctx, st, task, refOfReceipt(r, fp))
-	if !s.actAlone(st, m, head) {
+	alone := s.actAlone(st, m, head)
+	if st.receiptDue != m.GetDueHeight() || st.receiptFP != fp {
+		st.receiptDue, st.receiptFP, st.receiptSeen = m.GetDueHeight(), fp, head
+	}
+	urgent := m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE || m.GetDueHeight() <= head+s.cfg.RescueMarginBlocks
+	if !urgent && (head < st.receiptSeen+receiptLockBlocks || !alone && view.GetPanel() != nil) {
 		return nil
 	}
+	// A receipt the chain refused goes again after a while; near the end of the
+	// window and in the late window, on every round.
+	now := s.cfg.Now()
 	var err error
-	if !st.rescued[fp] {
+	if !st.rescued[fp] && (urgent || !now.Before(st.rescueNext)) {
+		st.rescueNext = now.Add(maxRegisterRetry)
 		if err = s.rescue(ctx, st, task, m, head, r, fp); err == nil {
 			st.registerNext = s.cfg.Now().Add(s.cfg.RetryInterval)
 			return nil
 		}
 	}
-	return errors.Join(err, s.register(ctx, st, task, PhaseKey(false, 0)))
+	if !alone {
+		return err
+	}
+	return errors.Join(err, s.register(ctx, st, task, m, head, PhaseKey(false, 0)))
 }
 
 // offerCommitted is offerCopies for a bundle this Worker committed to. While no
