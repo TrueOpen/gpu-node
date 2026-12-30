@@ -1,7 +1,9 @@
 package imgvid
 
 import (
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,7 +17,10 @@ const (
 	// Of either prompt, in UTF-8.
 	maxPromptBytes = 8000
 
-	maxPromptNesting   = 32
+	// maxPromptWeight is provisional: above what prompts use, until the weights the registered engine
+	// takes have been measured.
+	maxPromptWeight    = 10.0
+	pairWeight         = 1.1 // of a pair of parentheses that gives no weight
 	embeddingReference = "embedding:"
 )
 
@@ -24,10 +29,10 @@ var (
 	escapedParentheses = strings.NewReplacer(`\)`, "x", `\(`, "x")
 	// groupWeight is the weight of a group, after its last colon.
 	groupWeight = regexp.MustCompile(`:([^:()]*)\)`)
-	// weightNumber is a weight, weightInRange one below 100.
+	// weightNumber is a weight, plainWeight one written with a sign, digits and a point only.
 	weightNumber = regexp.MustCompile(`^[+-]?(?:[nN][aA][nN]|[iI][nN][fF](?:[iI][nN][iI][tT][yY])?|` +
 		`(?:\p{Nd}[\p{Nd}_]*\.?[\p{Nd}_]*|\.\p{Nd}[\p{Nd}_]*)(?:[eE][+-]?\p{Nd}[\p{Nd}_]*)?)$`)
-	weightInRange = regexp.MustCompile(`^[+-]?\p{Nd}{0,2}(?:\.[\p{Nd}_]*)?$`)
+	plainWeight = regexp.MustCompile(`^[+-]?[0-9]*\.?[0-9]*$`)
 )
 
 func isBlank(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
@@ -40,24 +45,43 @@ func unsupportedVideoText(s string) string {
 	if strings.Contains(s, embeddingReference) {
 		return "names an embedding"
 	}
-	s = escapedParentheses.Replace(s)
-	depth := 0
+	if !weightsInRange(escapedParentheses.Replace(s)) {
+		return "gives a text a weight above 10"
+	}
+	return ""
+}
+
+// weightsInRange reports whether no part of s can get a weight above maxPromptWeight. The weight a
+// group gives replaces the one around it, and every other pair of parentheses multiplies by
+// pairWeight. So nothing gets more than the largest weight given, times pairWeight for each other pair
+// at the deepest place.
+func weightsInRange(s string) bool {
+	weight := pairWeight
+	for _, m := range groupWeight.FindAllStringSubmatch(s, -1) {
+		w := strings.TrimFunc(m[1], isBlank)
+		if !weightNumber.MatchString(w) {
+			continue
+		}
+		v, err := strconv.ParseFloat(w, 64)
+		if err != nil || !plainWeight.MatchString(w) {
+			return false
+		}
+		weight = max(weight, math.Abs(v))
+	}
+	depth, deepest := 0, 0
 	for _, r := range s {
 		switch r {
 		case '(':
-			if depth++; depth > maxPromptNesting {
-				return "nests parentheses too deeply"
-			}
+			depth++
+			deepest = max(deepest, depth)
 		case ')':
 			depth = max(depth-1, 0)
 		}
 	}
-	for _, m := range groupWeight.FindAllStringSubmatch(s, -1) {
-		if w := strings.TrimFunc(m[1], isBlank); weightNumber.MatchString(w) && !weightInRange.MatchString(w) {
-			return "gives a weight of 100 or more in parentheses"
-		}
+	for ; deepest > 1 && weight <= maxPromptWeight; deepest-- {
+		weight *= pairWeight
 	}
-	return ""
+	return weight <= maxPromptWeight
 }
 
 // Reasons for the limits above.
