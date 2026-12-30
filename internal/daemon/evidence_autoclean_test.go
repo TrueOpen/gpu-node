@@ -495,6 +495,7 @@ func TestDiffusionV1ServiceCleanupCoversImageSpeechAndVideoWithRetry(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
+		w.setMaterialRoom(&AuditMaterialRoom{})
 		return w
 	}
 

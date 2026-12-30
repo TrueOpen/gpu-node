@@ -1368,11 +1368,12 @@ func (d *DiffusionWorker) OnV1AuditMaterialDone(ctx context.Context, taskID stri
 // deleted once the chain confirms verification and recheck have ended.
 func (d *DiffusionWorker) stepV1AuditTask(ctx context.Context, record diffusionTaskRecord) (handled bool, err error) {
 	isMM7 := record.MM7Loopback || d.isMM7Loopback()
+	v1Enabled := d.videoAuditMaterialEnabled() || d.materialRoom.Load() != nil
 	isVideo := !isMM7 && d.keepsVideo(record) && d.videoAuditMaterialEnabled()
 	if isVideo {
 		return d.stepV1VideoAuditTask(ctx, record)
 	}
-	if !isMM7 && d.cfg.Service != nil {
+	if !isMM7 && d.cfg.Service != nil && (v1Enabled || !d.keepsVideo(record)) {
 		return d.stepV1ServiceAuditTask(ctx, record)
 	}
 	if !isMM7 {
