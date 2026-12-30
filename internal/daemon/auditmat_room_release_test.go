@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -621,6 +622,41 @@ func TestAReceiptIsStoredOnlyWithRoomForItsMaterial(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRoom(t, keys, 0, "the material is written")
+}
+
+// Low disk space stops new orders only. An order taken before, whose room was
+// lost since (a restart clears the key directory), still gets its receipt out;
+// holding it back would make this node miss the infer deadline.
+func TestLowDiskDoesNotHoldBackTheReceiptOfATakenOrder(t *testing.T) {
+	ctx := context.Background()
+	x, _, _, _ := leasedInfer(t, 1, TaskRunnerConfig{})
+	rec := x.record(t)
+	free := uint64(10 << 30)
+	p := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{
+		DiskDir:     filepath.Join(t.TempDir(), "disk"),
+		DiskSecret:  &auditmat.DiskSecret{Value: []byte("an operator's long secret"), Source: "test"},
+		MinFreeDisk: 1 << 30,
+		FreeSpace:   func(string) (uint64, error) { return free, nil },
+	})
+	room := &AuditMaterialRoom{}
+	room.Bind(p.keys)
+	x.d.cfg.AuditMaterial, x.d.cfg.MaterialRoom, x.d.cfg.MaterialReservationGraceBlocks = true, room, 1000
+
+	free = 1 << 20
+	if err := room.Reserve(layout.StoredHash{0xdd}, 1<<20, 9000); !errors.Is(err, auditmat.ErrCapacity) {
+		t.Fatalf("a new order with the disk low: err = %v, want no capacity", err)
+	}
+	if !p.AdmissionBrake().AdmissionBrakeActive() {
+		t.Fatal("the node still takes orders with the disk low")
+	}
+	gate := dispatchGate{st: x.st, storeReceipt: x.d.StoreReceipt}
+	receipt := builderclient.SignedInferReceipt{DispatchTicketHash: codec.Hash(rec.TicketHash).String(), GeneratedTokenCount: 3}
+	if err := gate.ReceiptSigned(ctx, codec.Hash(rec.TicketHash), receipt); err != nil {
+		t.Fatalf("the receipt of a taken order is held back: %v", err)
+	}
+	if got := x.record(t); len(got.Receipt) == 0 || !room.Holds(rec.TaskID) {
+		t.Fatal("the receipt is not stored with room for its material")
+	}
 }
 
 // The failure's release and the signature cross: whichever is first, a stored

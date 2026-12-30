@@ -725,6 +725,17 @@ const reservationDir = "reservations"
 // the order is refused instead of being taken and, if sampled, found without
 // room for its material. Reserving a task again replaces its reservation.
 func (s *KeyStore) Reserve(taskID [32]byte, bytes int64, expiresHeight uint64) error {
+	return s.reserve(taskID, bytes, expiresHeight, true)
+}
+
+// ReserveTaken is Reserve for an order this node has already accepted. The free
+// space of the disk is not asked for: it decides which new orders are taken,
+// and holding back the receipt of a taken one would free nothing.
+func (s *KeyStore) ReserveTaken(taskID [32]byte, bytes int64, expiresHeight uint64) error {
+	return s.reserve(taskID, bytes, expiresHeight, false)
+}
+
+func (s *KeyStore) reserve(taskID [32]byte, bytes int64, expiresHeight uint64, newOrder bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, had := s.reservations[taskID]
@@ -738,7 +749,7 @@ func (s *KeyStore) Reserve(taskID [32]byte, bytes int64, expiresHeight uint64) e
 	if s.limits.MaxTasks > 0 && len(s.sizes)+count+1 > s.limits.MaxTasks {
 		return fmt.Errorf("%w: %d tasks held and %d reserved of %d", ErrCapacity, len(s.sizes), count, s.limits.MaxTasks)
 	}
-	if s.CanPark() {
+	if newOrder && s.CanPark() {
 		need := reserved + bytes
 		if need < 0 {
 			need = 0

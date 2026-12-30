@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -750,23 +749,15 @@ func TestVideoDeleteOrderSkippedWhenNotAdvertised(t *testing.T) {
 // quote/offer path (Dispatcher.HandleOffer -> MaterialRoom.Reserve).
 func TestDiskPrecheckRefusesOfferAndEngagesAdmissionBrake(t *testing.T) {
 	ctx := context.Background()
-	diskDir := filepath.Join(t.TempDir(), "disk")
-	if err := os.MkdirAll(diskDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(diskDir, &st); err != nil {
-		t.Fatal(err)
-	}
-	realFree := uint64(st.Bavail) * uint64(st.Bsize)
-	if realFree < 64<<20 {
-		t.Skipf("not enough free disk (%d) for boundary test", realFree)
-	}
+	// The disk of every case has this much free, whatever else writes to the real one.
+	const realFree = uint64(1 << 30)
+	freeSpace := func(string) (uint64, error) { return realFree, nil }
 	secret := &auditmat.DiskSecret{Value: []byte("an operator's long secret"), Source: "test"}
 
 	// Case 1: floor >= realFree -> AdmissionBrake active AND HandleOffer rejects NO_CAPACITY.
 	pLow := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{
 		DiskDir:     filepath.Join(t.TempDir(), "disk-low"),
+		FreeSpace:   freeSpace,
 		DiskSecret:  secret,
 		MinFreeDisk: realFree,
 	})
@@ -791,14 +782,11 @@ func TestDiskPrecheckRefusesOfferAndEngagesAdmissionBrake(t *testing.T) {
 	// Case 2: floor just below current free (enough headroom for plane init and
 	// 0 reserved, but less than the >1 MiB order reservation) -> brake off
 	// initially, HandleOffer still rejects NO_CAPACITY because free <= floor + orderBytes.
-	if err := syscall.Statfs(diskDir, &st); err != nil {
-		t.Fatal(err)
-	}
-	tightFree := uint64(st.Bavail) * uint64(st.Bsize)
 	pTight := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{
 		DiskDir:     filepath.Join(t.TempDir(), "disk-tight"),
+		FreeSpace:   freeSpace,
 		DiskSecret:  secret,
-		MinFreeDisk: tightFree - (512 << 10),
+		MinFreeDisk: realFree - (512 << 10),
 	})
 	if pTight.AdmissionBrake().AdmissionBrakeActive() {
 		t.Fatal("AdmissionBrakeActive should be false when free > floor + 0")
@@ -818,6 +806,7 @@ func TestDiskPrecheckRefusesOfferAndEngagesAdmissionBrake(t *testing.T) {
 	// Case 3: plenty of free space -> brake off AND HandleOffer accepts.
 	pOK := newTestAuditMaterialPlane(t, AuditMaterialPlaneConfig{
 		DiskDir:     filepath.Join(t.TempDir(), "disk-ok"),
+		FreeSpace:   freeSpace,
 		DiskSecret:  secret,
 		MinFreeDisk: 1 << 20,
 	})

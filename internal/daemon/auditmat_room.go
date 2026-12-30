@@ -23,6 +23,9 @@ import (
 // already held and reserved.
 type MaterialRoom interface {
 	Reserve(taskID layout.StoredHash, bytes int64, expiresHeight uint64) error
+	// ReserveTaken is Reserve for an order already accepted: low disk space,
+	// which stops new orders, does not refuse it.
+	ReserveTaken(taskID layout.StoredHash, bytes int64, expiresHeight uint64) error
 	// Resize sets a reservation to the size of the delivered material; it
 	// never refuses (the order is already taken).
 	Resize(taskID [32]byte, bytes int64)
@@ -112,6 +115,18 @@ func (r *AuditMaterialRoom) Reserve(taskID layout.StoredHash, bytes int64, expir
 		return nil
 	}
 	return keys.Reserve([32]byte(taskID), bytes, expiresHeight)
+}
+
+// ReserveTaken implements MaterialRoom.
+func (r *AuditMaterialRoom) ReserveTaken(taskID layout.StoredHash, bytes int64, expiresHeight uint64) error {
+	if r == nil {
+		return nil
+	}
+	keys := r.keys.Load()
+	if keys == nil {
+		return nil
+	}
+	return keys.ReserveTaken([32]byte(taskID), bytes, expiresHeight)
 }
 
 // Resize implements MaterialRoom.
@@ -278,7 +293,8 @@ func (d *Dispatcher) mayNeedMaterial(ctx context.Context, rec layout.DispatchRec
 // It is not when the reservation went back and the inference signed after all
 // (an operator requeued a failed inference, or the failure and the signature
 // crossed), when it expired, or when the order was accepted before the plane
-// was on. Then it is reserved again here; without room the receipt is not
+// was on. Then it is reserved again here, whatever the disk has free, since the
+// order is already taken; without room in the key directory the receipt is not
 // stored, so nothing of it is sent, and the attempt is retried like any other
 // failure of the receipt step until the infer deadline.
 func (d *Dispatcher) StoreReceipt(ctx context.Context, ticket layout.StoredHash, store func() error) error {
@@ -314,7 +330,7 @@ func (d *Dispatcher) reserveForReceipt(rec layout.DispatchRecord) error {
 	bytes := auditMaterialReservation(rec.InputSizeBytes, tokens, tokens == 0 || !dispatch.InlineInputTaskType(uint32(order.GetTaskType())))
 	// The receipt lands by the infer deadline and is drawn within the grace.
 	expires := max(order.GetOrderExpireHeight(), rec.InferDeadlineHeight) + d.cfg.MaterialReservationGraceBlocks
-	return d.cfg.MaterialRoom.Reserve(rec.TaskID, bytes, expires)
+	return d.cfg.MaterialRoom.ReserveTaken(rec.TaskID, bytes, expires)
 }
 
 // sweepMaterialRoom releases reservations no ticket needs any more. A pass
