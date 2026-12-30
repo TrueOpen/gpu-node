@@ -298,6 +298,8 @@ func (p *AuditMaterialPlane) sweepParked(ctx context.Context, now time.Time) {
 		if state == materialNotNeeded {
 			if err := p.keys.DropParked(id); err != nil {
 				p.log.Error("kept audit material not removed", "task", task, "error", err)
+			} else {
+				p.log.Info("kept audit material removed: the chain no longer needs it", "task", task, "height", height)
 			}
 		}
 		if state == materialAudited && !p.watch.has(id) {
