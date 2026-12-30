@@ -11,7 +11,7 @@ import (
 )
 
 // textCasesSHA256 pins the file of cases, so that every copy of it stays the same.
-const textCasesSHA256 = "c05f3ae3b49c3cce1d8a2f0f0ec080b793a71110f3b599dbeb43fda79cfedb49"
+const textCasesSHA256 = "7a53b8a6c8e4abc9a684b89b76fd0ab43a3a17764bf8da259225585e37d676af"
 
 func TestCheckText(t *testing.T) {
 	raw, err := os.ReadFile("testdata/order_text_v1.json")

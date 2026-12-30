@@ -10,10 +10,10 @@ import (
 // Limits on the text of an order, checked before it is accepted.
 // Keep in step with the shared order text cases (testdata/order_text_v1.json).
 const (
-	// In characters, as everywhere else in the service. The registered text encoders make about one
-	// token per character at most, so this bounds the bytes and the tokens of a prompt too.
 	maxPromptChars         = 4000
 	maxNegativePromptChars = 2000
+	// Of either prompt, in UTF-8.
+	maxPromptBytes = 8000
 
 	maxPromptNesting   = 32
 	embeddingReference = "embedding:"
@@ -72,9 +72,9 @@ func (r Request) CheckText(taskType TaskType) error {
 	switch taskType {
 	case ImageGeneration, VideoGeneration:
 		switch {
-		case utf8.RuneCountInString(r.Prompt) > maxPromptChars:
+		case len(r.Prompt) > maxPromptBytes || utf8.RuneCountInString(r.Prompt) > maxPromptChars:
 			return &InputError{ReasonPromptTooLong}
-		case utf8.RuneCountInString(r.NegativePrompt) > maxNegativePromptChars:
+		case len(r.NegativePrompt) > maxPromptBytes || utf8.RuneCountInString(r.NegativePrompt) > maxNegativePromptChars:
 			return &InputError{ReasonNegativePromptTooLong}
 		case blankText(r.Prompt):
 			return &InputError{ReasonPromptEmpty}
