@@ -57,6 +57,15 @@ type fakeChain struct {
 	views    map[[32]byte]*taskv1.V1AuditMaterialViewV1
 	keys     map[string]ServiceKey
 	builders map[[32]byte][]string
+	// commits is material_lock_rule 1.
+	commits    bool
+	commitsErr error
+}
+
+func (c *fakeChain) WorkerCommits(context.Context) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.commits, c.commitsErr
 }
 
 func (c *fakeChain) Height(context.Context) (uint64, error) {
@@ -115,9 +124,23 @@ type fakeRescuer struct {
 	// registered records the Worker's own registrations; refuse fails them.
 	registered []*taskv1.MsgRegisterAuditMaterial
 	refuse     error
+	// before runs ahead of every transaction; attempts counts them.
+	before   func()
+	attempts int
+}
+
+func (r *fakeRescuer) attempt() {
+	r.mu.Lock()
+	r.attempts++
+	before := r.before
+	r.mu.Unlock()
+	if before != nil {
+		before()
+	}
 }
 
 func (r *fakeRescuer) RegisterAuditMaterial(_ context.Context, _ [32]byte, m *taskv1.MsgRegisterAuditMaterial) error {
+	r.attempt()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.refuse == nil {
@@ -127,8 +150,12 @@ func (r *fakeRescuer) RegisterAuditMaterial(_ context.Context, _ [32]byte, m *ta
 }
 
 func (r *fakeRescuer) SubmitSignedMaterialReceipt(_ context.Context, _ [32]byte, m *taskv1.MsgSubmitSignedMaterialReceipt) error {
+	r.attempt()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.refuse != nil {
+		return r.refuse
+	}
 	r.sent = append(r.sent, m)
 	return nil
 }
