@@ -571,8 +571,9 @@ type DiffusionPanelStore struct {
 const DefaultPanelLoraCacheBytes = 8 << 30
 
 var (
-	_ imgvid.Store     = DiffusionPanelStore{}
-	_ imgvid.LoraStore = DiffusionPanelStore{}
+	_ imgvid.Store        = DiffusionPanelStore{}
+	_ imgvid.StoreRemover = DiffusionPanelStore{}
+	_ imgvid.LoraStore    = DiffusionPanelStore{}
 )
 
 // panelLoraCaches counts the rounds using each cache directory.
@@ -680,4 +681,110 @@ func (s DiffusionPanelStore) Put(name string, content []byte) (string, error) {
 	}
 	path := filepath.Join(s.Dir, name)
 	return path, writeFileAtomic(path, content)
+}
+
+// Remove deletes one temporary material copy previously written under Dir.
+func (s DiffusionPanelStore) Remove(path string) error {
+	cleanDir := filepath.Clean(strings.TrimSpace(s.Dir))
+	cleanPath := filepath.Clean(strings.TrimSpace(path))
+	if cleanDir == "" || cleanPath == "" || filepath.Dir(cleanPath) != cleanDir {
+		return fmt.Errorf("refusing to remove %q outside %q", path, s.Dir)
+	}
+	info, err := os.Lstat(cleanPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return fmt.Errorf("refusing to remove non-regular path %q", cleanPath)
+	}
+	if err := os.Remove(cleanPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// CleanStaleMaterial removes orphaned input/opening/delivered copies left in
+// Dir after a crash (never touching lora-cache). When minAge > 0 (periodic
+// live sweeps), files newer than minAge are skipped so in-flight atomic writes
+// and newly started verifications are never disturbed; isActive is consulted
+// after os.ReadDir and os.Lstat immediately before unlinking. Startup sweeps
+// before verifier runners start may pass isActive=nil, minAge=0.
+func (s DiffusionPanelStore) CleanStaleMaterial(isActive func(taskID string) bool, minAge time.Duration) (int, error) {
+	dir := strings.TrimSpace(s.Dir)
+	if dir == "" {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	removed := 0
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		var id string
+		switch {
+		case strings.HasSuffix(name, ".input.bin"):
+			cand := strings.TrimSuffix(name, ".input.bin")
+			if validPanelTaskID(cand) != nil {
+				continue
+			}
+			id = strings.ToLower(cand)
+		case strings.HasSuffix(name, ".ivo"):
+			cand := strings.TrimSuffix(name, ".ivo")
+			if validPanelTaskID(cand) != nil {
+				continue
+			}
+			id = strings.ToLower(cand)
+		case strings.HasSuffix(name, ".bin"):
+			cand := strings.TrimSuffix(name, ".bin")
+			if validPanelTaskID(cand) != nil {
+				continue
+			}
+			id = strings.ToLower(cand)
+		case strings.HasSuffix(name, ".tmp"):
+			if dot := strings.IndexByte(name, '.'); dot == imgvid.RequestIDSize {
+				cand := name[:dot]
+				if validPanelTaskID(cand) == nil {
+					id = strings.ToLower(cand)
+				}
+			}
+		default:
+			continue
+		}
+		path := filepath.Join(dir, name)
+		info, lErr := os.Lstat(path)
+		if errors.Is(lErr, os.ErrNotExist) {
+			continue
+		}
+		if lErr != nil {
+			errs = append(errs, lErr)
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			continue
+		}
+		if minAge > 0 && now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		if id != "" && isActive != nil && isActive(id) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
 }

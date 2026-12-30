@@ -116,6 +116,19 @@ func (w *auditWatch) has(id [32]byte) bool {
 	return ok
 }
 
+func (w *auditWatch) ids() [][32]byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.tasks) == 0 {
+		return nil
+	}
+	out := make([][32]byte, 0, len(w.tasks))
+	for id := range w.tasks {
+		out = append(out, id)
+	}
+	return out
+}
+
 // rest lets an idle task be advanced again at a given time (zero: only on an
 // event or a reconcile).
 func (w *auditWatch) rest(id [32]byte, until time.Time) {

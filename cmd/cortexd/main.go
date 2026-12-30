@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -24,10 +26,12 @@ import (
 	"github.com/TrueOpen/cortex/internal/diagnostics"
 	"github.com/TrueOpen/cortex/internal/evidence"
 	"github.com/TrueOpen/cortex/internal/handraise"
+	"github.com/TrueOpen/cortex/internal/imgvid"
 	"github.com/TrueOpen/cortex/internal/modelregistry"
 	"github.com/TrueOpen/cortex/internal/modelservice"
 	"github.com/TrueOpen/cortex/internal/observability"
 	"github.com/TrueOpen/cortex/internal/signer"
+	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	"github.com/TrueOpen/cortex/internal/taskfacts"
 	"github.com/TrueOpen/cortex/internal/txclient"
@@ -93,70 +97,70 @@ func normalizeLegacyDaemonArgs(args []string) []string {
 }
 
 type daemonFlags struct {
-	configPath                   string
-	mode                         string
-	chainID                      string
-	adminSocket                  string
-	modelEndpoint                string
-	modelTransport                      string
-	modelMaxConcurrency                 string
-	modelIdleConnTimeoutMS              string
-	nodeRPC                      string
-	nodeGRPC                     string
-	nodeREST                     string
-	keeperAPI                    string
-	keeperPollInterval           string
-	keeperMaxLagBlocks           string
-	keeperReadBehindBlocks       string
-	keeperFastJoinLookback       string
-	inventoryEnabled             string
-	inventorySource              string
-	inventoryNvidiaSMIPath       string
-	inventoryRegion              string
-	inventoryRefreshIntervalMS   string
-	inventoryValidityBlocks      string
-	taskRetryDelay               string
-	taskMaxRetryAttempts         string
-	taskInputResolver            string
-	taskFixtureRoot                     string
-	taskMaxOutputBytes                  string
-	taskAsyncOutputFramePersistence     string
-	nexusIngress                 string
-	nexusAuthTokenFile           string
-	evidenceRoot                 string
-	artifactsRoot                string
-	storePath                    string
-	signerURI                    string
-	signerReadinessProofInterval string
-	signerPasswordEnv            string
-	signerPasswordFile           string
-	signerPasswordStdin          bool
-	operatorAddress              string
-	serviceKeyRef                string
-	modelProfiles                string
-	modelServiceID               string
-	nexusBuilderOperator         string
-	nexusAllowInsecureDescriptor bool
-	nexusDowngradeDescriptorTLS  bool
-	modelAPIKeyFile              string
-	modelServiceTLSCAFile        string
-	modelServiceTLSPubkeyHash    string
-	nodeTLSCAFile                string
-	nodeTLSPubkeyHash            string
-	healthBind                   string
-	dispatchBuilders             string
-	anchorAdmissionFile          string
-	anchorAdmissionMaxAgeS       string
-	intakeGateFile               string
-	intakeGateMaxAgeS            string
-	billingAttachTokenMetadata   bool
-	inlineOutputMaxBytes         string
-	inlineUploadMaxMS            string
-	inlineUploadStallMS          string
-	releaseSlotAtDelivery        string
-	finishingPerSlot             string
-	finishingMaxBytes            string
-	asrEnforcePaidDurationCap    bool
+	configPath                      string
+	mode                            string
+	chainID                         string
+	adminSocket                     string
+	modelEndpoint                   string
+	modelTransport                  string
+	modelMaxConcurrency             string
+	modelIdleConnTimeoutMS          string
+	nodeRPC                         string
+	nodeGRPC                        string
+	nodeREST                        string
+	keeperAPI                       string
+	keeperPollInterval              string
+	keeperMaxLagBlocks              string
+	keeperReadBehindBlocks          string
+	keeperFastJoinLookback          string
+	inventoryEnabled                string
+	inventorySource                 string
+	inventoryNvidiaSMIPath          string
+	inventoryRegion                 string
+	inventoryRefreshIntervalMS      string
+	inventoryValidityBlocks         string
+	taskRetryDelay                  string
+	taskMaxRetryAttempts            string
+	taskInputResolver               string
+	taskFixtureRoot                 string
+	taskMaxOutputBytes              string
+	taskAsyncOutputFramePersistence string
+	nexusIngress                    string
+	nexusAuthTokenFile              string
+	evidenceRoot                    string
+	artifactsRoot                   string
+	storePath                       string
+	signerURI                       string
+	signerReadinessProofInterval    string
+	signerPasswordEnv               string
+	signerPasswordFile              string
+	signerPasswordStdin             bool
+	operatorAddress                 string
+	serviceKeyRef                   string
+	modelProfiles                   string
+	modelServiceID                  string
+	nexusBuilderOperator            string
+	nexusAllowInsecureDescriptor    bool
+	nexusDowngradeDescriptorTLS     bool
+	modelAPIKeyFile                 string
+	modelServiceTLSCAFile           string
+	modelServiceTLSPubkeyHash       string
+	nodeTLSCAFile                   string
+	nodeTLSPubkeyHash               string
+	healthBind                      string
+	dispatchBuilders                string
+	anchorAdmissionFile             string
+	anchorAdmissionMaxAgeS          string
+	intakeGateFile                  string
+	intakeGateMaxAgeS               string
+	billingAttachTokenMetadata      bool
+	inlineOutputMaxBytes            string
+	inlineUploadMaxMS               string
+	inlineUploadStallMS             string
+	releaseSlotAtDelivery           string
+	finishingPerSlot                string
+	finishingMaxBytes               string
+	asrEnforcePaidDurationCap       bool
 }
 
 func newRootCommand(ctx context.Context, stdout io.Writer) *cobra.Command {
@@ -173,24 +177,24 @@ func newRootCommand(ctx context.Context, stdout io.Writer) *cobra.Command {
 			for flagName, key := range map[string]string{
 				"mode": "mode", "chain-id": "chain_id", "admin-socket": "admin_socket",
 				"model-endpoint": "model_endpoint", "model-transport": "model_transport",
-				"model-max-concurrency":         "model_max_concurrency",
-				"model-idle-conn-timeout-ms":    "model_idle_conn_timeout_ms",
-				"node-rpc":              "node_rpc", "node-rest": "node_rest", "node-grpc": "node_grpc", "keeper-api": "keeper_api",
+				"model-max-concurrency":      "model_max_concurrency",
+				"model-idle-conn-timeout-ms": "model_idle_conn_timeout_ms",
+				"node-rpc":                   "node_rpc", "node-rest": "node_rest", "node-grpc": "node_grpc", "keeper-api": "keeper_api",
 				"keeper-poll-interval-ms": "keeper_poll_interval_ms", "keeper-max-lag-blocks": "keeper_max_lag_blocks",
 				"keeper-read-behind-blocks":        "keeper_read_behind_blocks",
 				"keeper-fast-join-lookback-blocks": "keeper_fast_join_lookback_blocks", "task-retry-delay-ms": "task_retry_delay_ms",
 				"inventory-enabled": "inventory_enabled", "inventory-source": "inventory_source", "inventory-nvidia-smi-path": "inventory_nvidia_smi_path",
 				"inventory-region": "inventory_region", "inventory-refresh-interval-ms": "inventory_refresh_interval_ms", "inventory-validity-blocks": "inventory_validity_blocks",
-				"task-max-retry-attempts": "task_max_retry_attempts",
-				"task-input-resolver":     "task_input_resolver",
-				"task-fixture-root":       "task_fixture_root",
-				"task-max-output-bytes":                   "task_max_output_bytes",
-				"task-async-output-frame-persistence":     "task_async_output_frame_persistence",
-				"nexus-ingress":           "nexus_ingress",
-				"nexus-auth-token-file":   "nexus_auth_token_file",
-				"evidence-root":           "evidence_root",
-				"artifacts-root":          "artifacts_root",
-				"store-path":              "store_path", "signer-uri": "signer_uri",
+				"task-max-retry-attempts":             "task_max_retry_attempts",
+				"task-input-resolver":                 "task_input_resolver",
+				"task-fixture-root":                   "task_fixture_root",
+				"task-max-output-bytes":               "task_max_output_bytes",
+				"task-async-output-frame-persistence": "task_async_output_frame_persistence",
+				"nexus-ingress":                       "nexus_ingress",
+				"nexus-auth-token-file":               "nexus_auth_token_file",
+				"evidence-root":                       "evidence_root",
+				"artifacts-root":                      "artifacts_root",
+				"store-path":                          "store_path", "signer-uri": "signer_uri",
 				"signer-readiness-proof-interval-ms": "signer_readiness_proof_interval_ms",
 				"signer-password-env":                "signer_password_env", "signer-password-file": "signer_password_file",
 				"signer-password-stdin": "signer_password_stdin",
@@ -360,6 +364,7 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	var auditMaterialHolder atomic.Pointer[daemon.AuditMaterialPlane]
 	adminServer := adminapi.NewServer(cfg.Admin.UDSPath, adminapi.New(adminapi.ServiceConfig{
 		ModelRegistry: registry,
 		TreasuryStatus: adminapi.TreasuryStatus{
@@ -372,9 +377,9 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 		},
 		Diagnostics:                dependencies.Diagnostics,
 		DiagnosticsProvider:        func(context.Context) diagnostics.Diagnostics { return runtime.DiagnosticsSnapshot() },
-		EvidenceCleanupPlan:        evidenceCleanupPlanner(cfg, runtime),
-		EvidenceCleanupExecute:     evidenceCleanupExecutor(cfg, runtime),
-		EvidenceCleanupDiagnostics: evidenceCleanupDiagnostics(cfg, runtime),
+		EvidenceCleanupPlan:        evidenceCleanupPlanner(cfg, runtime, &auditMaterialHolder),
+		EvidenceCleanupExecute:     evidenceCleanupExecutor(cfg, runtime, &auditMaterialHolder),
+		EvidenceCleanupDiagnostics: evidenceCleanupDiagnostics(cfg, runtime, &auditMaterialHolder),
 		TaskQueueRequeue:           taskQueueRequeuer(runtime, taskManager),
 		TaskQueueList:              taskQueueLister(runtime, taskManager),
 		TaskSettlement:             taskSettlementSubmitter(runtime),
@@ -398,7 +403,8 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 	if err := health.Apply(dependencies.Diagnostics.Dependencies); err != nil {
 		return err
 	}
-	health.AttachMetrics(observability.NewMetricsHandler(nodeStateSource(runtime, health, taskManager)))
+	var autoCleanerHolder atomic.Pointer[daemon.EvidenceAutoCleaner]
+	health.AttachMetrics(observability.NewMetricsHandler(nodeStateSource(runtime, health, taskManager, &autoCleanerHolder)))
 	httpHandler := health.Handler()
 	if runtime != nil {
 		httpHandler = runtime.ADR0047HTTPHandler(httpHandler)
@@ -452,6 +458,7 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 		_ = server.Shutdown(context.Background())
 		return err
 	}
+	auditMaterialHolder.Store(auditMaterial)
 	runners = append(runners, auditMaterialRunners(auditMaterial)...)
 	v1Verify, err := newV1Verify(cfg, runtime)
 	if err != nil {
@@ -464,6 +471,17 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 	}
 	runners = append(runners, v1VerifyRunners(v1Verify)...)
 	runners = append(runners, diffusionRunners(cfg, diffusion)...)
+	if autoCleaner, acErr := newEvidenceAutoCleaner(cfg, runtime, auditMaterial, diffusion); acErr != nil {
+		cleanupRuntime()
+		stopRuntime()
+		close(runtimeDone)
+		_ = adminServer.Close()
+		_ = server.Shutdown(context.Background())
+		return acErr
+	} else if autoCleaner != nil {
+		autoCleanerHolder.Store(autoCleaner)
+		runners = append(runners, autoCleaner.Run)
+	}
 	if len(runners) > 0 {
 		go func() {
 			defer close(runtimeDone)
@@ -535,7 +553,11 @@ func newHealthHTTPServer(bind string, handler http.Handler) *http.Server {
 // nodeStateSource reads what /metrics reports from the same state the admin
 // socket serves: the diagnostics snapshot (chain cursor and tip), the readiness
 // dependencies behind /readyz, and the task queue cortexctl task list shows.
-func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *daemon.TaskRunner) observability.NodeStateSource {
+func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *daemon.TaskRunner, autoCleaners ...*atomic.Pointer[daemon.EvidenceAutoCleaner]) observability.NodeStateSource {
+	var autoCleanerHolder *atomic.Pointer[daemon.EvidenceAutoCleaner]
+	if len(autoCleaners) > 0 {
+		autoCleanerHolder = autoCleaners[0]
+	}
 	return func(ctx context.Context) (observability.NodeState, error) {
 		report := rt.DiagnosticsSnapshot()
 		ready, dependencies := health.Readiness()
@@ -572,6 +594,21 @@ func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *da
 		if rt.TxSequences != nil {
 			gaveUp := rt.TxSequences.GaveUp()
 			state.SequenceWaitsGivenUp = &gaveUp
+		}
+		if autoCleanerHolder != nil {
+			if cleaner := autoCleanerHolder.Load(); cleaner != nil {
+				snap := cleaner.Snapshot()
+				state.AutoCleanup = &observability.AutoCleanupState{
+					Runs:                snap.Runs,
+					CleanedTasks:        snap.CleanedTasks,
+					RemovedTrash:        snap.RemovedTrash,
+					OrphansReaped:       snap.OrphansReaped,
+					Errors:              snap.Errors,
+					ConsecutiveFailures: snap.ConsecutiveFailures,
+					LastSuccessUnix:     snap.LastSuccessUnix,
+					RetainedBytes:       snap.RetainedBytes,
+				}
+			}
 		}
 		if rt.Store != nil && rt.Dispatch != nil {
 			answers, err := layout.DispatchAnswerCounts(ctx, rt.Store)
@@ -685,7 +722,7 @@ func taskQueueLister(rt *daemon.Runtime, managers ...*daemon.TaskRunner) func(co
 	}
 }
 
-func evidenceCleanupPlanner(cfg config.Config, runtime *daemon.Runtime) func(context.Context) (evidence.CleanupPlan, error) {
+func evidenceCleanupPlanner(cfg config.Config, runtime *daemon.Runtime, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) func(context.Context) (evidence.CleanupPlan, error) {
 	return func(ctx context.Context) (evidence.CleanupPlan, error) {
 		if runtime == nil || runtime.Store == nil {
 			return evidence.CleanupPlan{}, fmt.Errorf("evidence cleanup store is unavailable")
@@ -696,11 +733,11 @@ func evidenceCleanupPlanner(cfg config.Config, runtime *daemon.Runtime) func(con
 			return evidence.CleanupPlan{}, err
 		}
 		height = processedHeight
-		return evidence.PlanCleanup(ctx, newEvidenceCleanupConfig(cfg, runtime, height))
+		return evidence.PlanCleanup(ctx, newEvidenceCleanupConfig(cfg, runtime, height, auditHolder...))
 	}
 }
 
-func evidenceCleanupExecutor(cfg config.Config, runtime *daemon.Runtime) func(context.Context, string) (evidence.CleanupResult, error) {
+func evidenceCleanupExecutor(cfg config.Config, runtime *daemon.Runtime, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) func(context.Context, string) (evidence.CleanupResult, error) {
 	return func(ctx context.Context, digest string) (evidence.CleanupResult, error) {
 		if runtime == nil || runtime.Store == nil {
 			return evidence.CleanupResult{}, fmt.Errorf("evidence cleanup store is unavailable")
@@ -711,13 +748,13 @@ func evidenceCleanupExecutor(cfg config.Config, runtime *daemon.Runtime) func(co
 			return evidence.CleanupResult{}, err
 		}
 		height = processedHeight
-		cfg := newEvidenceCleanupConfig(cfg, runtime, height)
+		cfg := newEvidenceCleanupConfig(cfg, runtime, height, auditHolder...)
 		cfg.ConfirmDigest = digest
 		return evidence.Cleanup(ctx, cfg)
 	}
 }
 
-func evidenceCleanupDiagnostics(cfg config.Config, runtime *daemon.Runtime) func(context.Context) (evidence.CleanupDiagnosticsReport, error) {
+func evidenceCleanupDiagnostics(cfg config.Config, runtime *daemon.Runtime, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) func(context.Context) (evidence.CleanupDiagnosticsReport, error) {
 	return func(ctx context.Context) (evidence.CleanupDiagnosticsReport, error) {
 		if runtime == nil || runtime.Store == nil {
 			return evidence.CleanupDiagnosticsReport{}, fmt.Errorf("evidence cleanup store is unavailable")
@@ -728,41 +765,173 @@ func evidenceCleanupDiagnostics(cfg config.Config, runtime *daemon.Runtime) func
 			return evidence.CleanupDiagnosticsReport{}, err
 		}
 		height = processedHeight
-		return evidence.CleanupDiagnostics(ctx, newEvidenceCleanupConfig(cfg, runtime, height))
+		return evidence.CleanupDiagnostics(ctx, newEvidenceCleanupConfig(cfg, runtime, height, auditHolder...))
 	}
 }
 
-func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height uint64) evidence.CleanupConfig {
-	return evidence.CleanupConfig{
-		Root: cfg.Artifacts.Root, Index: &evidence.LayoutStoreIndex{Store: runtime.Store}, CurrentHeight: height,
+func newEvidenceAutoCleaner(
+	cfg config.Config,
+	rt *daemon.Runtime,
+	auditMaterial *daemon.AuditMaterialPlane,
+	diffusion *daemon.DiffusionWorker,
+) (*daemon.EvidenceAutoCleaner, error) {
+	if !cfg.Artifacts.AutoCleanupOn() || !cfg.UsesRealDependencies() || rt == nil || rt.Store == nil {
+		return nil, nil
+	}
+	var workDirs []string
+	var materialDirs []string
+	seenWork := map[string]bool{}
+	seenMat := map[string]bool{}
+	addWork := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir != "" && !seenWork[dir] {
+			seenWork[dir] = true
+			workDirs = append(workDirs, dir)
+		}
+	}
+	addMat := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir != "" && !seenMat[dir] {
+			seenMat[dir] = true
+			materialDirs = append(materialDirs, dir)
+		}
+	}
+	if primary := cfg.Verifier.Audit.Checker; primary.Enabled() {
+		addWork(primary.WorkDir)
+		if strings.TrimSpace(primary.WorkDir) != "" {
+			addMat(filepath.Join(primary.WorkDir, "material"))
+			addMat(filepath.Join(primary.WorkDir, "v1-material"))
+		}
+	}
+	for _, extra := range cfg.Verifier.Audit.MoreCheckers {
+		addWork(extra.WorkDir)
+	}
+	return daemon.NewEvidenceAutoCleaner(daemon.EvidenceAutoCleanerConfig{
+		Root:                   cfg.Artifacts.Root,
+		Store:                  rt.Store,
+		Keeper:                 rt.Dependencies.Keeper,
+		AuditPlane:             auditMaterial,
+		Diffusion:              diffusion,
+		VerifierWorkDirs:       workDirs,
+		VerifierMaterialDirs:   materialDirs,
+		IsVerifierTaskActive:   imgvid.IsVerifyTaskActive,
 		RetentionPolicyVersion: cfg.Artifacts.RetentionPolicyVersion,
 		MinimumRetentionBlocks: cfg.Artifacts.MinimumRetentionBlocks,
 		SweepGracePeriod:       cfg.Artifacts.SweepGracePeriod,
+		Interval:               cfg.Artifacts.AutoCleanupInterval,
+		V1Required:             cfg.AuditMaterial.Enabled,
+		Logger:                 slog.Default(),
+	})
+}
+
+func newEvidenceCleanupConfig(cfg config.Config, runtime *daemon.Runtime, height uint64, auditHolder ...*atomic.Pointer[daemon.AuditMaterialPlane]) evidence.CleanupConfig {
+	index := &evidence.LayoutStoreIndex{Store: runtime.Store}
+	var auditPlane *daemon.AuditMaterialPlane
+	if len(auditHolder) > 0 && auditHolder[0] != nil {
+		auditPlane = auditHolder[0].Load()
+	}
+	resolveOwner := func(ctx context.Context, taskHash codec.Hash) (codec.Hash, bool, error) {
+		if rec, ok, err := layout.DispatchScopeOwner(ctx, runtime.Store, layout.StoredHash(taskHash)); err != nil {
+			return codec.Hash{}, false, err
+		} else if ok {
+			return codec.Hash(rec.TaskHash), true, nil
+		}
+		entries, err := index.ListEvidence(ctx)
+		if err != nil {
+			return codec.Hash{}, false, err
+		}
+		for _, entry := range entries {
+			if entry.Evidence.Worked == nil || entry.Evidence.Worked.DispatchTicketHash.IsZero() {
+				continue
+			}
+			scope := codec.Hash(layout.DispatchEvidenceScope(layout.StoredHash(entry.TaskHash), entry.Evidence.Worked.DispatchTicketHash))
+			if scope == taskHash {
+				return codec.Hash(entry.TaskHash), true, nil
+			}
+		}
+		return codec.Hash{}, false, nil
+	}
+	hasActiveRows := func(ctx context.Context, ownerHash codec.Hash) (bool, error) {
+		sh := layout.StoredHash(ownerHash)
+		if _, err := layout.GetTaskRecord(ctx, runtime.Store, sh); err == nil {
+			return true, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return true, err
+		}
+		if _, err := layout.GetInferRecord(ctx, runtime.Store, sh); err == nil {
+			return true, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return true, err
+		}
+		if _, err := layout.GetVerifyRecord(ctx, runtime.Store, sh); err == nil {
+			return true, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return true, err
+		}
+		return false, nil
+	}
+	return evidence.CleanupConfig{
+		Root: cfg.Artifacts.Root, Index: index, CurrentHeight: height,
+		RetentionPolicyVersion: cfg.Artifacts.RetentionPolicyVersion,
+		MinimumRetentionBlocks: cfg.Artifacts.MinimumRetentionBlocks,
+		SweepGracePeriod:       cfg.Artifacts.SweepGracePeriod,
+		ResolveOwner:           resolveOwner,
 		TaskStatus: func(ctx context.Context, taskHash codec.Hash) (evidence.TaskCleanupStatus, error) {
-			if rec, ok, err := layout.DispatchScopeOwner(ctx, runtime.Store, layout.StoredHash(taskHash)); err != nil {
+			ownerHash := taskHash
+			if resolved, ok, err := resolveOwner(ctx, taskHash); err != nil {
 				return evidence.TaskCleanupStatus{}, err
 			} else if ok {
 				// A per-ticket evidence scope (S5 Q8) follows its task (S6 Q9).
-				taskHash = codec.Hash(rec.TaskHash)
+				ownerHash = resolved
 			}
-			metadata, err := (&evidence.LayoutStoreIndex{Store: runtime.Store}).Evidence(ctx, taskHash)
-			if err != nil {
+			if active, err := hasActiveRows(ctx, ownerHash); err != nil {
 				return evidence.TaskCleanupStatus{}, err
+			} else if active {
+				return evidence.TaskCleanupStatus{TerminalOrSettled: false, OpenChallenge: true}, nil
 			}
-			openChallenge, err := daemon.AuditMaterialNeeded(ctx, runtime.Dependencies.Keeper, metadata)
-			if err != nil {
-				return evidence.TaskCleanupStatus{}, err
-			}
-			if reader, ok := runtime.Dependencies.Keeper.(interface {
-				TaskChallengeSummary(context.Context, string, string) (chainclient.TaskChallengeSummarySnapshot, error)
-			}); ok && metadata.SessionID != "" && metadata.TaskID != "" {
-				summary, err := reader.TaskChallengeSummary(ctx, metadata.SessionID, metadata.TaskID)
-				if err != nil {
-					return evidence.TaskCleanupStatus{}, err
+			metadata, err := index.Evidence(ctx, ownerHash)
+			if errors.Is(err, store.ErrNotFound) && ownerHash != taskHash {
+				metadata, err = index.Evidence(ctx, taskHash)
+				if errors.Is(err, store.ErrNotFound) {
+					return evidence.TaskCleanupStatus{TerminalOrSettled: false, OpenChallenge: true}, nil
 				}
-				openChallenge = openChallenge || summary.OpenChallengeCount > 0
 			}
-			return evidence.TaskCleanupStatus{TerminalOrSettled: metadata.TerminalOrSettled, OpenChallenge: openChallenge}, nil
+			if err != nil {
+				return evidence.TaskCleanupStatus{}, err
+			}
+			if auditPlane != nil && metadata.TaskID != "" {
+				if raw, decErr := hex.DecodeString(strings.TrimPrefix(strings.TrimSpace(metadata.TaskID), "0x")); decErr == nil && len(raw) == 32 {
+					var id [32]byte
+					copy(id[:], raw)
+					if auditPlane.HoldsTask(id) {
+						return evidence.TaskCleanupStatus{TerminalOrSettled: true, OpenChallenge: true}, nil
+					}
+				}
+			}
+			decision, err := daemon.EvaluateAuditMaterialForCleanup(ctx, runtime.Dependencies.Keeper, metadata)
+			if err != nil {
+				return evidence.TaskCleanupStatus{}, err
+			}
+			openChallenge := decision.Needed
+			if decision.Unknown && (metadata.CleanupHeight == 0 || height < metadata.CleanupHeight) {
+				openChallenge = true
+			}
+			if !openChallenge {
+				if reader, ok := runtime.Dependencies.Keeper.(interface {
+					TaskChallengeSummary(context.Context, string, string) (chainclient.TaskChallengeSummarySnapshot, error)
+				}); ok && reader != nil && metadata.SessionID != "" && metadata.TaskID != "" {
+					summary, err := reader.TaskChallengeSummary(ctx, metadata.SessionID, metadata.TaskID)
+					if err != nil {
+						return evidence.TaskCleanupStatus{}, err
+					}
+					openChallenge = summary.OpenChallengeCount > 0
+				}
+			}
+			return evidence.TaskCleanupStatus{
+				TerminalOrSettled: metadata.TerminalOrSettled,
+				OpenChallenge:     openChallenge,
+				RecheckClosed:     decision.RecheckClosed,
+			}, nil
 		},
 	}
 }
@@ -1086,22 +1255,22 @@ func newTaskRunnerWithDiffusion(cfg config.Config, rt *daemon.Runtime, diffusion
 		// process on exactly the deployments that need it. The verifier commit
 		// exit resolves the live client through this provider instead, the same
 		// way ServiceIdentity resolves the live service address.
-		TxProvider:           rt.WorkloadTxClient,
-		CommitExitFeeCap:     txclient.Coin{Amount: cfg.CommitExitFeeCap(), Denom: cfg.Tx.FeeDenom},
-		LocalWorkerAddress:   cfg.LocalIdentity.OperatorAddress,
-		LocalVerifierAddress: cfg.LocalIdentity.OperatorAddress,
-		ModelServiceID:       cfg.LocalIdentity.ModelServiceID,
-		ChainID:              cfg.ChainID,
-		SignerAddress:        rt.ServiceAddress,
-		SignerKeyRef:         cfg.LocalIdentity.ServiceKeyRef,
-		SignerPubkey:         rt.ServicePubkey,
-		Signer:               signerForRuntime(rt),
-		ServiceIdentity:      rt.WorkloadIdentity,
-		MaxConcurrency:       cfg.ModelManagement.MaxConcurrency,
-		PollInterval:         intervalFromMillis(cfg.Keeper.PollIntervalMS),
-		RetryDelay:           intervalFromMillis(cfg.TaskExecution.RetryDelayMS),
-		MaxRetryDelay:        intervalFromMillis(cfg.TaskExecution.MaxRetryDelayMS),
-		ChainStatus:          rt,
+		TxProvider:                 rt.WorkloadTxClient,
+		CommitExitFeeCap:           txclient.Coin{Amount: cfg.CommitExitFeeCap(), Denom: cfg.Tx.FeeDenom},
+		LocalWorkerAddress:         cfg.LocalIdentity.OperatorAddress,
+		LocalVerifierAddress:       cfg.LocalIdentity.OperatorAddress,
+		ModelServiceID:             cfg.LocalIdentity.ModelServiceID,
+		ChainID:                    cfg.ChainID,
+		SignerAddress:              rt.ServiceAddress,
+		SignerKeyRef:               cfg.LocalIdentity.ServiceKeyRef,
+		SignerPubkey:               rt.ServicePubkey,
+		Signer:                     signerForRuntime(rt),
+		ServiceIdentity:            rt.WorkloadIdentity,
+		MaxConcurrency:             cfg.ModelManagement.MaxConcurrency,
+		PollInterval:               intervalFromMillis(cfg.Keeper.PollIntervalMS),
+		RetryDelay:                 intervalFromMillis(cfg.TaskExecution.RetryDelayMS),
+		MaxRetryDelay:              intervalFromMillis(cfg.TaskExecution.MaxRetryDelayMS),
+		ChainStatus:                rt,
 		MaxRetryAttempts:           cfg.TaskExecution.MaxRetryAttempts,
 		MaxOutputBytes:             cfg.TaskExecution.MaxOutputBytes,
 		AsyncFramePersistence:      cfg.TaskExecution.AsyncOutputFramePersistence,
@@ -1111,17 +1280,17 @@ func newTaskRunnerWithDiffusion(cfg config.Config, rt *daemon.Runtime, diffusion
 		InlineUploadStall:          time.Duration(cfg.Diffusion.InlineUploadStallMS) * time.Millisecond,
 		SegmentParsers:             rt.Dependencies.Manifests,
 		InputResolver:              rt.TaskInputResolver,
-		TaskData:             rt.Dependencies.TaskData,
-		TaskDataAuth:         rt.TaskDataAuth,
-		ReceivingBuilder:     receivingBuilderProvider(rt),
-		TaskFacts:            taskFactsReader(rt),
-		VerifierMemberReader: verifierMemberReader,
-		ProfileCapabilities:  profileCapabilities,
-		ProfileReader:        profileReader,
-		TaskReader:           taskReader,
-		Diagnostic:           logTaskRunnerDiagnostic,
-		OnQuarantinedEffect:  logQuarantinedKeeperEffect,
-		Diffusion:            diffusion,
+		TaskData:                   rt.Dependencies.TaskData,
+		TaskDataAuth:               rt.TaskDataAuth,
+		ReceivingBuilder:           receivingBuilderProvider(rt),
+		TaskFacts:                  taskFactsReader(rt),
+		VerifierMemberReader:       verifierMemberReader,
+		ProfileCapabilities:        profileCapabilities,
+		ProfileReader:              profileReader,
+		TaskReader:                 taskReader,
+		Diagnostic:                 logTaskRunnerDiagnostic,
+		OnQuarantinedEffect:        logQuarantinedKeeperEffect,
+		Diffusion:                  diffusion,
 	}
 	link := wireDispatchRunnerConfig(&runnerCfg, rt)
 	if err := wireReleaseSlotAtDelivery(&runnerCfg, cfg, link); err != nil {

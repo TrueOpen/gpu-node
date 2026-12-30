@@ -120,6 +120,38 @@ func TestMetricsReportAnchorAdmissionOnlyWhenConfigured(t *testing.T) {
 	}
 }
 
+func TestMetricsReportAutoCleanupStateOnlyWhenConfigured(t *testing.T) {
+	_, body := scrape(t, func(context.Context) (NodeState, error) { return NodeState{}, nil })
+	if strings.Contains(body, "cortex_auto_cleanup_") {
+		t.Fatalf("unconfigured auto cleanup reported:\n%s", body)
+	}
+	state := NodeState{AutoCleanup: &AutoCleanupState{
+		Runs:                4,
+		CleanedTasks:        3,
+		RemovedTrash:        2,
+		OrphansReaped:       1,
+		Errors:              1,
+		ConsecutiveFailures: 0,
+		LastSuccessUnix:     1700000000,
+		RetainedBytes:       128,
+	}}
+	_, body = scrape(t, func(context.Context) (NodeState, error) { return state, nil })
+	for _, want := range []string{
+		"cortex_auto_cleanup_runs_total 4",
+		"cortex_auto_cleanup_cleaned_tasks_total 3",
+		"cortex_auto_cleanup_removed_trash_total 2",
+		"cortex_auto_cleanup_orphans_reaped_total 1",
+		"cortex_auto_cleanup_errors_total 1",
+		"cortex_auto_cleanup_consecutive_failures 0",
+		"cortex_auto_cleanup_last_success_timestamp_seconds 1.7e+09",
+		"cortex_auto_cleanup_retained_bytes 128",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestMetricsReportAnchorAdmissionSlotsOnlyUnderASlotSignal(t *testing.T) {
 	state := NodeState{AnchorAdmission: &AnchorAdmissionState{Accepting: true}}
 	_, body := scrape(t, func(context.Context) (NodeState, error) { return state, nil })

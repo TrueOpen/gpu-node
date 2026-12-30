@@ -24,8 +24,11 @@ import (
 const (
 	parkedSweepEvery = 5 * time.Minute
 	// parkedAskEvery is how often the chain is asked about one bundle it still needs,
-	// parkedPerPass how many are asked about at a time.
-	parkedAskEvery      = time.Hour
+	// parkedPerPass how many are asked about at a time. Ten minutes alongside
+	// parkedSweepEvery (5m) ensures retired parked material is overwritten and
+	// deleted within <= 15 minutes after recheck_possible flips to false while
+	// bounding chain query load.
+	parkedAskEvery      = 10 * time.Minute
 	parkedPerPass       = 1000
 	parkedErrorsPerPass = 5
 	noDiskWarnEvery     = time.Hour
@@ -89,6 +92,66 @@ func (p *AuditMaterialPlane) hasParked(id [32]byte) bool {
 	}
 	_, ok := p.keys.ParkedTask(id)
 	return ok
+}
+
+// HoldsTask reports whether this plane currently retains any sampled audit key,
+// active watch entry, or parked bundle for id. Background evidence cleanup
+// treats held tasks as open (fail-closed).
+func (p *AuditMaterialPlane) HoldsTask(id [32]byte) bool {
+	if p == nil {
+		return false
+	}
+	if p.watch != nil && p.watch.has(id) {
+		return true
+	}
+	if p.keys == nil {
+		return false
+	}
+	if p.keys.Has(id) || p.keys.HasReservation(id) {
+		return true
+	}
+	_, parked := p.keys.ParkedTask(id)
+	return parked
+}
+
+// HeldTaskIDs returns all task IDs currently held by this plane across active
+// watch entries, sampled keys, parked bundles, and reservations.
+func (p *AuditMaterialPlane) HeldTaskIDs() ([][32]byte, error) {
+	if p == nil {
+		return nil, nil
+	}
+	seen := map[[32]byte]struct{}{}
+	add := func(id [32]byte) {
+		seen[id] = struct{}{}
+	}
+	if p.watch != nil {
+		for _, id := range p.watch.ids() {
+			add(id)
+		}
+	}
+	if p.keys != nil {
+		tasks, err := p.keys.Tasks()
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range tasks {
+			add(id)
+		}
+		for _, id := range p.keys.ParkedTasks() {
+			add(id)
+		}
+		for _, id := range p.keys.Reserved() {
+			add(id)
+		}
+	}
+	if len(seen) == 0 {
+		return nil, nil
+	}
+	out := make([][32]byte, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 // parkVideo parks a video order's audit material on disk and, when minHeight is
@@ -367,6 +430,55 @@ func auditMaterialState(ctx context.Context, chain v1AuditMaterialViewer, taskID
 		return materialAuditable, nil
 	}
 	return materialNotNeeded, nil
+}
+
+// AuditMaterialCleanupDecision describes the fail-closed V1 audit-material
+// check for evidence cleanup.
+type AuditMaterialCleanupDecision struct {
+	// Needed is true whenever the task's evidence must stay on disk (an active
+	// audit, recheck_possible=true, or an unconfirmed unknown answer under V1).
+	Needed bool
+	// RecheckClosed is true only when the chain authoritatively reported
+	// AuditKnown=true, no open audit, and RecheckPossible=false.
+	RecheckClosed bool
+	// Unknown is true when the chain returned ErrNotFound or AuditKnown=false.
+	Unknown bool
+}
+
+// EvaluateAuditMaterialForCleanup checks whether the chain's V1 audit view
+// permits retiring local evidence for metadata.
+//
+// Fail-closed rules:
+//   - Any chain read error returns an error so callers never delete on
+//     unreadable chain state.
+//   - AuditKnown=true with an open sampled audit or RecheckPossible=true
+//     returns Needed=true.
+//   - AuditKnown=true with no open audit and RecheckPossible=false returns
+//     Needed=false, RecheckClosed=true.
+//   - ErrNotFound or AuditKnown=false returns Unknown=true; callers running
+//     background auto-cleanup require confirmation (e.g. two-pass absent check
+//     past the retention height) before treating an unknown row as cleared.
+func EvaluateAuditMaterialForCleanup(ctx context.Context, keeper any, metadata layout.Evidence) (AuditMaterialCleanupDecision, error) {
+	chain, ok := keeper.(v1AuditMaterialViewer)
+	if !ok {
+		return AuditMaterialCleanupDecision{}, nil
+	}
+	id, err := decodeHexHash32(metadata.TaskID)
+	if err != nil {
+		return AuditMaterialCleanupDecision{}, nil
+	}
+	state, err := auditMaterialState(ctx, chain, id[:])
+	if err != nil {
+		return AuditMaterialCleanupDecision{Needed: true}, err
+	}
+	switch state {
+	case materialAuditable, materialAudited:
+		return AuditMaterialCleanupDecision{Needed: true}, nil
+	case materialNotNeeded:
+		return AuditMaterialCleanupDecision{Needed: false, RecheckClosed: true}, nil
+	default:
+		return AuditMaterialCleanupDecision{Unknown: true}, nil
+	}
 }
 
 // AuditMaterialNeeded reports whether the evidence of a task this node worked must

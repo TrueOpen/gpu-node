@@ -1339,22 +1339,45 @@ func (d *DiffusionWorker) OnV1AuditMaterialDone(ctx context.Context, taskID stri
 			return
 		}
 		_ = d.forgetWithContext(ctx, record, "v1 audit material settled")
+		return
+	}
+	if d.cfg.Service != nil {
+		if chain, ok := d.cfg.Chain.(v1AuditMaterialChainReader); ok {
+			if id, decErr := decodeHexHash32(record.TaskID); decErr == nil {
+				view, vErr := chain.V1AuditMaterial(ctx, id[:])
+				if vErr != nil || !view.GetAuditKnown() {
+					return
+				}
+				if view.GetSampled() && view.GetConclusion() == taskv1.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
+					return
+				}
+				if view.GetRecheckPossible() {
+					return
+				}
+				_ = d.forgetWithContext(ctx, record, "v1 audit material settled")
+			}
+		}
 	}
 }
 
 // stepV1AuditTask checks QueryV1AuditMaterial for a recorded task when
 // AnchorAudit returns ErrNotFound, immediately triggering DELETE on unsampled
 // V1 draws and concluded audits, and ensuring .pin on sampled V1 draws.
-// Video orders behind the ivc service join this path only when the V1 audit
-// material plane is enabled, with paced chain polling.
+// Video, image, and speech orders behind the ivc service all participate in
+// paced V1 cleanup polling so engine-side input/output files are automatically
+// deleted once the chain confirms verification and recheck have ended.
 func (d *DiffusionWorker) stepV1AuditTask(ctx context.Context, record diffusionTaskRecord) (handled bool, err error) {
 	isMM7 := record.MM7Loopback || d.isMM7Loopback()
+	v1Enabled := d.videoAuditMaterialEnabled() || d.materialRoom.Load() != nil
 	isVideo := !isMM7 && d.keepsVideo(record) && d.videoAuditMaterialEnabled()
-	if !isMM7 && !isVideo {
-		return false, nil
-	}
 	if isVideo {
 		return d.stepV1VideoAuditTask(ctx, record)
+	}
+	if !isMM7 && d.cfg.Service != nil && (v1Enabled || !d.keepsVideo(record)) {
+		return d.stepV1ServiceAuditTask(ctx, record)
+	}
+	if !isMM7 {
+		return false, nil
 	}
 	reader, ok := d.cfg.Chain.(v1AuditMaterialChainReader)
 	if !ok {
@@ -1397,6 +1420,55 @@ func (d *DiffusionWorker) stepV1AuditTask(ctx context.Context, record diffusionT
 			d.log.Debug("mm7 stage pin on V1 poll", "task_id", record.TaskID, "error", pinErr)
 		}
 	}
+	return true, nil
+}
+
+// stepV1ServiceAuditTask paces V1AuditMaterial polling for non-MM7 ivc-service
+// orders (image, speech, or video without video-parking) so their engine-side
+// input and output files are deleted via DELETE /v1/order/<id> as soon as the
+// chain confirms recheck_possible=false and no open audit remains.
+func (d *DiffusionWorker) stepV1ServiceAuditTask(ctx context.Context, record diffusionTaskRecord) (handled bool, err error) {
+	reader, ok := d.cfg.Chain.(v1AuditMaterialChainReader)
+	if !ok {
+		return false, nil
+	}
+	taskIDBytes, err := decodeHexHash32(record.TaskID)
+	if err != nil {
+		return false, nil
+	}
+	now := d.cfg.Now()
+	if state, ok := d.v1NextPoll[record.TaskID]; ok && now.Before(state.next) {
+		return state.drawn, nil
+	}
+	if d.v1NextPoll == nil {
+		d.v1NextPoll = map[string]videoV1Poll{}
+	}
+	view, err := reader.V1AuditMaterial(ctx, taskIDBytes[:])
+	if errors.Is(err, chainclient.ErrNotFound) || (err == nil && !view.GetAuditKnown()) {
+		d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1PollEvery)}
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	if view.GetWorker() != "" && view.GetWorker() != d.cfg.Operator {
+		return true, d.forgetWithContext(ctx, record, "the V1 audit names another Worker")
+	}
+	if view.GetDrawHeight() != 0 && !view.GetSampled() {
+		if view.GetRecheckPossible() {
+			d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1RecheckPollEvery), drawn: true}
+			return true, nil
+		}
+		return true, d.forgetWithContext(ctx, record, "the task was not sampled for a V1 audit and recheck closed")
+	}
+	if view.GetConclusion() != taskv1.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
+		if !view.GetRecheckPossible() && !d.holdsV1Material(record.TaskID) {
+			return true, d.forgetWithContext(ctx, record, "the V1 audit is concluded")
+		}
+		d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1PollEvery), drawn: true}
+		return true, nil
+	}
+	d.v1NextPoll[record.TaskID] = videoV1Poll{next: now.Add(videoV1PollEvery), drawn: true}
 	return true, nil
 }
 

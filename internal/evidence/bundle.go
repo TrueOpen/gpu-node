@@ -157,82 +157,95 @@ func (s *Store) PublishBundle(ctx context.Context, req BundleRequest) (BundleRef
 	}
 	sortBundleArtifacts(ref.Artifacts)
 
-	unlock := s.lockPublication(req.ID.taskHash, req.ID.class())
-	defer unlock()
+	publish := func() error {
+		unlock := s.lockPublication(req.ID.taskHash, req.ID.class())
+		defer unlock()
 
-	taskDir := filepath.Join(s.root, taskRelDir(req.ID.taskHash))
-	finalDir := ref.Path
-	stagingDir := filepath.Join(s.root, req.ID.stagingRelDir())
-	if err := s.ensureSafeDir(taskDir); err != nil {
-		return BundleRef{}, err
-	}
-	// The formal parent must be a safe directory before the final entry is
-	// consulted, for the same reason publishArtifact checks it first: Lstat on
-	// the final path follows a symlinked parent.
-	if err := s.ensureSafeDir(filepath.Dir(finalDir)); err != nil {
-		return BundleRef{}, err
+		taskDir := filepath.Join(s.root, taskRelDir(req.ID.taskHash))
+		finalDir := ref.Path
+		stagingDir := filepath.Join(s.root, req.ID.stagingRelDir())
+		if err := s.ensureSafeDir(taskDir); err != nil {
+			return err
+		}
+		// The formal parent must be a safe directory before the final entry is
+		// consulted, for the same reason publishArtifact checks it first: Lstat on
+		// the final path follows a symlinked parent.
+		if err := s.ensureSafeDir(filepath.Dir(finalDir)); err != nil {
+			return err
+		}
+
+		// No-replace publication: this package creates a formal bundle directory
+		// only by the rename below, so an existing one is a complete earlier
+		// publication. Decide between idempotent success and conflict; never
+		// rename onto it.
+		info, err := os.Lstat(finalDir)
+		switch {
+		case err == nil:
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return ErrEvidenceEscape
+			}
+			if err := verifyPublishedBundle(finalDir, ref); err != nil {
+				return err
+			}
+			return s.removeStagingDir(stagingDir)
+		case !errors.Is(err, os.ErrNotExist):
+			return err
+		}
+
+		if err := s.removeStagingDir(stagingDir); err != nil {
+			return err
+		}
+		stagedArtifacts := filepath.Join(stagingDir, artifactsName)
+		if err := s.ensureSafeDir(stagedArtifacts); err != nil {
+			return err
+		}
+		for _, artifact := range ref.Artifacts {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := writeStagedObject(stagedArtifacts, hexDigest(artifact.Digest[:]), artifacts[artifact.Digest], artifact.Digest, artifact.SizeBytes); err != nil {
+				return err
+			}
+		}
+		if err := writeStagedManifest(stagingDir, req.Manifest); err != nil {
+			return err
+		}
+		if err := fsyncDir(stagedArtifacts); err != nil {
+			return err
+		}
+		if err := fsyncDir(stagingDir); err != nil {
+			return err
+		}
+		if s.beforeBundleRename != nil {
+			if err := s.beforeBundleRename(req.ID); err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(stagingDir, finalDir); err != nil {
+			return err
+		}
+		if err := fsyncDir(filepath.Dir(finalDir)); err != nil {
+			return err
+		}
+		if err := fsyncDir(taskDir); err != nil {
+			return err
+		}
+		if err := fsyncDir(filepath.Dir(stagingDir)); err != nil {
+			return err
+		}
+		return verifyPublishedBundle(finalDir, ref)
 	}
 
-	// No-replace publication: this package creates a formal bundle directory
-	// only by the rename below, so an existing one is a complete earlier
-	// publication. Decide between idempotent success and conflict; never
-	// rename onto it.
-	info, err := os.Lstat(finalDir)
-	switch {
-	case err == nil:
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return BundleRef{}, ErrEvidenceEscape
-		}
-		if err := verifyPublishedBundle(finalDir, ref); err != nil {
+	if s.index != nil {
+		if err := s.index.WithSharedArtifactLock(publish); err != nil {
 			return BundleRef{}, err
 		}
-		return ref, s.removeStagingDir(stagingDir)
-	case !errors.Is(err, os.ErrNotExist):
+		return ref, nil
+	}
+	if err := publish(); err != nil {
 		return BundleRef{}, err
 	}
-
-	if err := s.removeStagingDir(stagingDir); err != nil {
-		return BundleRef{}, err
-	}
-	stagedArtifacts := filepath.Join(stagingDir, artifactsName)
-	if err := s.ensureSafeDir(stagedArtifacts); err != nil {
-		return BundleRef{}, err
-	}
-	for _, artifact := range ref.Artifacts {
-		if err := ctx.Err(); err != nil {
-			return BundleRef{}, err
-		}
-		if err := writeStagedObject(stagedArtifacts, hexDigest(artifact.Digest[:]), artifacts[artifact.Digest], artifact.Digest, artifact.SizeBytes); err != nil {
-			return BundleRef{}, err
-		}
-	}
-	if err := writeStagedManifest(stagingDir, req.Manifest); err != nil {
-		return BundleRef{}, err
-	}
-	if err := fsyncDir(stagedArtifacts); err != nil {
-		return BundleRef{}, err
-	}
-	if err := fsyncDir(stagingDir); err != nil {
-		return BundleRef{}, err
-	}
-	if s.beforeBundleRename != nil {
-		if err := s.beforeBundleRename(req.ID); err != nil {
-			return BundleRef{}, err
-		}
-	}
-	if err := os.Rename(stagingDir, finalDir); err != nil {
-		return BundleRef{}, err
-	}
-	if err := fsyncDir(filepath.Dir(finalDir)); err != nil {
-		return BundleRef{}, err
-	}
-	if err := fsyncDir(taskDir); err != nil {
-		return BundleRef{}, err
-	}
-	if err := fsyncDir(filepath.Dir(stagingDir)); err != nil {
-		return BundleRef{}, err
-	}
-	return ref, verifyPublishedBundle(finalDir, ref)
+	return ref, nil
 }
 
 // ReadBundleManifest returns the exact manifest.json bytes of a published

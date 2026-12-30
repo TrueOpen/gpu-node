@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -314,6 +315,8 @@ type VerifyResult struct {
 // start-up, before it looks at any task, and the node must stop raising its
 // hand for the model rather than treat it as a verdict.
 func (c *Checker) Verify(ctx context.Context, model string, task VerifyTask) (VerifyResult, error) {
+	releaseActive := trackActiveVerifyTask(task.Request.RequestID)
+	defer releaseActive()
 	if task.OrderLoras == nil {
 		if len(task.Request.Loras) > 0 {
 			task.OrderLoras = append([]LoraRef{}, task.Request.Loras...)
@@ -346,7 +349,9 @@ func (c *Checker) Verify(ctx context.Context, model string, task VerifyTask) (Ve
 	if err != nil {
 		return VerifyResult{}, err
 	}
+	defer func() { _ = os.Remove(tasks) }()
 	out := filepath.Join(c.WorkDir, "verdict-"+task.Request.RequestID+".json")
+	defer func() { _ = os.Remove(out) }()
 	stdout, err := c.run(ctx, "verify", "--reg", c.RegistryDir, "--model", model, "--tasks", tasks, "--out", out)
 	if err != nil {
 		return VerifyResult{}, err
@@ -413,6 +418,151 @@ func (c *Checker) writeJSON(name string, value any) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+var (
+	activeVerifyTasksMu sync.Mutex
+	activeVerifyTasks   = map[string]int{}
+)
+
+func trackActiveVerifyTask(taskID string) func() {
+	norm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(taskID), "0x"))
+	if norm == "" {
+		return func() {}
+	}
+	activeVerifyTasksMu.Lock()
+	activeVerifyTasks[norm]++
+	activeVerifyTasksMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			activeVerifyTasksMu.Lock()
+			if n := activeVerifyTasks[norm]; n <= 1 {
+				delete(activeVerifyTasks, norm)
+			} else {
+				activeVerifyTasks[norm] = n - 1
+			}
+			activeVerifyTasksMu.Unlock()
+		})
+	}
+}
+
+// IsVerifyTaskActive reports whether taskID (64-hex, case-insensitive) is
+// currently executing Decide or Checker.Verify in this process. Checked per
+// entry after os.ReadDir so periodic orphan sweeps avoid stale-snapshot races.
+func IsVerifyTaskActive(taskID string) bool {
+	norm := strings.ToLower(strings.TrimSpace(taskID))
+	if norm == "" {
+		return false
+	}
+	activeVerifyTasksMu.Lock()
+	active := activeVerifyTasks[norm] > 0
+	activeVerifyTasksMu.Unlock()
+	return active
+}
+
+// ActiveVerifyTaskIDs returns a snapshot of lowercase 64-hex task IDs
+// currently executing Decide or Checker.Verify in this process.
+func ActiveVerifyTaskIDs() map[string]bool {
+	activeVerifyTasksMu.Lock()
+	defer activeVerifyTasksMu.Unlock()
+	if len(activeVerifyTasks) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(activeVerifyTasks))
+	for id := range activeVerifyTasks {
+		out[id] = true
+	}
+	return out
+}
+
+// parseWorkDirTaskID extracts the 64-hex lowercase task ID embedded in a
+// checker work-directory filename (including atomic *.tmp siblings), if any.
+func parseWorkDirTaskID(name string) (id string, matched bool) {
+	base := name
+	isTmp := strings.HasSuffix(base, ".tmp")
+	if isTmp {
+		// Strip trailing .<rand>.tmp or .tmp so patterned prefixes still match.
+		if idx := strings.Index(base, ".json."); idx > 0 {
+			base = base[:idx+len(".json")]
+		}
+	}
+	for _, prefix := range []string{"tasks-", "verdict-", "batches-", "commit-"} {
+		if strings.HasPrefix(base, prefix) && strings.HasSuffix(base, ".json") {
+			cand := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(base, prefix), ".json"))
+			if len(cand) == RequestIDSize && isLowerHex(cand) {
+				return cand, true
+			}
+			return "", false
+		}
+	}
+	if isTmp {
+		if dot := strings.IndexByte(name, '.'); dot == RequestIDSize {
+			cand := strings.ToLower(name[:dot])
+			if isLowerHex(cand) {
+				return cand, true
+			}
+		}
+		return "", true
+	}
+	return "", false
+}
+
+// CleanStaleWorkDir removes orphaned checker request/verdict JSON and temp
+// files left in workDir after a crash. When minAge > 0 (periodic live sweeps),
+// files newer than minAge are left alone so in-flight writes and newly started
+// verifications are never disturbed; isActive is consulted after os.ReadDir
+// and os.Lstat immediately before unlinking. Startup sweeps before verifier
+// runners start may pass isActive=nil, minAge=0.
+func CleanStaleWorkDir(workDir string, isActive func(taskID string) bool, minAge time.Duration) (int, error) {
+	dir := strings.TrimSpace(workDir)
+	if dir == "" {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	removed := 0
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		id, matched := parseWorkDirTaskID(name)
+		if !matched {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		info, lErr := os.Lstat(path)
+		if errors.Is(lErr, os.ErrNotExist) {
+			continue
+		}
+		if lErr != nil {
+			errs = append(errs, lErr)
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			continue
+		}
+		if minAge > 0 && now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		if id != "" && isActive != nil && isActive(id) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
 }
 
 func readJSON(path string, into any) error {

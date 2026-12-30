@@ -56,6 +56,53 @@ func DispatchScopeOwner(ctx context.Context, s *store.Store, scope StoredHash) (
 	return out, found, err
 }
 
+// DispatchScopeIndex holds a single-pass snapshot of retained DispatchRecords
+// indexed by per-ticket evidence scope, owning task hash, and task ID so
+// background cleanup can resolve owners and active namespaces in O(1) without
+// repeating prefix scans under artifact locks.
+type DispatchScopeIndex struct {
+	ByScope    map[StoredHash]DispatchRecord
+	ByTaskHash map[StoredHash][]DispatchRecord
+	ByTaskID   map[StoredHash][]DispatchRecord
+}
+
+// BuildDispatchScopeIndex scans every stored DispatchRecord once.
+func BuildDispatchScopeIndex(ctx context.Context, s *store.Store) (*DispatchScopeIndex, error) {
+	idx := &DispatchScopeIndex{
+		ByScope:    map[StoredHash]DispatchRecord{},
+		ByTaskHash: map[StoredHash][]DispatchRecord{},
+		ByTaskID:   map[StoredHash][]DispatchRecord{},
+	}
+	err := scanDispatchRecords(ctx, s, func(r DispatchRecord) error {
+		scope := DispatchEvidenceScope(r.TaskHash, r.TicketHash)
+		idx.ByScope[scope] = r
+		idx.ByTaskHash[r.TaskHash] = append(idx.ByTaskHash[r.TaskHash], r)
+		if !r.TaskID.IsZero() {
+			idx.ByTaskID[r.TaskID] = append(idx.ByTaskID[r.TaskID], r)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return idx, nil
+}
+
+// TaskHashHasDispatchTicket reports whether any retained dispatch ticket
+// references taskHash, so orphan reconciliation leaves namespaces still tied
+// to dispatch records alone.
+func TaskHashHasDispatchTicket(ctx context.Context, s *store.Store, taskHash StoredHash) (bool, error) {
+	found := false
+	err := scanDispatchRecords(ctx, s, func(r DispatchRecord) error {
+		if r.TaskHash == taskHash {
+			found = true
+			return errStopScan
+		}
+		return nil
+	})
+	return found, err
+}
+
 // DispatchAnchorSlotHolders returns the records whose ticket holds an audit
 // slot of the anchor admission gate while the node runs: an accepted or
 // pending-claim ticket; a recorded ticket whose task still holds a Worker

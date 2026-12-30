@@ -29,10 +29,22 @@ type CleanupConfig struct {
 	RetentionPolicyVersion string
 	MinimumRetentionBlocks uint64
 	TaskStatus             func(context.Context, codec.Hash) (TaskCleanupStatus, error)
+	// ResolveOwner optionally maps a per-ticket evidence scope back to its
+	// owning task hash so the scope inherits the owner's retention heights and
+	// is retired before the owner's metadata row is removed.
+	ResolveOwner func(context.Context, codec.Hash) (codec.Hash, bool, error)
+	// IsActiveNamespace reports whether a task hash without an evidence index
+	// row still belongs to an active task, dispatch ticket, or retained audit
+	// material. Used by ReconcileOrphans; nil is fail-closed.
+	IsActiveNamespace func(context.Context, codec.Hash) (bool, error)
 	// ConfirmDigest is the operator-supplied plan digest. Cleanup refuses to
 	// delete anything until it matches the deterministic digest recomputed
-	// from the current eligible evidence.
+	// from the current eligible evidence, unless AutoConfirm is true.
 	ConfirmDigest string
+	// AutoConfirm lets the daemon's background auto-cleaner retire eligible
+	// evidence without manual digest confirmation. Operator endpoints must
+	// leave this false.
+	AutoConfirm bool
 	// SweepGracePeriod is how long a trashed task directory must remain on disk
 	// before Sweep will delete it.
 	SweepGracePeriod time.Duration
@@ -46,6 +58,10 @@ type CleanupConfig struct {
 type TaskCleanupStatus struct {
 	TerminalOrSettled bool
 	OpenChallenge     bool
+	// RecheckClosed is true when the chain's V1 audit view authoritatively
+	// confirms the order's verification and recheck window has ended
+	// (recheck_possible == false and no open audit).
+	RecheckClosed bool
 }
 
 type CleanupResult struct {
@@ -55,7 +71,10 @@ type CleanupResult struct {
 	// It is lower than Cleaned whenever a task had no local bytes left to move,
 	// which is the normal shape of a retried cleanup.
 	Trashed int
-	Records []CleanupRecord
+	// TrashRemoved counts trashed task directories physically deleted by the
+	// sweep at the end of this call.
+	TrashRemoved int
+	Records      []CleanupRecord
 }
 
 type CleanupPlan struct {
@@ -99,6 +118,7 @@ func (e *CleanupError) Unwrap() error { return e.Err }
 type cleanupItem struct {
 	taskHash codec.Hash
 	metadata layout.Evidence
+	isScope  bool
 }
 
 func PlanCleanup(ctx context.Context, cfg CleanupConfig) (CleanupPlan, error) {
@@ -135,15 +155,43 @@ func Cleanup(ctx context.Context, cfg CleanupConfig) (CleanupResult, error) {
 		return CleanupResult{}, err
 	}
 
-	if cfg.ConfirmDigest == "" {
-		return CleanupResult{}, fmt.Errorf("%w", ErrCleanupDigestRequired)
-	}
-	if plan.Digest != cfg.ConfirmDigest {
-		return CleanupResult{}, fmt.Errorf("%w: got %s want %s", ErrCleanupDigestMismatch, plan.Digest, cfg.ConfirmDigest)
+	if !cfg.AutoConfirm {
+		if cfg.ConfirmDigest == "" {
+			return CleanupResult{}, fmt.Errorf("%w", ErrCleanupDigestRequired)
+		}
+		if plan.Digest != cfg.ConfirmDigest {
+			return CleanupResult{}, fmt.Errorf("%w: got %s want %s", ErrCleanupDigestMismatch, plan.Digest, cfg.ConfirmDigest)
+		}
 	}
 
-	result := CleanupResult{Scanned: len(plan.Items)}
-	for _, item := range plan.Items {
+	// Retire per-ticket child scopes before their owning task rows so the
+	// owner's metadata remains available while every child scope is rechecked.
+	ordered := make([]CleanupPlanItem, 0, len(plan.Items))
+	if cfg.ResolveOwner != nil {
+		var owners []CleanupPlanItem
+		for _, item := range plan.Items {
+			raw, decErr := hex.DecodeString(item.TaskHash)
+			if decErr == nil && len(raw) == len(codec.Hash{}) {
+				var h codec.Hash
+				copy(h[:], raw)
+				ownerHash, isScope, oErr := cfg.ResolveOwner(ctx, h)
+				if oErr != nil {
+					return CleanupResult{}, cleanupFailure(h, "resolve scope owner", oErr)
+				}
+				if isScope && ownerHash != h {
+					ordered = append(ordered, item)
+					continue
+				}
+			}
+			owners = append(owners, item)
+		}
+		ordered = append(ordered, owners...)
+	} else {
+		ordered = plan.Items
+	}
+
+	result := CleanupResult{Scanned: len(ordered)}
+	for _, item := range ordered {
 		taskHashBytes, err := hex.DecodeString(item.TaskHash)
 		if err != nil || len(taskHashBytes) != len(codec.Hash{}) {
 			return result, fmt.Errorf("invalid task hash in cleanup plan: %s", item.TaskHash)
@@ -155,7 +203,8 @@ func Cleanup(ctx context.Context, cfg CleanupConfig) (CleanupResult, error) {
 		if err != nil {
 			return result, cleanupFailure(taskHash, "recheck task cleanup status", err)
 		}
-		if !status.TerminalOrSettled || status.OpenChallenge {
+		cleanupHeightMatured := item.CleanupHeight > 0 && item.CleanupHeight <= cfg.CurrentHeight
+		if !status.TerminalOrSettled || status.OpenChallenge || (!cleanupHeightMatured && !status.RecheckClosed) {
 			continue
 		}
 		// Move the whole task directory out of the live tree before the index
@@ -166,15 +215,22 @@ func Cleanup(ctx context.Context, cfg CleanupConfig) (CleanupResult, error) {
 		// gone, and the next cleanup finds nothing to move and completes the
 		// index delete. The reverse order would drop the only record of which
 		// bytes were still owed a deletion.
-		moved, err := trashTaskDirectory(cfg.Root, taskHash)
-		if err != nil {
-			return result, cleanupFailure(taskHash, "move task directory to trash", err)
+		var moved bool
+		if err := cfg.Index.WithArtifactLock(func() error {
+			var moveErr error
+			moved, moveErr = trashTaskDirectory(cfg.Root, taskHash)
+			if moveErr != nil {
+				return cleanupFailure(taskHash, "move task directory to trash", moveErr)
+			}
+			if idxErr := cfg.Index.CleanupEvidence(ctx, taskHash); idxErr != nil {
+				return cleanupFailure(taskHash, "cleanup evidence", idxErr)
+			}
+			return nil
+		}); err != nil {
+			return result, err
 		}
 		if moved {
 			result.Trashed++
-		}
-		if err := cfg.Index.CleanupEvidence(ctx, taskHash); err != nil {
-			return result, cleanupFailure(taskHash, "cleanup evidence", err)
 		}
 		result.Cleaned++
 		result.Records = append(result.Records, CleanupRecord{
@@ -187,8 +243,10 @@ func Cleanup(ctx context.Context, cfg CleanupConfig) (CleanupResult, error) {
 	// background runner. Whatever this pass does not remove - grace period, a
 	// transient error - stays in trash/ and the next Sweep resumes it, which is
 	// also how a crash mid-delete is recovered.
-	if _, err := Sweep(ctx, cfg); err != nil {
+	if sw, err := Sweep(ctx, cfg); err != nil {
 		return result, err
+	} else {
+		result.TrashRemoved = sw.Removed
 	}
 	return result, nil
 }
@@ -307,8 +365,135 @@ func sweepLocked(ctx context.Context, cfg CleanupConfig) (SweepResult, error) {
 				return result, nil
 			}
 		}
+		// Best-effort removal of now-empty shard directory under trash/.
+		_ = os.Remove(shardPath)
 	}
 	return result, nil
+}
+
+// OrphanReconcileResult reports what ReconcileOrphans found under tasks/.
+type OrphanReconcileResult struct {
+	Scanned       int
+	Trashed       int
+	StagingPruned int
+}
+
+// ReconcileOrphans scans <root>/tasks/ after a restart or during periodic
+// auto-cleanup to reclaim unindexed orphan task directories (left by a crash
+// between disk write and index update, or after an interrupted cleanup) and
+// leftover .staging/ trees for inactive tasks.
+//
+// Fail-closed: cfg.IsActiveNamespace must be provided; any namespace where it
+// reports active or returns an error is left untouched.
+func ReconcileOrphans(ctx context.Context, cfg CleanupConfig) (OrphanReconcileResult, error) {
+	if err := validateCleanupConfig(ctx, cfg); err != nil {
+		return OrphanReconcileResult{}, err
+	}
+	if cfg.IsActiveNamespace == nil {
+		return OrphanReconcileResult{}, nil
+	}
+	var result OrphanReconcileResult
+	err := cfg.Index.WithArtifactLock(func() error {
+		realRoot, err := resolveTrustedRoot(cfg.Root)
+		if err != nil {
+			return err
+		}
+		if _, err := resolveEvidencePath(realRoot, tasksRoot); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		tasksDir := filepath.Join(realRoot, tasksRoot)
+		shards, err := os.ReadDir(tasksDir)
+		if err != nil {
+			return err
+		}
+		for _, shard := range shards {
+			if !validShardHex(shard.Name()) {
+				continue
+			}
+			if _, err := resolveEvidencePath(realRoot, filepath.Join(tasksRoot, shard.Name())); err != nil {
+				return err
+			}
+			if !shard.IsDir() {
+				continue
+			}
+			shardPath := filepath.Join(tasksDir, shard.Name())
+			tasks, err := os.ReadDir(shardPath)
+			if err != nil {
+				return err
+			}
+			for _, task := range tasks {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if !validSHA256Hex(task.Name()) || task.Name()[:2] != shard.Name() {
+					continue
+				}
+				rel := filepath.Join(tasksRoot, shard.Name(), task.Name())
+				if _, err := resolveEvidencePath(realRoot, rel); err != nil {
+					return err
+				}
+				if !task.IsDir() {
+					continue
+				}
+				rawHash, decErr := hex.DecodeString(task.Name())
+				if decErr != nil || len(rawHash) != len(codec.Hash{}) {
+					continue
+				}
+				var taskHash codec.Hash
+				copy(taskHash[:], rawHash)
+				result.Scanned++
+
+				// Check the metadata index and .staging presence before
+				// consulting IsActiveNamespace so already-indexed settled
+				// directories without .staging incur zero callback overhead
+				// under the exclusive artifact lock.
+				_, idxErr := cfg.Index.Evidence(ctx, taskHash)
+				switch {
+				case errors.Is(idxErr, store.ErrNotFound):
+					active, aErr := cfg.IsActiveNamespace(ctx, taskHash)
+					if aErr != nil || active {
+						continue
+					}
+					moved, mErr := trashTaskDirectory(cfg.Root, taskHash)
+					if mErr != nil {
+						return cleanupFailure(taskHash, "trash orphan task directory", mErr)
+					}
+					if moved {
+						result.Trashed++
+					}
+				case idxErr != nil:
+					return cleanupFailure(taskHash, "read metadata during orphan reconcile", idxErr)
+				default:
+					stagingRel := filepath.Join(rel, stagingName)
+					stagingPath, sErr := resolveEvidencePath(realRoot, stagingRel)
+					if errors.Is(sErr, os.ErrNotExist) {
+						continue
+					}
+					if sErr != nil {
+						return sErr
+					}
+					info, lErr := os.Lstat(stagingPath)
+					if lErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+						continue
+					}
+					active, aErr := cfg.IsActiveNamespace(ctx, taskHash)
+					if aErr != nil || active {
+						continue
+					}
+					if rmErr := os.RemoveAll(stagingPath); rmErr != nil {
+						return cleanupFailure(taskHash, "remove stale staging directory", rmErr)
+					}
+					result.StagingPruned++
+				}
+			}
+			_ = os.Remove(shardPath)
+		}
+		return nil
+	})
+	return result, err
 }
 
 // trashTaskDirectory renames a task's whole local directory to
@@ -454,14 +639,45 @@ func eligibleEvidence(ctx context.Context, cfg CleanupConfig) ([]cleanupItem, er
 		if err != nil {
 			return nil, cleanupFailure(taskHash, "read metadata", err)
 		}
+		retentionMeta := metadata
+		isScope := false
+		if cfg.ResolveOwner != nil {
+			ownerHash, ok, oErr := cfg.ResolveOwner(ctx, taskHash)
+			if oErr != nil {
+				return nil, cleanupFailure(taskHash, "resolve scope owner", oErr)
+			}
+			if ok && ownerHash != taskHash {
+				isScope = true
+				ownerMeta, mErr := cfg.Index.Evidence(ctx, ownerHash)
+				if mErr == nil {
+					if retentionMeta.CleanupHeight == 0 {
+						retentionMeta.CleanupHeight = ownerMeta.CleanupHeight
+					}
+					if retentionMeta.RetentionStartHeight == 0 {
+						retentionMeta.RetentionStartHeight = ownerMeta.RetentionStartHeight
+					}
+					if retentionMeta.FinalityHeight == 0 {
+						retentionMeta.FinalityHeight = ownerMeta.FinalityHeight
+					}
+					if !retentionMeta.TerminalOrSettled {
+						retentionMeta.TerminalOrSettled = ownerMeta.TerminalOrSettled
+					}
+				} else if !errors.Is(mErr, store.ErrNotFound) {
+					return nil, cleanupFailure(taskHash, "read scope owner metadata", mErr)
+				}
+			}
+		}
 		// Spec eligibility 5 and 7: nonzero, nonfuture RetentionStartHeight, and
 		// currentHeight - RetentionStartHeight >= MinimumRetentionBlocks. The
 		// clock is RetentionStartHeight, not FinalityHeight: a task that reached
 		// terminal without a settlement finality has no finality height at all,
 		// and gating on that one retained its evidence forever.
-		heightEligible := metadata.CleanupHeight > 0 && metadata.CleanupHeight <= cfg.CurrentHeight &&
-			metadata.RetentionStartHeight > 0 && metadata.RetentionStartHeight <= cutoff
-		if !heightEligible {
+		retentionMatured := retentionMeta.RetentionStartHeight > 0 && retentionMeta.RetentionStartHeight <= cutoff
+		cleanupHeightMatured := retentionMeta.CleanupHeight > 0 && retentionMeta.CleanupHeight <= cfg.CurrentHeight
+		if !retentionMatured {
+			continue
+		}
+		if retentionMeta.CleanupHeight > 0 && !cleanupHeightMatured {
 			continue
 		}
 		// A missing callback is deliberately fail-closed. The daemon must wire
@@ -474,8 +690,18 @@ func eligibleEvidence(ctx context.Context, cfg CleanupConfig) ([]cleanupItem, er
 		if err != nil {
 			return nil, cleanupFailure(taskHash, "read task cleanup status", err)
 		}
+		// When no on-chain CleanupHeight was recorded yet (e.g. a V1 order whose
+		// EventEvidenceCleanupDue was missed), require authoritative V1
+		// recheck_possible=false confirmation before admitting it.
+		if !cleanupHeightMatured && !status.RecheckClosed {
+			continue
+		}
 		if status.TerminalOrSettled && !status.OpenChallenge {
-			items = append(items, cleanupItem{taskHash: taskHash, metadata: metadata})
+			metadata.CleanupHeight = retentionMeta.CleanupHeight
+			metadata.RetentionStartHeight = retentionMeta.RetentionStartHeight
+			metadata.FinalityHeight = retentionMeta.FinalityHeight
+			metadata.TerminalOrSettled = status.TerminalOrSettled
+			items = append(items, cleanupItem{taskHash: taskHash, metadata: metadata, isScope: isScope})
 		}
 	}
 	return items, nil

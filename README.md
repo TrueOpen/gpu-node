@@ -456,13 +456,14 @@ cursor, no evidence, no infer or verify record); a store that holds anything
 keeps its cursor, so leaving it set is harmless on restarts. Events inside the
 lookback are applied as usual, each against the chain's own snapshot of its
 task, so the lookback must cover a task's whole life: use at least the
-evidence retention window (`artifacts.minimum_retention_blocks`, 100800 by
+evidence retention window (`artifacts.minimum_retention_blocks`, 86400 by
 default). Values below 7200 are refused. The node logs the first block it
 reads and how many it skipped.
 
 Pre-v0.3 evidence of finished tasks does not block startup: it is logged as a
-warning and removed by the normal retention cleanup (`cortexctl evidence
-cleanup`) once its retention has passed.
+warning and removed automatically by the background cleanup loop (or manually
+via `cortexctl evidence cleanup`) once its retention and verification window
+have passed.
 
 ### Config migration from the legacy parser
 

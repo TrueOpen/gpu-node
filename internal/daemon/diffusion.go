@@ -385,6 +385,11 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 	}
 	w.reconcilePrivateCASLoRAsOnStartup()
 	w.reconcileMM7TasksOnStartup()
+	if removed, oErr := w.SweepOrphanOpenings(0); oErr != nil {
+		w.log.Warn("startup orphan opening sweep encountered errors", "error", oErr)
+	} else if removed > 0 {
+		w.log.Info("swept orphaned diffusion opening files on startup", "removed", removed)
+	}
 	if cfg.MediaCAS != nil && cfg.MediaCAS.HasEndpoints() {
 		spoolBase := w.casSpoolBaseDir()
 		casSpool := cfg.MediaCAS.SpoolDir()
@@ -2383,11 +2388,119 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	return nil
 }
 
-func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, record *diffusionTaskRecord, why string) error {
-	if !d.serviceHealthProbed.Load() {
-		if !record.PendingDelete && !(d.keepsVideo(*record) && d.videoAuditMaterialEnabled()) {
-			return nil
+// HasTask reports whether this worker currently holds a persisted diffusion
+// task record for taskID (lowercase 64-hex).
+func (d *DiffusionWorker) HasTask(taskID string) bool {
+	if d == nil {
+		return false
+	}
+	_, err := d.tasks.get(strings.ToLower(strings.TrimSpace(taskID)))
+	return err == nil
+}
+
+// HeldTaskIDs returns all persisted diffusion task IDs (lowercase 64-hex).
+func (d *DiffusionWorker) HeldTaskIDs() ([]string, error) {
+	if d == nil {
+		return nil, nil
+	}
+	records, err := d.tasks.list()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(records))
+	for _, rec := range records {
+		if id := strings.ToLower(strings.TrimSpace(rec.TaskID)); id != "" {
+			out = append(out, id)
 		}
+	}
+	return out, nil
+}
+
+// SweepOrphanOpenings removes any <StateDir>/openings/<task_id>.ivo file (or
+// leftover .tmp) that is no longer referenced by a persisted task record.
+// When minAge > 0 (periodic sweeps on a live worker), files newer than minAge
+// are skipped so in-flight atomic writes or newly written openings are never
+// disturbed. Startup sweeps pass minAge = 0 before live work resumes.
+func (d *DiffusionWorker) SweepOrphanOpenings(minAge time.Duration) (int, error) {
+	if d == nil || strings.TrimSpace(d.cfg.StateDir) == "" {
+		return 0, nil
+	}
+	records, err := d.tasks.list()
+	if err != nil {
+		return 0, err
+	}
+	active := make(map[string]bool, len(records))
+	for _, rec := range records {
+		active[strings.ToLower(strings.TrimSpace(rec.TaskID))] = true
+	}
+	openingsDir := filepath.Join(d.cfg.StateDir, "openings")
+	entries, err := os.ReadDir(openingsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	removed := 0
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		var id string
+		switch {
+		case strings.HasSuffix(name, ".tmp"):
+			if dot := strings.IndexByte(name, '.'); dot == imgvid.RequestIDSize {
+				prefix := strings.ToLower(name[:dot])
+				if strings.Trim(prefix, "0123456789abcdef") == "" {
+					id = prefix
+				}
+			}
+		case strings.HasSuffix(name, ".ivo"):
+			cand := strings.TrimSuffix(name, ".ivo")
+			if len(cand) != imgvid.RequestIDSize || strings.Trim(cand, "0123456789abcdef") != "" {
+				continue
+			}
+			id = cand
+		default:
+			continue
+		}
+		path := filepath.Join(openingsDir, name)
+		info, lErr := os.Lstat(path)
+		if errors.Is(lErr, os.ErrNotExist) {
+			continue
+		}
+		if lErr != nil {
+			errs = append(errs, lErr)
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			continue
+		}
+		if minAge > 0 && now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		// Re-check live task state after os.ReadDir/Lstat to avoid TOCTOU
+		// against tasks persisted while the sweep is iterating.
+		if id != "" && (active[id] || d.HasTask(id) || d.files.Registered(id)) {
+			continue
+		}
+		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			errs = append(errs, rmErr)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
+}
+
+func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, record *diffusionTaskRecord, why string) error {
+	if d.cfg.Service == nil || strings.TrimSpace(d.cfg.Service.BaseURL) == "" {
+		return nil
+	}
+	if !d.serviceHealthProbed.Load() {
 		probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
 		health, err := d.cfg.Service.Health(probeCtx)
 		cancel()
@@ -2415,7 +2528,7 @@ func (d *DiffusionWorker) deleteServiceOrderForForget(ctx context.Context, recor
 	deleted, err := d.cfg.Service.DeleteOrder(ctx, record.TaskID)
 	if err != nil {
 		var svcErr *imgvid.ServiceError
-		if errors.As(err, &svcErr) && (svcErr.Status == http.StatusNotFound || svcErr.Status == http.StatusMethodNotAllowed) {
+		if errors.As(err, &svcErr) && (svcErr.Status == http.StatusNotFound || svcErr.Status == http.StatusMethodNotAllowed || svcErr.Status == http.StatusNotImplemented) {
 			probeCtx, cancel := context.WithTimeout(ctx, diffusionProbeTimeout)
 			health, hErr := d.cfg.Service.Health(probeCtx)
 			cancel()
