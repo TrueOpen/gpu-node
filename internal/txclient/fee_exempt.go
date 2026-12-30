@@ -26,6 +26,8 @@ var protocolFeeExemptKinds = map[Kind]bool{
 	MsgChallengeDispatchOmission:       true,
 	MsgChallengeDispatchDraw:           true,
 	MsgReportDispatchRosterUnavailable: true,
+	// Signed by the operator, once a suspension has run out.
+	MsgReactivateVerifier: true,
 }
 
 // ProtocolFeeExemptMaxGas is the chain's gas_wanted bound of an exempt Worker or Verifier

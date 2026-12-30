@@ -80,14 +80,14 @@ func NewOperatorTx(cfg config.Config, keyRef string, opts signer.OpenOptions) (O
 }
 
 // Submit sends one generated Msg of a V1 operator kind and waits for its
-// inclusion.
+// inclusion. A refusal for the fee is returned at once: somebody waits for the answer.
 func (o OperatorTx) Submit(ctx context.Context, kind txclient.Kind, msg proto.Message) (txclient.Observation, error) {
 	payload, err := txclient.MarshalDispatchMessage(kind, msg)
 	if err != nil {
 		return txclient.Observation{}, err
 	}
 	digest := codec.HashWithDomain("TRUEOPEN_V1_OPERATOR_MSG_V1", payload)
-	return o.Client.Submit(ctx, txclient.Request{TaskID: "operator-" + hex.EncodeToString(digest[:8]), Kind: kind, Payload: payload, FeeCap: o.FeeCap, MaterialDigest: digest})
+	return o.Client.Submit(ctx, txclient.Request{TaskID: "operator-" + hex.EncodeToString(digest[:8]), Kind: kind, Payload: payload, FeeCap: o.FeeCap, MaterialDigest: digest, CallerRetries: true})
 }
 
 // LoadReferenceOperatorKey opens the reference Verifier's operator key

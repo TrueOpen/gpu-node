@@ -12,7 +12,7 @@ import (
 func TestI6ProtocolFeeExemptKinds(t *testing.T) {
 	for _, kind := range []Kind{MsgSubmitSignedMaterialReceipt, MsgSubmitInferReceipt, MsgSubmitVerifyCommit,
 		MsgSubmitVerifyResult, MsgSubmitReferenceVerdict, MsgReportDataUnavailable, MsgRequestAdmissionCheck, MsgClaimDispatchCompensation, MsgBatchConfirmModelSupport, MsgWithdrawModelSupport,
-		MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable} {
+		MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable, MsgReactivateVerifier} {
 		if !ProtocolFeeExempt(kind) {
 			t.Fatalf("%s is not exempt", kind)
 		}
@@ -151,7 +151,7 @@ func TestNodeUpkeepOnAChainWithAndWithoutTheExemption(t *testing.T) {
 		"not exempt, with money":    {[]BroadcastResult{noFee, ok}, false, true},
 		"not exempt, without money": {[]BroadcastResult{noFee, noFunds}, true, true},
 	} {
-		for _, kind := range []Kind{MsgBatchConfirmModelSupport, MsgWithdrawModelSupport} {
+		for _, kind := range []Kind{MsgBatchConfirmModelSupport, MsgWithdrawModelSupport, MsgReactivateVerifier} {
 			t.Run(name+string(kind), func(t *testing.T) {
 				signer := &recordingSigner{address: "cortex1operator", signedTx: []byte("signed-tx")}
 				rpc := &pricedRPC{simulatingRPC: &simulatingRPC{scriptedRPC: &scriptedRPC{account: Account{Address: "cortex1operator", Sequence: 7},
