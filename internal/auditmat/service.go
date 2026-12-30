@@ -220,6 +220,8 @@ type taskState struct {
 	windowDue, windowSeen uint64
 	registerNext          time.Time
 	registerFailures      int
+	// rescueNext spaces the receipts of a committed bundle the chain refuses.
+	rescueNext time.Time
 }
 
 // New builds a Service.
