@@ -54,7 +54,8 @@ func unsupportedVideoText(s string) string {
 // weightsInRange reports whether no part of s can get a weight above maxPromptWeight. The weight a
 // group gives replaces the one around it, and every other pair of parentheses multiplies by
 // pairWeight. So nothing gets more than the largest weight given, times pairWeight for each other pair
-// at the deepest place.
+// at the deepest place. The two are taken over the whole text, wherever they stand: a text with a high
+// weight in one place and deep parentheses in another can be refused though no part gets above the limit.
 func weightsInRange(s string) bool {
 	weight := pairWeight
 	for _, m := range groupWeight.FindAllStringSubmatch(s, -1) {
