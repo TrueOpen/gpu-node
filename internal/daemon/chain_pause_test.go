@@ -57,19 +57,19 @@ func TestChainPauseRefusesWhilePausedAndResumes(t *testing.T) {
 	if err := p.Refusal(context.Background()); err != nil {
 		t.Fatal("the cached answer holds inside the refresh interval")
 	}
-	now = now.Add(2 * time.Second)
+	now = now.Add(4 * time.Second) // older than an answer may be: waited for
 	err := p.Refusal(context.Background())
 	if err == nil || !strings.HasPrefix(err.Error(), ChainPausedReason+":") || !strings.Contains(err.Error(), "late_submission") {
 		t.Fatalf("paused refusal = %v", err)
 	}
 	// A failed read does not end the pause.
 	q.set(chainclient.WorkerQuotaSnapshot{}, errors.New("connection refused"))
-	now = now.Add(2 * time.Second)
+	now = now.Add(4 * time.Second)
 	if p.Refusal(context.Background()) == nil {
 		t.Fatal("a failed read must keep the pause")
 	}
 	q.set(chainclient.WorkerQuotaSnapshot{}, nil)
-	now = now.Add(2 * time.Second)
+	now = now.Add(4 * time.Second)
 	if err := p.Refusal(context.Background()); err != nil {
 		t.Fatalf("cleared pause still refuses: %v", err)
 	}

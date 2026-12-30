@@ -82,13 +82,18 @@ func TestChainPauseRefreshDoesNotBlockOtherCallers(t *testing.T) {
 		t.Fatalf("%d reads; want the one refresh only", got)
 	}
 
+	// The caller that found the refresh due does not wait either.
+	if err := <-refreshed; err != nil {
+		t.Fatalf("the refreshing caller got %v; want the last answer", err)
+	}
+
 	// The refresh brings the pause; from then on offers are refused.
 	close(q.gate)
-	if err := <-refreshed; err == nil {
-		t.Fatal("the refreshing caller must see the new pause")
-	}
-	if err := p.Refusal(context.Background()); err == nil {
-		t.Fatal("after the refresh offers must be refused while the chain pauses")
+	for i := 0; p.Refusal(context.Background()) == nil; i++ {
+		if i == 200 {
+			t.Fatal("after the refresh offers must be refused while the chain pauses")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

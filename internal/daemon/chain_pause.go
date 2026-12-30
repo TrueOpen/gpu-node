@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/TrueOpen/cortex/internal/chainclient"
@@ -27,24 +26,13 @@ type WorkerQuotaReader interface {
 // A nil *ChainPause is the unconfigured gate and never refuses. A chain that
 // does not serve the query is treated the same way.
 type ChainPause struct {
-	reader   WorkerQuotaReader
-	operator string
-	refresh  time.Duration
-	now      func() time.Time
-	log      *slog.Logger
-
-	mu          sync.Mutex
-	readAt      time.Time
-	known       bool
-	last        chainclient.WorkerQuotaSnapshot
-	unsupported time.Time // retry after
-	// reading is closed when the read under way ends; nil when none is.
-	reading   chan struct{}
+	held      heldAnswer[chainclient.WorkerQuotaSnapshot]
+	log       *slog.Logger
 	exhausted bool // the last log line said the quota was used up
 }
 
 const (
-	// DefaultChainPauseRefresh is how old a pause answer may be.
+	// DefaultChainPauseRefresh is how often the pause state is read again.
 	DefaultChainPauseRefresh = 5 * time.Second
 	chainPauseUnsupportedFor = 5 * time.Minute
 	chainPauseReadTimeout    = 3 * time.Second
@@ -69,7 +57,14 @@ func NewChainPause(reader WorkerQuotaReader, operator string, refresh time.Durat
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &ChainPause{reader: reader, operator: operator, refresh: refresh, now: now, log: logger.With("component", "chain-pause")}
+	p := &ChainPause{log: logger.With("component", "chain-pause")}
+	p.held = heldAnswer[chainclient.WorkerQuotaSnapshot]{
+		read: func(ctx context.Context) (chainclient.WorkerQuotaSnapshot, error) {
+			return reader.WorkerQuota(ctx, operator)
+		},
+		settle: p.settle, refresh: refresh, timeout: chainPauseReadTimeout, now: now,
+	}
+	return p
 }
 
 // Refusal is nil while the chain lets this Worker take orders, and otherwise
@@ -86,76 +81,41 @@ func (p *ChainPause) Refusal(ctx context.Context) error {
 		strings.Join(chainclient.PauseReasonNames(snap.PauseReasons), ", "))
 }
 
-// Snapshot is the last answer of the chain, read again when it is older than
-// the refresh interval. known is false until the chain has answered once, and
-// on a chain that does not serve the query. A failed read keeps the previous
-// answer: a pause does not end because the node could not be reached.
+// Snapshot is the last answer of the chain (heldAnswer): once it is older than
+// the refresh interval it is read again in the background, and only an answer
+// older than heldAnswerRefreshes intervals is waited for. known is false until
+// the chain has answered once, and on a chain that does not serve the query. A
+// failed read keeps the previous answer: a pause does not end because the node
+// could not be reached.
 //
-// The read runs without the lock (2026-12-21). Before, a caller that found
-// the answer due held the lock for the whole read (up to chainPauseReadTimeout)
-// and every offer evaluated meanwhile waited behind it, inside the Builder's
-// accept window. Now, while one caller reads, the others answer with the last
-// answer at once; only before the first answer do they wait for that read, as
-// before. The answer an offer is judged on is therefore at most the refresh
-// interval plus one read old (it was the refresh interval). Accepting an offer
-// in that gap is not a fault of the Worker: the chain refuses the record of a
-// paused winner and nothing else (node x/task workerBondRuleRefusal).
+// Accepting an offer after the chain paused and before the answer shows it is
+// not a fault of the Worker: the chain refuses the record of a paused winner
+// and nothing else (node x/task workerBondRuleRefusal).
 func (p *ChainPause) Snapshot(ctx context.Context) (snap chainclient.WorkerQuotaSnapshot, known bool) {
 	if p == nil {
 		return chainclient.WorkerQuotaSnapshot{}, false
 	}
-	p.mu.Lock()
-	if wait := p.reading; wait != nil {
-		if p.known {
-			defer p.mu.Unlock()
-			return p.last, true
-		}
-		p.mu.Unlock()
-		select {
-		case <-wait:
-		case <-ctx.Done():
-		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return p.last, p.known
-	}
-	now := p.now()
-	if now.Before(p.unsupported) || (!p.readAt.IsZero() && now.Sub(p.readAt) < p.refresh) {
-		defer p.mu.Unlock()
-		return p.last, p.known
-	}
-	p.readAt = now
-	done := make(chan struct{})
-	p.reading = done
-	p.mu.Unlock()
-
-	rctx, cancel := context.WithTimeout(ctx, chainPauseReadTimeout)
-	got, err := p.reader.WorkerQuota(rctx, p.operator)
-	cancel()
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.reading = nil
-	close(done)
-	switch {
-	case errors.Is(err, chainclient.ErrQueryUnsupported):
-		p.unsupported = now.Add(chainPauseUnsupportedFor)
-		p.known, p.last = false, chainclient.WorkerQuotaSnapshot{}
-		return p.last, false
-	case err != nil:
-		p.log.Debug("Worker quota read failed; keeping the previous answer", "error", err)
-		return p.last, p.known
-	}
-	p.note(got)
-	p.last, p.known = got, true
-	return got, true
+	return p.held.get(ctx)
 }
 
-// note logs the transitions an operator needs to see. Caller holds the lock.
-func (p *ChainPause) note(got chainclient.WorkerQuotaSnapshot) {
-	wasPaused := p.known && p.last.DispatchPaused
+// settle takes the outcome of one read. held.mu is held.
+func (p *ChainPause) settle(got chainclient.WorkerQuotaSnapshot, err error) {
 	switch {
-	case got.DispatchPaused && (!wasPaused || got.PauseReasons != p.last.PauseReasons):
+	case errors.Is(err, chainclient.ErrQueryUnsupported):
+		p.held.forget(chainPauseUnsupportedFor)
+	case err != nil:
+		p.log.Debug("Worker quota read failed; keeping the previous answer", "error", err)
+	default:
+		p.note(got)
+	}
+}
+
+// note logs the transitions an operator needs to see. held.mu is held.
+func (p *ChainPause) note(got chainclient.WorkerQuotaSnapshot) {
+	last := p.held.last
+	wasPaused := p.held.known && last.DispatchPaused
+	switch {
+	case got.DispatchPaused && (!wasPaused || got.PauseReasons != last.PauseReasons):
 		p.log.Warn("the chain has paused dispatch to this Worker; the standing handraise is withdrawn until it is cleared",
 			"reason", ChainPausedReason, "pause_reasons", chainclient.PauseReasonNames(got.PauseReasons))
 	case !got.DispatchPaused && wasPaused:

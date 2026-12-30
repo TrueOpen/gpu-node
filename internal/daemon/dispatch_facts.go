@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -46,7 +47,23 @@ type dispatchFacts struct {
 	epochLen atomic.Uint64
 	vrfMu    sync.Mutex
 	vrfHeld  map[string]heldVrfKey // by Builder
+
+	keyMu   sync.Mutex
+	keyHeld map[string]heldServiceKey // by Builder
 }
+
+// heldServiceKey is a Builder's service key as read at height.
+type heldServiceKey struct {
+	height uint64
+	key    chainclient.ServiceKeySnapshot
+}
+
+// builderKeyHoldBlocks is how many blocks a Builder's service key read ahead is
+// used for before it is read again. Only an accept is decided on a held key
+// (forgetBuilderKey), so one that was replaced meanwhile costs a read at the
+// committed height, not an order. A key revoked meanwhile can be accepted for at
+// most this many blocks.
+const builderKeyHoldBlocks = 10
 
 // heldVrfKey is a Builder's VRF key read while epoch was the serving epoch.
 type heldVrfKey struct {
@@ -58,6 +75,77 @@ type heldVrfKey struct {
 // back to reading the VRF keys at every height: orders of the next epoch
 // arrive then, and only a read at their own height answers them.
 const vrfRereadBlocks = 20
+
+// warmBuilderKey puts builder's service key into the read-ahead set g, from the
+// chain at most once every builderKeyHoldBlocks. A key that is not ACTIVE or is
+// being rotated is read at every height.
+func (f *dispatchFacts) warmBuilderKey(ctx context.Context, g *dispatchFacts, builder string, height uint64) error {
+	f.keyMu.Lock()
+	held, ok := f.keyHeld[builder]
+	f.keyMu.Unlock()
+	if ok && height >= held.height && height-held.height < builderKeyHoldBlocks {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.at(height) {
+			g.keys[[2]string{chainclient.ParticipantTypeBuilder, builder}] = held.key
+		}
+		return nil
+	}
+	key, err := g.CurrentServiceKey(ctx, chainclient.ParticipantTypeBuilder, builder, height)
+	f.keyMu.Lock()
+	defer f.keyMu.Unlock()
+	if err != nil || key.Status != "ACTIVE" || key.HasPendingRotation {
+		delete(f.keyHeld, builder)
+		return err
+	}
+	if f.keyHeld == nil {
+		f.keyHeld = map[string]heldServiceKey{}
+	}
+	f.keyHeld[builder] = heldServiceKey{height: height, key: key}
+	return nil
+}
+
+// forgetBuilderKey makes the next read of builder's service key go to the chain,
+// unless the held read-ahead set read it at its own height. An offer the held
+// set does not accept is decided again at the committed height, which may be the
+// height of that same set, and a key held from an earlier block must not decide
+// it twice.
+func (f *dispatchFacts) forgetBuilderKey(builder string) {
+	w := f.warm.Load()
+	f.keyMu.Lock()
+	held, ok := f.keyHeld[builder]
+	stale := ok && w != nil && held.height != w.height
+	if stale {
+		delete(f.keyHeld, builder)
+	}
+	f.keyMu.Unlock()
+	if stale {
+		w.facts.mu.Lock()
+		delete(w.facts.keys, [2]string{chainclient.ParticipantTypeBuilder, builder})
+		w.facts.mu.Unlock()
+	}
+}
+
+// outsideHeldSet reports whether the held read-ahead set knows the BuilderSet
+// and builder is not in it. Such a Builder dispatches nothing, so its keys are
+// not read ahead; an offer it sends anyway is evaluated with reads of its own.
+func (f *dispatchFacts) outsideHeldSet(builder string) bool {
+	w := f.warm.Load()
+	if w == nil {
+		return false
+	}
+	w.facts.mu.Lock()
+	defer w.facts.mu.Unlock()
+	return w.facts.set != nil && !slices.Contains(w.facts.set.Builders, builder)
+}
+
+// dropWarm forgets the held read-ahead set and the held Builder keys.
+func (f *dispatchFacts) dropWarm() {
+	f.warm.Store(nil)
+	f.keyMu.Lock()
+	f.keyHeld = nil
+	f.keyMu.Unlock()
+}
 
 // servingEpoch is the epoch whose VRF keys are active in the state committed
 // at height. The chain activates the keys of an epoch in the EndBlock of the

@@ -407,6 +407,37 @@ func VerifyOperatorEnvClassOnChain(ctx context.Context, reader chainclient.Opera
 	return chainclient.VerifyOperatorEnvClassOnChain(ctx, reader, operatorAddress, modelID, wantEnvClassID)
 }
 
+// v1FlagRefresh is how often v1_protocol_enabled is read again. The flag changes
+// by governance only; it used to be read for every offer, handraise pass and
+// generation.
+const (
+	v1FlagRefresh     = 5 * time.Second
+	v1FlagReadTimeout = 3 * time.Second
+)
+
+type v1ProtocolFlag struct{ enabled, declared bool }
+
+// v1ProtocolOff reports whether the chain declares v1_protocol_enabled and has it
+// off, from a held answer (heldAnswer). While the flag was never read it is not
+// known to be off.
+func (d *DiffusionWorker) v1ProtocolOff() bool {
+	reader, ok := d.cfg.Chain.(v1ProtocolFlagReader)
+	if !ok {
+		return false
+	}
+	d.v1FlagOnce.Do(func() {
+		d.v1Flag = &heldAnswer[v1ProtocolFlag]{
+			read: func(ctx context.Context) (f v1ProtocolFlag, err error) {
+				f.enabled, f.declared, err = reader.BillingCheckDeclared(ctx)
+				return f, err
+			},
+			refresh: v1FlagRefresh, timeout: v1FlagReadTimeout, now: time.Now,
+		}
+	})
+	flag, known := d.v1Flag.get(context.Background())
+	return known && flag.declared && !flag.enabled
+}
+
 // servesMM7Profile enforces R3-12 (H-8, M-1), R3-13 (M-6, M-8), and R4 (D-9, E-1, E-5, E-7, E-8) on ServesProfile:
 //   - refuses non-V1 profiles (video, ivc4, speech transcription, MediaCAS, or
 //     a chain whose v1_protocol_enabled flag is explicitly false);
@@ -434,13 +465,8 @@ func (d *DiffusionWorker) servesMM7Profile(profile chainclient.CurrentProfileSna
 			}
 		}
 	}
-	if flagReader, ok := d.cfg.Chain.(v1ProtocolFlagReader); ok {
-		probeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		enabled, declared, fErr := flagReader.BillingCheckDeclared(probeCtx)
-		cancel()
-		if fErr == nil && declared && !enabled {
-			return errors.New("mm7 loopback worker refuses non-V1 profiles because chain v1_protocol_enabled is false")
-		}
+	if d.v1ProtocolOff() {
+		return errors.New("mm7 loopback worker refuses non-V1 profiles because chain v1_protocol_enabled is false")
 	}
 	if entry.OrderInput != nil && entry.OrderInput.Lora != nil && !d.hasMM7LoraCatalog() {
 		return errors.New("the MM7 profile's orders name LoRA files and diffusion.mm7_lora_catalog_path is not configured")
