@@ -29,6 +29,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/TrueOpen/cortex/internal/builderclient"
+	"github.com/TrueOpen/cortex/internal/builderdirectory"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/dispatchwire"
@@ -265,6 +266,12 @@ func (f V1VerifyFetcher) Fetch(ctx context.Context, holder string, taskID [32]by
 	}
 	req.ServiceSignature = sig
 	client, err := f.Builders.AuditMaterialClient(ctx, holder)
+	if errors.Is(err, builderdirectory.ErrServiceKeyRevoked) {
+		// The chain itself records that this Task Builder's key is revoked:
+		// the holder's state, not a fault of this node. A seat that kept it to
+		// itself would be charged a miss for a material nobody can serve.
+		return v1verify.Download{}, fmt.Errorf("holder %s cannot serve the material: %w", holder, err)
+	}
 	if err != nil {
 		// Resolving the holder's ingress from the chain and building the
 		// client are this node's steps.

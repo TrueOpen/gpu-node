@@ -37,7 +37,8 @@ var ErrTaskNotFound = errors.New("v1verify: the chain does not know the task")
 
 // ErrLocalFault marks a failure of this node itself (reading the chain,
 // signing, resolving an endpoint, its own configuration): it is never counted
-// against the holder or reported (round 1, 问题 9).
+// against the holder or reported (round 1, 问题 9). A holder whose service key
+// the chain records as revoked is not one of these: that is the holder's state.
 var ErrLocalFault = errors.New("v1verify: this node's own fault")
 
 // SeatRef is one task the chain names this node for (SeatLister).
