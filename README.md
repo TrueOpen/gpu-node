@@ -930,7 +930,8 @@ Upgrade in this order:
      orders that were not sampled (below). A node that serves staged image or
      speech orders, or ivc-service video orders, without a disk copy publishes
      `v1`; so does a node that serves non-video ivc-service diffusion orders
-     (which are not parked on disk). The log line below names the right one.
+     (which are not parked on disk). `cortexctl join publish-endpoint` picks the
+     right one from the configuration, and the log line below names it.
    - `tls_pubkey_hash`: the SHA-256 of the certificate's public key
      (SubjectPublicKeyInfo).
 4. When every node publishes `v2`, governance sets `material_lock_rule` to 1 and

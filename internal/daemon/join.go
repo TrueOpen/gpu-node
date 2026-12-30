@@ -20,6 +20,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/config"
+	"github.com/TrueOpen/cortex/internal/imgvid"
 	"github.com/TrueOpen/cortex/internal/txclient"
 	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
 )
@@ -137,6 +138,34 @@ var (
 	ErrNotPublic = errors.New("the material endpoint is not a public address")
 )
 
+// ownMaterialVersion is AuditMaterialPlane.materialProtocolVersion told from the
+// configuration file alone.
+func ownMaterialVersion(cfg config.Config) (string, error) {
+	var diffusion *DiffusionWorker
+	switch d := cfg.Diffusion; {
+	case !d.Enabled():
+	case d.MM7Loopback:
+		diffusion = &DiffusionWorker{cfg: DiffusionWorkerConfig{MM7Loopback: &imgvid.MM7LoopbackClient{}}}
+	default:
+		registry, err := LoadDiffusionRegistry(d.RegistryPath, d.RegistrySHA256)
+		if err != nil {
+			// Not wrapped: os.ErrNotExist means a missing certificate to the caller.
+			return "", fmt.Errorf("the models of diffusion.registry_path: %v", err)
+		}
+		diffusion = &DiffusionWorker{cfg: DiffusionWorkerConfig{Service: &imgvid.Service{}, Registry: registry}}
+	}
+	a := cfg.AuditMaterial
+	switch {
+	case unsampledKept(diffusion, false):
+		return materialProtocolV2, nil
+	case a.MemoryOnly || !unsampledKept(diffusion, true):
+		return materialProtocolV1, nil
+	case strings.TrimSpace(a.DiskKeyFile) == "" && strings.TrimSpace(cfg.Signer.PasswordFile) == "":
+		return "", ErrMaterialVersion // the disk copy may have a secret this file does not name
+	}
+	return materialProtocolV2, nil
+}
+
 // OwnMaterialEndpoint is what this node must publish in its service descriptor.
 // It changes nothing. Before the node's first start it is os.ErrNotExist: the
 // node makes the certificate.
@@ -145,15 +174,9 @@ func OwnMaterialEndpoint(ctx context.Context, cfg config.Config) (*hubv1.Service
 	if !a.Enabled {
 		return nil, ErrMaterialOff
 	}
-	version := materialProtocolV2
-	if cfg.Diffusion.MM7Loopback {
-		// Such a node keeps every order's material only with a disk copy
-		// (AuditMaterialPlane.keepsUnsampled).
-		if a.MemoryOnly {
-			version = materialProtocolV1
-		} else if strings.TrimSpace(a.DiskKeyFile) == "" && strings.TrimSpace(cfg.Signer.PasswordFile) == "" {
-			return nil, ErrMaterialVersion
-		}
+	version, err := ownMaterialVersion(cfg)
+	if err != nil {
+		return nil, err
 	}
 	identity, err := auditmat.ReadKeyServiceTLS(filepath.Join(cfg.Artifacts.Root, "audit-tls"), a.KeyServiceTLSCertFile, a.KeyServiceTLSKeyFile)
 	if err != nil {
