@@ -68,8 +68,9 @@ type DiskConfig struct {
 	Dir     string
 	ChainID string
 	Secret  *DiskSecret
-	// MinFreeBytes: no bundle is parked (parked.go) when that would leave less
-	// free on the disk, which the copies of sampled tasks need too. 0: no limit.
+	// MinFreeBytes: no room is reserved for a new order when that would leave less
+	// free on the disk. The material of orders already taken is written below it
+	// too. 0: no limit.
 	MinFreeBytes uint64
 	// FreeSpace, when set (tests), is asked instead of the file system for the
 	// free bytes of Dir.
