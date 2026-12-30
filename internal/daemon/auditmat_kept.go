@@ -197,13 +197,17 @@ func (p *AuditMaterialPlane) parkVideo(ctx context.Context, id [32]byte, minHeig
 // (whose evidence is already on disk) and diffusion modes whose unsampled orders are
 // parked on disk with a disk copy configured return true.
 func (p *AuditMaterialPlane) keepsUnsampled() bool {
-	if p.cfg.Diffusion == nil {
+	return unsampledKept(p.cfg.Diffusion, p.diskConfigured())
+}
+
+// unsampledKept is the rule of keepsUnsampled. OwnMaterialEndpoint asks it too, so
+// that `cortexctl join` publishes the version the node expects. d is nil on a pure
+// text node.
+func unsampledKept(d *DiffusionWorker, disk bool) bool {
+	if d == nil {
 		return true
 	}
-	if p.cfg.Diffusion.isMM7Loopback() || p.cfg.Diffusion.servesOnlyPersistedVideo() {
-		return p.diskConfigured()
-	}
-	return false
+	return disk && (d.isMM7Loopback() || d.servesOnlyPersistedVideo())
 }
 
 // servesOnlyPersistedVideo reports whether this diffusion worker serves at least
@@ -357,6 +361,8 @@ func (p *AuditMaterialPlane) sweepParked(ctx context.Context, now time.Time) {
 		if state == materialNotNeeded {
 			if err := p.keys.DropParked(id); err != nil {
 				p.log.Error("kept audit material not removed", "task", task, "error", err)
+			} else {
+				p.log.Info("kept audit material removed: the chain no longer needs it", "task", task, "height", height)
 			}
 		}
 		if state == materialAudited && !p.watch.has(id) {
