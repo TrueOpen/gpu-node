@@ -63,6 +63,7 @@ func NewChainPause(reader WorkerQuotaReader, operator string, refresh time.Durat
 			return reader.WorkerQuota(ctx, operator)
 		},
 		settle: p.settle, refresh: refresh, timeout: chainPauseReadTimeout, now: now,
+		log: p.log, what: "dispatch pause state",
 	}
 	return p
 }

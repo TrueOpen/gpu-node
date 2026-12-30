@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -45,7 +48,8 @@ func (c *chainAnswer) read(ctx context.Context) (int, error) {
 }
 
 func newHeldAnswerForTest(c *chainAnswer) *heldAnswer[int] {
-	return &heldAnswer[int]{read: c.read, refresh: time.Second, timeout: 3 * time.Second, now: time.Now}
+	return &heldAnswer[int]{read: c.read, refresh: time.Second, timeout: 3 * time.Second, now: time.Now,
+		log: slog.New(slog.DiscardHandler), what: "test"}
 }
 
 func TestHeldAnswerRefreshesBehindTheCaller(t *testing.T) {
@@ -99,6 +103,41 @@ func TestHeldAnswerFailedReadsDoNotKeepItYoung(t *testing.T) {
 	})
 }
 
+// Reads that keep failing are logged once after heldAnswerFailingWarn, and once
+// more when the chain answers again. A chain without the query is no failure.
+func TestHeldAnswerWarnsWhenReadsKeepFailing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		c := &chainAnswer{value: 1}
+		h := newHeldAnswerForTest(c)
+		h.log = slog.New(slog.NewTextHandler(&out, nil))
+		ask := func(d time.Duration) {
+			for range d / (500 * time.Millisecond) {
+				h.get(context.Background())
+				time.Sleep(500 * time.Millisecond)
+			}
+		}
+		lines := func(want int, level string) {
+			t.Helper()
+			if got := strings.Count(out.String(), "level="+level); got != want {
+				t.Fatalf("%d %s lines, want %d:\n%s", got, level, want, out.String())
+			}
+		}
+		ask(2 * time.Second)
+		c.set(0, errors.New("connection refused"))
+		ask(heldAnswerFailingWarn - 5*time.Second)
+		lines(0, "WARN")
+		ask(3 * heldAnswerFailingWarn)
+		lines(1, "WARN")
+		c.set(2, nil)
+		ask(5 * time.Second)
+		lines(1, "INFO")
+		c.set(0, chainclient.ErrQueryUnsupported)
+		ask(3 * heldAnswerFailingWarn)
+		lines(1, "WARN")
+	})
+}
+
 // However many offers ask, the chain is read once per refresh interval, which
 // is what the callers that waited for the read made.
 func TestHeldAnswerReadsNoMoreThanOncePerInterval(t *testing.T) {
@@ -149,7 +188,7 @@ func TestChainPauseShowsWithinOneRefresh(t *testing.T) {
 func TestV1ProtocolOffShowsWithinOneRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chain := &slowFlagChain{mm7FakeV1Chain: newMM7FakeV1Chain()}
-		d := &DiffusionWorker{cfg: DiffusionWorkerConfig{Chain: chain}}
+		d := &DiffusionWorker{cfg: DiffusionWorkerConfig{Chain: chain}, log: slog.New(slog.DiscardHandler)}
 		if d.v1ProtocolOff() {
 			t.Fatal("on")
 		}

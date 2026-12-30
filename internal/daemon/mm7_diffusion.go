@@ -432,6 +432,7 @@ func (d *DiffusionWorker) v1ProtocolOff() bool {
 				return f, err
 			},
 			refresh: v1FlagRefresh, timeout: v1FlagReadTimeout, now: time.Now,
+			log: d.log, what: "v1_protocol_enabled",
 		}
 	})
 	flag, known := d.v1Flag.get(context.Background())

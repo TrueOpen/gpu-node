@@ -2,8 +2,12 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/TrueOpen/cortex/internal/chainclient"
 )
 
 // heldAnswerRefreshes is how many refresh intervals an answer may be old and
@@ -11,6 +15,10 @@ import (
 // second, so a held answer is normally at most one interval and one read old;
 // three intervals ride out two slow or lost reads and no more.
 const heldAnswerRefreshes = 3
+
+// heldAnswerFailingWarn is how long every read must have failed before that is
+// logged as a warning.
+const heldAnswerFailingWarn = time.Minute
 
 // heldAnswer keeps the last answer of one chain read, so that evaluating an
 // offer does not wait for that read. It starts no loop of its own: a read is
@@ -22,13 +30,17 @@ const heldAnswerRefreshes = 3
 //     once, and a read in the background for the next caller.
 //   - Older than that, or never answered: the caller waits for the read.
 //
-// A failed read keeps the previous answer and does not make it younger.
+// A failed read keeps the previous answer and does not make it younger. If the
+// read a caller waited for fails as well, that caller still gets the previous
+// answer; a warning is logged once reads have failed for heldAnswerFailingWarn.
 type heldAnswer[T any] struct {
 	read    func(context.Context) (T, error)
 	settle  func(got T, err error) // called with every outcome, before callers see it; may be nil
 	refresh time.Duration
 	timeout time.Duration
 	now     func() time.Time
+	log     *slog.Logger
+	what    string // what is read, for the log
 
 	mu       sync.Mutex
 	last     T
@@ -37,6 +49,9 @@ type heldAnswer[T any] struct {
 	goodAt   time.Time // when the read behind last began
 	notUntil time.Time // no read before this (hold)
 	reading  chan struct{}
+
+	failingSince time.Time // when the first of the reads that failed in a row began
+	warned       bool
 }
 
 // get is the answer to act on. known is false while there is none: the chain
@@ -90,8 +105,33 @@ func (h *heldAnswer[T]) ask(ctx context.Context, began time.Time, done chan stru
 	if h.settle != nil {
 		h.settle(got, err)
 	}
+	h.report(began, err)
 	if err == nil {
 		h.last, h.known, h.goodAt = got, true, began
+	}
+}
+
+// report warns once when every read has failed for heldAnswerFailingWarn, and
+// says when one succeeds again. mu is held.
+func (h *heldAnswer[T]) report(began time.Time, err error) {
+	if err == nil || errors.Is(err, chainclient.ErrQueryUnsupported) {
+		if h.warned {
+			h.log.Info("the chain answers this read again", "read", h.what, "failed_for", began.Sub(h.failingSince).Round(time.Second))
+		}
+		h.failingSince, h.warned = time.Time{}, false
+		return
+	}
+	if h.failingSince.IsZero() {
+		h.failingSince = began
+	}
+	if failed := h.now().Sub(h.failingSince); failed >= heldAnswerFailingWarn && !h.warned {
+		h.warned = true
+		age := "never read"
+		if h.known {
+			age = h.now().Sub(h.goodAt).Round(time.Second).String()
+		}
+		h.log.Warn("a chain read keeps failing; its last answer stays in use", "read", h.what,
+			"failing_for", failed.Round(time.Second), "answer_age", age, "error", err)
 	}
 }
 
