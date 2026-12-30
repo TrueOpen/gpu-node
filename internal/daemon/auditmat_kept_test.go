@@ -367,7 +367,13 @@ func TestMaterialThatCannotBeKept(t *testing.T) {
 	}
 	check("the disk works again", p, false, false)
 
-	check("too little is free", plane(AuditMaterialPlaneConfig{DiskDir: filepath.Join(t.TempDir(), "disk"), DiskSecret: secret(), MinFreeDisk: 1 << 60}), true, true)
+	// Below the free-space floor no new orders are taken, and the material of a taken
+	// order is kept all the same.
+	low := plane(AuditMaterialPlaneConfig{DiskDir: filepath.Join(t.TempDir(), "disk"), DiskSecret: secret(), MinFreeDisk: 1 << 60})
+	check("too little is free", low, false, true)
+	if parked := low.keys.ParkedTasks(); len(parked) != 1 || parked[0] != id {
+		t.Fatalf("too little is free: parked %x", parked)
+	}
 }
 
 // Only an answer that says the staged file is not there, or another file, is a loss.

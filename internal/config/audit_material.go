@@ -55,8 +55,8 @@ type AuditMaterialConfig struct {
 	// trueopen-audit-material, then signer.password_file, then
 	// signer.password_env. With none of them the material is in memory only.
 	DiskKeyFile string `yaml:"disk_key_file"`
-	// MinFreeDiskBytes stays free on the disk of the copy: below it the material of
-	// orders that were not sampled is not written and no new orders are taken.
+	// MinFreeDiskBytes is the free space of the disk of the copy below which no new
+	// orders are taken. The material of orders already taken is still written.
 	// Default 20 GiB.
 	MinFreeDiskBytes uint64 `yaml:"min_free_disk_bytes"`
 	// PollIntervalMS spaces the passes over the sampled tasks this node is

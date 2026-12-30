@@ -68,11 +68,9 @@ func (d *DiskCopy) parkedTasks() [][32]byte {
 }
 
 // park seals packed under a key of its own. The files are written aside and moved
-// into place together.
+// into place together. It does not look at MinFreeBytes: the room of a taken order was
+// checked when it was offered, and only a write that fails keeps its bundle off the disk.
 func (d *DiskCopy) park(p Parked, packed []byte) error {
-	if err := d.room(uint64(len(packed))); err != nil {
-		return err
-	}
 	key, err := auditmaterial.NewKey()
 	if err != nil {
 		return err
@@ -113,22 +111,6 @@ func (d *DiskCopy) park(p Parked, packed []byte) error {
 		return err
 	}
 	return syncDir(d.cfg.Dir)
-}
-
-// room fails when size more bytes would leave less than MinFreeBytes free.
-func (d *DiskCopy) room(size uint64) error {
-	least := d.cfg.MinFreeBytes
-	if least == 0 {
-		return nil
-	}
-	free, err := d.freeBytes()
-	if err != nil {
-		return err
-	}
-	if size > math.MaxUint64-least || free < least+size {
-		return fmt.Errorf("%d bytes are free and %d must stay free", free, least)
-	}
-	return nil
 }
 
 // orderRoom fails unless free disk space strictly exceeds MinFreeBytes plus
@@ -271,7 +253,9 @@ func (s *KeyStore) DropParked(taskID [32]byte) error {
 }
 
 // Park seals the bundle of a task that was not sampled on disk, so that the sources
-// it is built from can go. A task that is parked already is left as it is.
+// it is built from can go. A task that is parked already is left as it is. The
+// free-space floor stops new orders, not this: until it is parked, the bundle of a
+// taken order may exist in memory alone and would not survive a reboot.
 func (s *Service) Park(ctx context.Context, task TaskRef) error {
 	keys := s.cfg.Keys
 	if _, ok := keys.ParkedTask(task.TaskID); ok {
@@ -279,9 +263,6 @@ func (s *Service) Park(ctx context.Context, task TaskRef) error {
 	}
 	if !keys.CanPark() {
 		return ErrNoDiskCopy
-	}
-	if err := keys.disk.room(0); err != nil { // before the sources are read
-		return fmt.Errorf("%w: task %s: %w", ErrNotParked, hex.EncodeToString(task.TaskID[:]), err)
 	}
 	height, err := s.chain.Height(ctx)
 	if err != nil {

@@ -973,11 +973,13 @@ until the chain says that it is no longer needed:
 - Image and speech orders: the bundle is encrypted and written to
   `<disk_copy_dir>/parked`, and then the staged files are released. This needs
   the disk copy described below. Without it the node logs an alarm, and such an
-  order is refunded to the user if it is audited. If the write fails, or free
-  disk space does not strictly exceed `audit_material.min_free_disk_bytes`
-  (default 20 GiB) plus the bytes reserved for in-flight orders, the node
-  pauses taking new orders (both on the standing handraise and when answering
-  offers) and keeps staged files until a write succeeds.
+  order is refunded to the user if it is audited. The node pauses taking new
+  orders (both on the standing handraise and when answering offers) when a write
+  fails, or when free disk space does not strictly exceed
+  `audit_material.min_free_disk_bytes` (default 20 GiB) plus the bytes reserved
+  for in-flight orders. Low disk space alone does not stop the material of orders
+  already taken from being written; if a write fails, the staged files are kept
+  until one succeeds.
   Plan the disk for all orders of the time between two payments. Two nodes must
   not share one `disk_copy_dir`.
 - Video orders: the bundle is encrypted and written to `<disk_copy_dir>/parked`
