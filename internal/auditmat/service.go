@@ -63,6 +63,8 @@ type Chain interface {
 	ServiceKey(ctx context.Context, role, operator string) (ServiceKey, error)
 	// TaskBuilders returns the task's selected Task Builders.
 	TaskBuilders(ctx context.Context, taskID [32]byte) ([]string, error)
+	// WorkerCommits reports whether material_lock_rule 1 is on.
+	WorkerCommits(ctx context.Context) (bool, error)
 }
 
 // TaskRef names one task this Worker executed.
@@ -387,11 +389,15 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 		st.drawSaved = d
 	}
 	m := view.GetMaterial()
+	committed, err := s.byWorker(ctx, view)
+	if err != nil {
+		return StatusPending, err
+	}
 	await, reupload := awaiting(m)
 	if !await {
 		// LOCKED: the Verifiers work; keep the key for FetchAuditKey and offer
 		// the envelope to the task's other Task Builders.
-		if byWorker(view) && m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+		if committed && m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
 			return s.offerCommitted(ctx, st, task, m), nil
 		}
 		return s.offerCopies(ctx, st, task, m), nil
@@ -401,8 +407,8 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	// rescued on chain when the window is about to close.
 	if held, fp, ok, err := s.heldReceipt(task.TaskID, m, reupload); err != nil {
 		return StatusPending, err
-	} else if ok && byWorker(view) {
-		return StatusPending, s.driveCommitted(ctx, st, task, m, head, held, fp)
+	} else if ok && committed {
+		return StatusPending, s.driveCommitted(ctx, st, task, view, head, held, fp)
 	} else if ok {
 		return StatusPending, s.maybeRescue(ctx, st, task, m, head, held, fp)
 	}
@@ -410,8 +416,8 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	if s.unsupported(st) {
 		return StatusIdle, nil
 	}
-	alone := byWorker(view) && s.actAlone(st, m, head)
-	if byWorker(view) && !alone && s.cfg.Keys.Unopened(task.TaskID, phaseKey) {
+	alone := committed && s.actAlone(st, m, head)
+	if committed && !alone && s.cfg.Keys.Unopened(task.TaskID, phaseKey) {
 		// A Task Builder may still lock the bundle committed to before the
 		// reboot: another one is built only when none did.
 		return StatusPending, nil
@@ -422,7 +428,7 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 			s.cfg.Log.Error("audit material not registered", "task", fmt.Sprintf("%x", task.TaskID), "due_height", m.GetDueHeight(), "error", err)
 		}
 	}
-	s.startUpload(ctx, st, task, m, reupload, phaseKey, byWorker(view))
+	s.startUpload(ctx, st, task, m, reupload, phaseKey, committed)
 	return StatusPending, nil
 }
 
@@ -526,6 +532,10 @@ func (s *Service) rescue(ctx context.Context, st *taskState, task TaskRef, m *ta
 	}
 	msg := &taskv1.MsgSubmitSignedMaterialReceipt{Receipt: proto.Clone(r).(*taskv1.SignedMaterialReceiptV1), SubmitterAddress: s.cfg.WorkerServiceAddress}
 	if err := s.rescuer.SubmitSignedMaterialReceipt(ctx, task.TaskID, msg); err != nil {
+		if s.lockedMeanwhile(ctx, task, refOfReceipt(r, fp)) {
+			st.rescued[fp] = true
+			return nil
+		}
 		return fmt.Errorf("auditmat: self-rescue of task %x: %w", task.TaskID, err)
 	}
 	st.rescued[fp] = true

@@ -209,6 +209,24 @@ func (k *ruledKeeper) MaterialRules(context.Context) (uint32, uint32, error) {
 	return k.rule, k.recheck, k.ruleErr
 }
 
+func TestMaterialServiceReadsTheChainsRule(t *testing.T) {
+	k := &ruledKeeper{}
+	chain := auditMaterialChain{keeper: struct {
+		AuditMaterialKeeper
+		*ruledKeeper
+	}{nil, k}}
+	for _, rule := range []uint32{0, 1} {
+		k.rule = rule
+		if commits, err := chain.WorkerCommits(context.Background()); err != nil || commits != (rule == 1) {
+			t.Fatalf("rule %d: %v, %v", rule, commits, err)
+		}
+	}
+	k.ruleErr = errors.New("rpc down")
+	if _, err := chain.WorkerCommits(context.Background()); !errors.Is(err, k.ruleErr) {
+		t.Fatal(err)
+	}
+}
+
 // Under rule 1 a Worker whose endpoint is missing takes no new orders; a chain
 // that cannot be read neither stops nor starts them.
 func TestUnpublishedMaterialEndpointStopsNewOrders(t *testing.T) {

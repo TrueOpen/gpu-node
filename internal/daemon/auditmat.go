@@ -62,6 +62,15 @@ func (c auditMaterialChain) AuditMaterial(ctx context.Context, taskID [32]byte) 
 	return view, err
 }
 
+func (c auditMaterialChain) WorkerCommits(ctx context.Context) (bool, error) {
+	rules, ok := c.keeper.(materialRuleReader)
+	if !ok {
+		return false, nil
+	}
+	rule, _, err := rules.MaterialRules(ctx)
+	return rule != 0, err
+}
+
 func (c auditMaterialChain) ServiceKey(ctx context.Context, role, operator string) (auditmat.ServiceKey, error) {
 	participant := chainclient.ParticipantTypeBuilder
 	if role == "CORTEX" {
