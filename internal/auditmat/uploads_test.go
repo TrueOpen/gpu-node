@@ -164,3 +164,24 @@ func TestUploadEndsWithTheAudit(t *testing.T) {
 		t.Fatalf("the upload went on, or left material: %v", f.keys.Has(f.task.TaskID))
 	}
 }
+
+// A task that found every place of its Task Builder taken is uploaded on the next
+// poll, not a retry interval later.
+func TestUploadThatFoundNoPlaceGoesOnTheNextPoll(t *testing.T) {
+	f := newFixture(t)
+	f.svc.mu.Lock()
+	f.svc.inUse[f.builder.operator] = builderParallel
+	f.svc.mu.Unlock()
+	f.advanceStatus()
+	if puts, _ := f.builder.counts(); puts != 0 {
+		t.Fatal("uploaded without a place")
+	}
+	f.svc.mu.Lock()
+	delete(f.svc.inUse, f.builder.operator)
+	f.svc.mu.Unlock()
+	f.advance(time.Second)
+	f.advanceStatus()
+	if puts, _ := f.builder.counts(); puts != 1 {
+		t.Fatalf("%d uploads on the next poll", puts)
+	}
+}

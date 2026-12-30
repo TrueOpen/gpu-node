@@ -16,7 +16,7 @@ import (
 func (f *fixture) rechecked() *fixture {
 	f.chain.mu.Lock()
 	defer f.chain.mu.Unlock()
-	f.chain.commits = true
+	f.chain.views[f.task.TaskID].Panel = nil
 	return f
 }
 
@@ -47,7 +47,7 @@ func TestRecheckedOrderIsCommittedToAtOnce(t *testing.T) {
 // The receipt is submitted soon, and only once, when no Task Builder locks it.
 func TestRecheckedOrdersReceiptIsSubmittedEarly(t *testing.T) {
 	f := newFixture(t).rechecked()
-	f.run()
+	f.received()
 	f.chain.head = 109 // the Task Builders have ten blocks from 100
 	f.run()
 	if f.rescuer.count() != 0 {
@@ -82,6 +82,7 @@ func TestRegistrationThatComesSecondIsDone(t *testing.T) {
 		f.builder.with(func(b *fakeBuilder) { b.unavailable = !byReceipt })
 		_ = f.step()
 		f.svc.offers.Wait()
+		_ = f.step() // sees the receipt, if there is one
 		fps, err := f.keys.Fingerprints(f.task.TaskID)
 		if err != nil || len(fps) != 1 {
 			t.Fatal(len(fps), err)
@@ -111,17 +112,6 @@ func TestRegistrationThatComesSecondIsDone(t *testing.T) {
 		if f.rescuer.attempts != 1 {
 			t.Fatalf("by receipt %v: %d transactions", byReceipt, f.rescuer.attempts)
 		}
-	}
-}
-
-func TestUnreadRuleHandsOutNothing(t *testing.T) {
-	f := newFixture(t)
-	f.chain.commitsErr = errors.New("rpc down")
-	if err := f.step(); !errors.Is(err, f.chain.commitsErr) {
-		t.Fatal(err)
-	}
-	if puts, _ := f.builder.counts(); puts != 0 {
-		t.Fatal("uploaded without knowing the rule")
 	}
 }
 
@@ -187,7 +177,7 @@ func TestTwentyRecheckedOrdersAreLockedEarly(t *testing.T) {
 // round, until the end of the window is near.
 func TestRefusedReceiptIsSentAgainAfterAWhile(t *testing.T) {
 	f := newFixture(t).rechecked()
-	f.run()
+	f.received()
 	f.rescuer.refuse = errors.New("rejected")
 	rounds := func(n int) int {
 		before := f.rescuer.attempts
@@ -209,5 +199,85 @@ func TestRefusedReceiptIsSentAgainAfterAWhile(t *testing.T) {
 	f.rescuer.refuse = nil
 	if n := rounds(3); n != 1 || f.rescuer.count() != 1 {
 		t.Fatalf("once the chain takes it: %d transactions, %d receipts", n, f.rescuer.count())
+	}
+}
+
+// The ten blocks run from the receipt, not from the start of the window: a
+// large bundle can take longer than that to upload.
+func TestLateReceiptStillLeavesTheTaskBuildersTheirTime(t *testing.T) {
+	for _, late := range []uint64{130, 220} { // before and after half of the window (100 to 315)
+		f := newFixture(t).rechecked()
+		f.builder.with(func(b *fakeBuilder) { b.unavailable = true })
+		f.chain.head = late - 1
+		_ = f.step()
+		if late > 208 {
+			f.svc.state(f.task.TaskID).windowSeen = 100
+		}
+		f.builder.with(func(b *fakeBuilder) { b.unavailable = false })
+		f.advance(time.Minute)
+		_ = f.step() // the upload that brings the receipt
+		if f.heldReceipts() != 1 {
+			t.Fatal("no receipt")
+		}
+		f.rescuer.registered = nil
+		f.chain.head = late
+		f.run()
+		f.chain.head = late + 9
+		f.run()
+		if f.rescuer.count() != 0 || len(f.rescuer.registered) != 0 {
+			t.Fatalf("receipt at %d: sent before the Task Builders had their time", late)
+		}
+		f.chain.head++
+		f.run()
+		if f.rescuer.count() != 1 {
+			t.Fatalf("receipt at %d: %d receipts sent", late, f.rescuer.count())
+		}
+		if want := min(late+10+submitBlocks, 315); f.rescuer.until != want {
+			t.Fatalf("receipt at %d: waited for until %d, want %d", late, f.rescuer.until, want)
+		}
+	}
+}
+
+// In the late window the receipt goes at once and on every round.
+func TestReceiptInTheLateWindowIsSentOnEveryRound(t *testing.T) {
+	f := newFixture(t).rechecked()
+	f.run()
+	f.chain.material(f.task.TaskID, func(m *taskv1.MaterialLockState) {
+		m.Phase, m.DueHeight = taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, 500
+	})
+	f.chain.head = 316
+	f.rescuer.refuse = errors.New("rejected")
+	for i := range 3 {
+		before := f.rescuer.attempts
+		f.advance(time.Second)
+		_, _ = f.svc.Advance(context.Background(), f.task)
+		if f.rescuer.attempts == before {
+			t.Fatalf("round %d sent nothing", i)
+		}
+	}
+	f.rescuer.refuse = nil
+	f.advance(time.Second)
+	f.run()
+	if f.rescuer.count() != 1 {
+		t.Fatalf("%d receipts taken", f.rescuer.count())
+	}
+}
+
+// A receipt the chain keeps refusing gives way to the bare registration once half
+// of the window is over.
+func TestRefusedReceiptGivesWayToTheRegistration(t *testing.T) {
+	f := newFixture(t).rechecked()
+	f.received()
+	f.rescuer.refuseReceipts = errors.New("rejected: the Task Builder's key is revoked")
+	f.chain.head = 110
+	_, _ = f.svc.Advance(context.Background(), f.task)
+	if f.rescuer.attempts != 1 || len(f.rescuer.registered) != 0 {
+		t.Fatalf("first half: %d transactions, %d registrations", f.rescuer.attempts, len(f.rescuer.registered))
+	}
+	f.chain.head = 208
+	f.advance(time.Minute)
+	_, _ = f.svc.Advance(context.Background(), f.task)
+	if len(f.rescuer.registered) != 1 || f.rescuer.until != 208+submitBlocks {
+		t.Fatalf("second half: %d registrations, until %d", len(f.rescuer.registered), f.rescuer.until)
 	}
 }
