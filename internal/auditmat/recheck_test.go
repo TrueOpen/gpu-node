@@ -182,3 +182,32 @@ func TestTwentyRecheckedOrdersAreLockedEarly(t *testing.T) {
 		}
 	}
 }
+
+// A chain that keeps refusing the receipt gets it every 15 seconds, not on every
+// round, until the end of the window is near.
+func TestRefusedReceiptIsSentAgainAfterAWhile(t *testing.T) {
+	f := newFixture(t).rechecked()
+	f.run()
+	f.rescuer.refuse = errors.New("rejected")
+	rounds := func(n int) int {
+		before := f.rescuer.attempts
+		for range n {
+			f.advance(time.Second)
+			_, _ = f.svc.Advance(context.Background(), f.task)
+			f.svc.offers.Wait()
+		}
+		return f.rescuer.attempts - before
+	}
+	f.chain.head = 110
+	if n := rounds(30); n != 2 {
+		t.Fatalf("%d transactions in 30 seconds", n)
+	}
+	f.chain.material(f.task.TaskID, func(m *taskv1.MaterialLockState) { f.chain.head = m.DueHeight - 5 })
+	if n := rounds(10); n < 10 {
+		t.Fatalf("%d transactions in the last 10 rounds", n)
+	}
+	f.rescuer.refuse = nil
+	if n := rounds(3); n != 1 || f.rescuer.count() != 1 {
+		t.Fatalf("once the chain takes it: %d transactions, %d receipts", n, f.rescuer.count())
+	}
+}

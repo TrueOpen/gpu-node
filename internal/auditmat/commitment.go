@@ -230,18 +230,24 @@ const recheckLockBlocks = 10
 func (s *Service) driveCommitted(ctx context.Context, st *taskState, task TaskRef, view *taskv1.V1AuditMaterialViewV1, head uint64, r *taskv1.SignedMaterialReceiptV1, fp [32]byte) error {
 	m := view.GetMaterial()
 	s.commitToAll(ctx, st, task, refOfReceipt(r, fp))
-	if !s.actAlone(st, m, head) {
-		if view.GetPanel() == nil && head >= st.windowSeen+recheckLockBlocks {
-			return s.rescue(ctx, st, task, m, head, r, fp)
-		}
+	alone := s.actAlone(st, m, head)
+	if !alone && (view.GetPanel() != nil || head < st.windowSeen+recheckLockBlocks) {
 		return nil
 	}
+	// A receipt the chain refused goes again after a while; near the end of the
+	// window and in the late window, on every round.
+	now := s.cfg.Now()
+	urgent := m.GetPhase() == taskv1.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE || m.GetDueHeight() <= head+s.cfg.RescueMarginBlocks
 	var err error
-	if !st.rescued[fp] {
+	if !st.rescued[fp] && (urgent || !now.Before(st.rescueNext)) {
+		st.rescueNext = now.Add(maxRegisterRetry)
 		if err = s.rescue(ctx, st, task, m, head, r, fp); err == nil {
 			st.registerNext = s.cfg.Now().Add(s.cfg.RetryInterval)
 			return nil
 		}
+	}
+	if !alone {
+		return err
 	}
 	return errors.Join(err, s.register(ctx, st, task, PhaseKey(false, 0)))
 }
