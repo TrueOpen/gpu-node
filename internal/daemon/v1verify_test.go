@@ -197,12 +197,12 @@ func TestV1TransactionsCarryTheFeeCap(t *testing.T) {
 	rescue := auditMaterialRescuer{submitter: rt.WorkloadSubmitter, feeCap: rt.TxFeeCap()}
 	if err := rescue.SubmitSignedMaterialReceipt(context.Background(), [32]byte{2}, &taskv1.MsgSubmitSignedMaterialReceipt{
 		Receipt: &taskv1.SignedMaterialReceiptV1{TaskId: make([]byte, 32), MaterialBundleHash: make([]byte, 32), AuditKeyFingerprint: make([]byte, 32),
-			BuilderServiceSignature: make([]byte, 64), BuilderOperatorAddress: op}}); err != nil {
+			BuilderServiceSignature: make([]byte, 64), BuilderOperatorAddress: op}}, 130); err != nil {
 		t.Fatal(err)
 	}
 	if last := work.reqs[len(work.reqs)-1]; last.FeeCap.Amount != 1000 {
 		t.Fatalf("self-rescue without a fee cap: %+v", last)
-	} else if !last.CallerRetries {
+	} else if !last.CallerRetries || last.DeadlineHeight != 130 {
 		t.Fatal("a refused self-rescue must not hold up the next task")
 	}
 }

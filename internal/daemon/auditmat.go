@@ -63,15 +63,6 @@ func (c auditMaterialChain) AuditMaterial(ctx context.Context, taskID [32]byte) 
 	return view, err
 }
 
-func (c auditMaterialChain) WorkerCommits(ctx context.Context) (bool, error) {
-	rules, ok := c.keeper.(materialRuleReader)
-	if !ok {
-		return false, nil
-	}
-	rule, _, err := rules.MaterialRules(ctx)
-	return rule != 0, err
-}
-
 func (c auditMaterialChain) ServiceKey(ctx context.Context, role, operator string) (auditmat.ServiceKey, error) {
 	participant := chainclient.ParticipantTypeBuilder
 	if role == "CORTEX" {
@@ -286,6 +277,11 @@ func pinInterceptor(pin string) connect.UnaryInterceptorFunc {
 	}
 }
 
+// auditMaterialSubmitTimeout bounds one submission where the height bound does
+// not end it: no block is made, or the transactions of this account are queued.
+// The next submission goes on with the same transaction.
+const auditMaterialSubmitTimeout = 30 * time.Second
+
 // auditMaterialRescuer submits MsgSubmitSignedMaterialReceipt under this
 // Worker's current service address.
 type auditMaterialRescuer struct {
@@ -295,7 +291,7 @@ type auditMaterialRescuer struct {
 	feeCap txclient.Coin
 }
 
-func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt) error {
+func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt, until uint64) error {
 	tx, addr := r.submitter()
 	if tx == nil || addr == "" {
 		return builderclient.Retryable(errors.New("workload is not active: no service address to submit the self-rescue"))
@@ -307,7 +303,9 @@ func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, t
 		return err
 	}
 	digest := codec.HashWithDomain("TRUEOPEN_C4_MATERIAL_SELF_RESCUE_V1", append(append([]byte(nil), taskID[:]...), m.GetReceipt().GetAuditKeyFingerprint()...))
-	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest,
+	ctx, cancel := context.WithTimeout(ctx, auditMaterialSubmitTimeout)
+	defer cancel()
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgSubmitSignedMaterialReceipt, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest, DeadlineHeight: until,
 		// The plane advances one task after another and reads the lock again before it sends again.
 		CallerRetries: true})
 	if err != nil {
@@ -320,7 +318,7 @@ func (r auditMaterialRescuer) SubmitSignedMaterialReceipt(ctx context.Context, t
 }
 
 // RegisterAuditMaterial implements auditmat.Rescuer.
-func (r auditMaterialRescuer) RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial) error {
+func (r auditMaterialRescuer) RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial, until uint64) error {
 	tx, addr := r.submitter()
 	if tx == nil || addr == "" {
 		return builderclient.Retryable(errors.New("workload is not active: no service address to register the material"))
@@ -332,7 +330,9 @@ func (r auditMaterialRescuer) RegisterAuditMaterial(ctx context.Context, taskID 
 		return err
 	}
 	digest := codec.HashWithDomain("TRUEOPEN_V1_MATERIAL_REGISTRATION_V1", append(append([]byte(nil), taskID[:]...), m.GetMaterialBundleHash()...))
-	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgRegisterAuditMaterial, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest,
+	ctx, cancel := context.WithTimeout(ctx, auditMaterialSubmitTimeout)
+	defer cancel()
+	obs, err := tx.Submit(ctx, txclient.Request{TaskID: hex.EncodeToString(taskID[:]), Kind: txclient.MsgRegisterAuditMaterial, Payload: payload, FeeCap: r.feeCap, MaterialDigest: digest, DeadlineHeight: until,
 		// The plane sends it again itself; waiting here would hold up the other tasks.
 		CallerRetries: true})
 	if err != nil {
@@ -405,6 +405,11 @@ type AuditMaterialPlane struct {
 
 	watch *auditWatch
 	wake  chan struct{}
+	// driving holds the tasks being advanced now, at most auditDriveParallel;
+	// drives counts their goroutines.
+	drivingMu sync.Mutex
+	driving   map[[32]byte]bool
+	drives    sync.WaitGroup
 	// roomAsked is when the chain was last asked about a held reservation, by
 	// pass; only decideWaitingRoom uses it and roomPass.
 	roomAsked map[[32]byte]uint64

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,12 +105,12 @@ func TestMaterialTransactionsOfOneAccountAllLand(t *testing.T) {
 		id := [32]byte{byte(i + 1)}
 		go func() {
 			errs <- rescue.RegisterAuditMaterial(ctx, id, &taskv1.MsgRegisterAuditMaterial{TaskId: id[:],
-				MaterialBundleHash: bytes.Repeat([]byte{1}, 32), MaterialSizeBytes: 10, AuditKeyFingerprint: bytes.Repeat([]byte{2}, 32)})
+				MaterialBundleHash: bytes.Repeat([]byte{1}, 32), MaterialSizeBytes: 10, AuditKeyFingerprint: bytes.Repeat([]byte{2}, 32)}, 0)
 		}()
 		go func() {
 			errs <- rescue.SubmitSignedMaterialReceipt(ctx, id, &taskv1.MsgSubmitSignedMaterialReceipt{
 				Receipt: &taskv1.SignedMaterialReceiptV1{TaskId: id[:], MaterialBundleHash: make([]byte, 32), AuditKeyFingerprint: make([]byte, 32),
-					BuilderServiceSignature: make([]byte, 64), BuilderOperatorAddress: addr}})
+					BuilderServiceSignature: make([]byte, 64), BuilderOperatorAddress: addr}}, 0)
 		}()
 	}
 	failed := 0
@@ -139,10 +140,44 @@ func TestMaterialTransactionsDoNotWaitOutARefusal(t *testing.T) {
 	rescue := auditMaterialRescuer{submitter: func() (txclient.Client, string) { return tx, "trueopen1service" }}
 	id := [32]byte{1}
 	if err := rescue.RegisterAuditMaterial(context.Background(), id, &taskv1.MsgRegisterAuditMaterial{TaskId: id[:],
-		MaterialBundleHash: bytes.Repeat([]byte{1}, 32), MaterialSizeBytes: 10, AuditKeyFingerprint: bytes.Repeat([]byte{2}, 32)}); err != nil {
+		MaterialBundleHash: bytes.Repeat([]byte{1}, 32), MaterialSizeBytes: 10, AuditKeyFingerprint: bytes.Repeat([]byte{2}, 32)}, 130); err != nil {
 		t.Fatal(err)
 	}
-	if len(tx.requests) != 1 || !tx.requests[0].CallerRetries {
+	if len(tx.requests) != 1 || !tx.requests[0].CallerRetries || tx.requests[0].DeadlineHeight != 130 {
 		t.Fatalf("%+v", tx.requests)
+	}
+}
+
+// lostTxChain takes a transaction and never puts it in a block: a Task Builder's
+// came first. Every read of the height is one block later.
+type lostTxChain struct {
+	sequencedChain
+	height atomic.Uint64
+}
+
+func (c *lostTxChain) CommittedHeight(context.Context) (uint64, error) { return c.height.Add(1), nil }
+
+func (c *lostTxChain) BroadcastTx(_ context.Context, tx []byte) (txclient.BroadcastResult, error) {
+	return txclient.BroadcastResult{Code: txclient.CodeOK, TxHash: string(tx)}, nil
+}
+
+// The wait for a transaction that never lands ends with its height bound, not
+// with the poll window.
+func TestMaterialTransactionThatNeverLandsEndsAtItsBound(t *testing.T) {
+	addr, err := nodewire.CanonicalOperatorAddressString("trueopen", bytes.Repeat([]byte{8}, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := &lostTxChain{sequencedChain: sequencedChain{address: addr, committed: 7, mempool: 7, included: map[string]uint64{}}}
+	chain.height.Store(100)
+	b := txclient.NewBroadcaster(txclient.BroadcasterConfig{ChainID: "c", GasPayer: addr, MaxFeeAmount: 1000, FeeDenom: "uusdc", GasLimit: 200000,
+		PollInterval: time.Millisecond, PollAttempts: 1 << 20, Signer: sequencedSigner(addr), RPC: chain, Heights: chain,
+		Confirmer: txclient.ConfirmFunc(func(context.Context, txclient.Request, txclient.InclusionResult) (bool, error) { return true, nil })})
+	rescue := auditMaterialRescuer{submitter: func() (txclient.Client, string) { return b, addr }, feeCap: txclient.Coin{Amount: 1000, Denom: "uusdc"}}
+	id := [32]byte{1}
+	err = rescue.RegisterAuditMaterial(context.Background(), id, &taskv1.MsgRegisterAuditMaterial{TaskId: id[:],
+		MaterialBundleHash: bytes.Repeat([]byte{1}, 32), MaterialSizeBytes: 10, AuditKeyFingerprint: bytes.Repeat([]byte{2}, 32)}, 130)
+	if !txclient.IsDeadlinePassed(err) || chain.height.Load() > 150 {
+		t.Fatalf("ended at height %d: %v", chain.height.Load(), err)
 	}
 }

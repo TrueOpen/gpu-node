@@ -65,8 +65,6 @@ type Chain interface {
 	ServiceKey(ctx context.Context, role, operator string) (ServiceKey, error)
 	// TaskBuilders returns the task's selected Task Builders.
 	TaskBuilders(ctx context.Context, taskID [32]byte) ([]string, error)
-	// WorkerCommits reports whether material_lock_rule 1 is on.
-	WorkerCommits(ctx context.Context) (bool, error)
 }
 
 // TaskRef names one task this Worker executed.
@@ -122,8 +120,8 @@ type Builders interface {
 // Rescuer broadcasts MsgSubmitSignedMaterialReceipt and, for a material this
 // Worker commits to, MsgRegisterAuditMaterial.
 type Rescuer interface {
-	SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt) error
-	RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial) error
+	SubmitSignedMaterialReceipt(ctx context.Context, taskID [32]byte, msg *taskv1.MsgSubmitSignedMaterialReceipt, until uint64) error
+	RegisterAuditMaterial(ctx context.Context, taskID [32]byte, msg *taskv1.MsgRegisterAuditMaterial, until uint64) error
 }
 
 // Config configures the Worker side.
@@ -222,6 +220,10 @@ type taskState struct {
 	registerFailures      int
 	// rescueNext spaces the receipts of a committed bundle the chain refuses.
 	rescueNext time.Time
+	// receiptSeen is the height at which the receipt for receiptFP was first seen
+	// in the window ending at receiptDue.
+	receiptFP               [32]byte
+	receiptDue, receiptSeen uint64
 }
 
 // New builds a Service.
@@ -393,10 +395,7 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 		st.drawSaved = d
 	}
 	m := view.GetMaterial()
-	committed, err := s.byWorker(ctx, view)
-	if err != nil {
-		return StatusPending, err
-	}
+	committed := byWorker(view)
 	await, reupload := awaiting(m)
 	if !await {
 		// LOCKED: the Verifiers work; keep the key for FetchAuditKey and offer
@@ -428,7 +427,7 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 	}
 	if alone {
 		// The uploads go on as well: a Task Builder may still take the bundle.
-		if err := s.register(ctx, st, task, phaseKey); err != nil {
+		if err := s.register(ctx, st, task, m, head, phaseKey); err != nil {
 			s.cfg.Log.Error("audit material not registered", "task", fmt.Sprintf("%x", task.TaskID), "due_height", m.GetDueHeight(), "error", err)
 		}
 	}
@@ -535,7 +534,7 @@ func (s *Service) rescue(ctx context.Context, st *taskState, task TaskRef, m *ta
 		return nil
 	}
 	msg := &taskv1.MsgSubmitSignedMaterialReceipt{Receipt: proto.Clone(r).(*taskv1.SignedMaterialReceiptV1), SubmitterAddress: s.cfg.WorkerServiceAddress}
-	if err := s.rescuer.SubmitSignedMaterialReceipt(ctx, task.TaskID, msg); err != nil {
+	if err := s.rescuer.SubmitSignedMaterialReceipt(ctx, task.TaskID, msg, submitUntil(m, head)); err != nil {
 		if s.lockedMeanwhile(ctx, task, refOfReceipt(r, fp)) {
 			st.rescued[fp] = true
 			return nil

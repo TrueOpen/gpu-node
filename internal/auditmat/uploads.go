@@ -88,6 +88,9 @@ func (s *Service) uploaded(ctx context.Context, st *taskState, task TaskRef, m *
 		st.unsupported = true
 	case errors.Is(err, errAllRefused):
 		st.refusals++
+	case errors.Is(err, errBuilderBusy):
+		// Nothing was asked of that Task Builder: the next poll tries again.
+		st.lastAttempt = time.Time{}
 	}
 	rounds := st.refusals
 	s.mu.Unlock()
@@ -107,6 +110,8 @@ func (s *Service) uploaded(ctx context.Context, st *taskState, task TaskRef, m *
 	case errors.Is(err, errAllRefused):
 		s.cfg.Log.Error("every selected Task Builder refused the audit material as invalid; trying them again while the chain awaits it",
 			"task", id, "rounds", rounds, "due_height", m.GetDueHeight(), "error", err)
+	case errors.Is(err, errBuilderBusy):
+		s.cfg.Log.Info("audit material waits for this node's other uploads", "task", id, "due_height", m.GetDueHeight(), "error", err)
 	default:
 		s.cfg.Log.Warn("audit material not uploaded", "task", id, "due_height", m.GetDueHeight(), "error", err)
 	}
