@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/TrueOpen/cortex/internal/builderdirectory"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/nodewire"
@@ -123,6 +125,26 @@ func TestFetcherFaultClassesTimeoutAndHosts(t *testing.T) {
 	f.Builders = fakeDialer{c: urlDownloadClient{url: "https://s3.example.com/o", size: 2 << 30}}
 	if _, err := f.Fetch(ctx, "trueopen1holder", [32]byte{1}); err == nil || errors.Is(err, v1verify.ErrLocalFault) {
 		t.Fatalf("an envelope above the protocol limit is the holder's: %v", err)
+	}
+}
+
+// revokedEndpoints answers for a Builder whose service key the chain records as
+// revoked.
+type revokedEndpoints struct{}
+
+func (revokedEndpoints) ResolveBuilderEndpoint(_ context.Context, operator string) (BuilderEndpoint, error) {
+	return BuilderEndpoint{}, fmt.Errorf("Builder %s: %w at height 7", operator, builderdirectory.ErrServiceKeyRevoked)
+}
+
+// A holder with a revoked service key cannot serve the material and every node
+// reads that from the chain: the seat counts it as unavailable, and so reports
+// it, instead of taking it for its own fault and being charged a miss.
+func TestFetcherCountsARevokedHolderAsUnavailable(t *testing.T) {
+	f := v1Fetcher(t)
+	f.Builders = auditMaterialDownloadDialer{b: auditMaterialBuilders{endpoints: revokedEndpoints{}}}
+	_, err := f.Fetch(context.Background(), "trueopen1holder", [32]byte{1})
+	if !errors.Is(err, builderdirectory.ErrServiceKeyRevoked) || errors.Is(err, v1verify.ErrLocalFault) {
+		t.Fatalf("a revoked holder is the holder's state, not this node's fault: %v", err)
 	}
 }
 
