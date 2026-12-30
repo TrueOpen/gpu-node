@@ -665,7 +665,7 @@ func (d *DiffusionWorker) CheckInput(ctx context.Context, registration string, w
 	if err != nil {
 		return err
 	}
-	if err := req.CheckEvaluable(kind); err != nil {
+	if err := req.CheckText(kind); err != nil {
 		return err
 	}
 	if d.cfg.EnforceASRPaidDurationCap && kind == imgvid.SpeechTranscription && req.Transcribe != nil {
