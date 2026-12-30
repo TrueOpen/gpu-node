@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/TrueOpen/wire/auditmaterial"
 	"google.golang.org/protobuf/proto"
 
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
@@ -183,5 +185,67 @@ func TestUploadThatFoundNoPlaceGoesOnTheNextPoll(t *testing.T) {
 	f.advanceStatus()
 	if puts, _ := f.builder.counts(); puts != 1 {
 		t.Fatalf("%d uploads on the next poll", puts)
+	}
+}
+
+// While one Task Builder has no room and the other refuses the bundle, the bundle goes
+// to the one that refuses no more often than its wait allows.
+func TestFullTaskBuilderDoesNotHurryTheOther(t *testing.T) {
+	f := newFixture(t)
+	second := f.addBuilder(0x24)
+	second.with(func(b *fakeBuilder) { b.mutate = func(r *taskv1.SignedMaterialReceiptV1) { r.LockedVersionId = "" } })
+	f.chain.builders[f.task.TaskID] = []string{f.builder.operator, second.operator}
+	f.svc.mu.Lock()
+	f.svc.inUse[f.builder.operator] = builderParallel
+	f.svc.mu.Unlock()
+	for range 30 { // a minute of polls
+		f.advanceStatus()
+		f.advance(2 * time.Second)
+	}
+	if puts, _ := second.counts(); puts < 1 || puts > 4 {
+		t.Fatalf("%d uploads in a minute", puts)
+	}
+	// Room again: the wait of the other one does not hold it back for longer.
+	f.svc.mu.Lock()
+	delete(f.svc.inUse, f.builder.operator)
+	f.svc.mu.Unlock()
+	f.advance(DefaultRetryInterval)
+	f.advanceStatus()
+	if puts, _ := f.builder.counts(); puts != 1 {
+		t.Fatalf("%d uploads with room", puts)
+	}
+}
+
+type countingSource struct {
+	MaterialSource
+	reads atomic.Int32
+}
+
+func (s *countingSource) Bundle(ctx context.Context, task TaskRef) (auditmaterial.Bundle, error) {
+	s.reads.Add(1)
+	return s.MaterialSource.Bundle(ctx, task)
+}
+
+// A task that waits for room does not read its bundle.
+func TestTaskThatWaitsForRoomReadsNothing(t *testing.T) {
+	f := newFixture(t)
+	source := &countingSource{MaterialSource: f.svc.source}
+	f.svc.source = source
+	f.svc.mu.Lock()
+	f.svc.inUse[f.builder.operator] = builderParallel
+	f.svc.mu.Unlock()
+	for range 10 {
+		f.advanceStatus()
+		f.advance(2 * time.Second)
+	}
+	if n := source.reads.Load(); n != 0 {
+		t.Fatalf("read %d times", n)
+	}
+	f.svc.mu.Lock()
+	delete(f.svc.inUse, f.builder.operator)
+	f.svc.mu.Unlock()
+	f.advanceStatus()
+	if puts, _ := f.builder.counts(); puts != 1 || source.reads.Load() != 1 {
+		t.Fatalf("%d uploads, %d reads", puts, source.reads.Load())
 	}
 }
