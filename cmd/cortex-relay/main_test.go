@@ -9,8 +9,8 @@ func TestSplitCSV(t *testing.T) {
 	if got := splitCSV(""); got != nil {
 		t.Fatalf("empty = %v, want nil", got)
 	}
-	got := splitCSV(" 34.90.67.7 , ,34.6.63.79, 34.12.129.21 ")
-	want := []string{"34.90.67.7", "34.6.63.79", "34.12.129.21"}
+	got := splitCSV(" 203.0.113.1 , ,203.0.113.2, 203.0.113.3 ")
+	want := []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("splitCSV = %v, want %v", got, want)
 	}

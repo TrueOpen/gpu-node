@@ -260,7 +260,7 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 		ControlTLS:         relayCert,
 		AuthMode:           AuthModeToken,
 		Token:              tok,
-		ReservedBuilderIPs: []string{"34.90.67.7", "34.6.63.79", "34.12.129.21"},
+		ReservedBuilderIPs: []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"},
 	})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -271,17 +271,26 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 	if srv.cfg.MaxPendingClaimsPerWorker != 64 {
 		t.Fatalf("MaxPendingClaimsPerWorker = %d, want 64", srv.cfg.MaxPendingClaimsPerWorker)
 	}
+	if defaultMaxInFlightClaim != 64 {
+		t.Fatalf("defaultMaxInFlightClaim = %d, want 64", defaultMaxInFlightClaim)
+	}
 	if srv.reservedWorker != 16 {
 		t.Fatalf("reservedWorker = %d, want 16", srv.reservedWorker)
 	}
 	if srv.cfg.MaxWorkerBytesPerSec != 10<<20 {
 		t.Fatalf("MaxWorkerBytesPerSec = %d, want %d", srv.cfg.MaxWorkerBytesPerSec, int64(10<<20))
 	}
-	if srv.cfg.MaxDailyBytesPerWorker != 20<<30 {
-		t.Fatalf("MaxDailyBytesPerWorker = %d, want %d", srv.cfg.MaxDailyBytesPerWorker, int64(20<<30))
+	if srv.cfg.MaxWorkerBuilderBytesPerSec != 10<<20 {
+		t.Fatalf("MaxWorkerBuilderBytesPerSec = %d, want %d", srv.cfg.MaxWorkerBuilderBytesPerSec, int64(10<<20))
 	}
-	if srv.cfg.MaxDailyBytesGlobal != 100<<30 {
-		t.Fatalf("MaxDailyBytesGlobal = %d, want %d", srv.cfg.MaxDailyBytesGlobal, int64(100<<30))
+	if srv.cfg.MaxDailyBytesPerWorker != 20<<30 || srv.cfg.MaxDailyBytesPerWorkerPublic != 10<<30 {
+		t.Fatalf("worker daily caps = (%d, public %d), want (20GiB, 10GiB)", srv.cfg.MaxDailyBytesPerWorker, srv.cfg.MaxDailyBytesPerWorkerPublic)
+	}
+	if srv.cfg.MaxDailyBytesGlobal != 100<<30 || srv.cfg.MaxDailyBytesGlobalPublic != 50<<30 {
+		t.Fatalf("global daily caps = (%d, public %d), want (100GiB, 50GiB)", srv.cfg.MaxDailyBytesGlobal, srv.cfg.MaxDailyBytesGlobalPublic)
+	}
+	if srv.cfg.MaxDailyBytesPerPublicIP != 2<<30 {
+		t.Fatalf("MaxDailyBytesPerPublicIP = %d, want 2GiB", srv.cfg.MaxDailyBytesPerPublicIP)
 	}
 
 	// Invalid reserved builder IP fails closed.
@@ -300,10 +309,21 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 		AuthMode:                      AuthModeToken,
 		Token:                         tok,
 		MaxConnsPerWorker:             16,
-		ReservedBuilderIPs:            []string{"34.90.67.7"},
+		ReservedBuilderIPs:            []string{"203.0.113.1"},
 		ReservedBuilderConnsPerWorker: 16,
 	}); err == nil {
 		t.Fatal("expected error when reserved builder conns >= max conns per worker")
+	}
+
+	// Public daily share >= total daily cap fails closed.
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                   relayCert,
+		AuthMode:                     AuthModeToken,
+		Token:                        tok,
+		MaxDailyBytesPerWorker:       1000,
+		MaxDailyBytesPerWorkerPublic: 1000,
+	}); err == nil {
+		t.Fatal("expected error when public worker daily cap >= total worker daily cap")
 	}
 }
 
@@ -468,8 +488,10 @@ func TestPreHandshakeUnauthControlCapDoesNotThrottleAuthenticatedNATWorkers(t *t
 		_ = c.SetDeadline(time.Time{})
 	}
 
-	// 3. Now open 2 unauthenticated idle connections from natIP: the 3rd must be refused.
-	idle1, err := ctlRaw.dialFrom(natIP, 52001)
+	// 3. Now open 2 unauthenticated idle connections from an UNREGISTERED IP:
+	// the 3rd must be refused (registered natIP scales with its 4 workers).
+	unregIP := "198.51.100.99"
+	idle1, err := ctlRaw.dialFrom(unregIP, 52001)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +500,7 @@ func TestPreHandshakeUnauthControlCapDoesNotThrottleAuthenticatedNATWorkers(t *t
 	if err := idleTLS1.Handshake(); err != nil {
 		t.Fatalf("idle1 handshake: %v", err)
 	}
-	idle2, err := ctlRaw.dialFrom(natIP, 52002)
+	idle2, err := ctlRaw.dialFrom(unregIP, 52002)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,8 +510,8 @@ func TestPreHandshakeUnauthControlCapDoesNotThrottleAuthenticatedNATWorkers(t *t
 		t.Fatalf("idle2 handshake: %v", err)
 	}
 
-	// 3rd unauthenticated connection from same NAT IP must be closed immediately.
-	idle3, err := ctlRaw.dialFrom(natIP, 52003)
+	// 3rd unauthenticated connection from same unregistered IP must be closed immediately.
+	idle3, err := ctlRaw.dialFrom(unregIP, 52003)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,17 +620,18 @@ func TestABCIKeyLookupRateLimitAndNegativeCache(t *testing.T) {
 	var totalLookups atomic.Int64
 
 	_, _, ctlRaw, stop := startPipeRelay(t, ServerConfig{
-		ControlTLS:             relayCert,
-		AuthMode:               AuthModeServiceKey,
-		ChainID:                chainID,
-		RelayDomain:            "relay.example.com",
-		ControlConnRatePerIP:   -1,
-		LookupRatePerIP:        0.01, // effectively no refill during test unless clock advances
-		LookupBurstPerIP:       3,
-		LookupRateGlobal:       0.01,
-		LookupBurstGlobal:      6,
-		LookupNegativeCacheTTL: 30 * time.Second,
-		Now:                    nowFn,
+		ControlTLS:                  relayCert,
+		AuthMode:                    AuthModeServiceKey,
+		ChainID:                     chainID,
+		RelayDomain:                 "relay.example.com",
+		ControlConnRatePerIP:        -1,
+		LookupRatePerIP:             0.01, // effectively no refill during test unless clock advances
+		LookupBurstPerIP:            3,
+		LookupRateGlobal:            0.01,
+		LookupBurstGlobal:           6,
+		LookupNegativeCacheTTL:      30 * time.Second,
+		LookupErrorNegativeCacheTTL: 30 * time.Second,
+		Now:                         nowFn,
 		LookupKey: func(_ context.Context, op string) (ServiceKeyRecord, error) {
 			totalLookups.Add(1)
 			if op == honestOp {
@@ -760,17 +783,20 @@ func TestDailyByteCapsAutoDisconnectAndUTCRollover(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&lockedWriter{mu: &logMu, w: &logBuf}, nil))
 
 	_, pubLn, ctlRaw, stop := startPipeRelay(t, ServerConfig{
-		ControlTLS:             relayCert,
-		AuthMode:               AuthModeToken,
-		Token:                  []byte(tok),
-		RelayDomain:            "relay.example.com",
-		PublicConnRatePerIP:    -1,
-		ControlConnRatePerIP:   -1,
-		MaxWorkerBytesPerSec:   -1,
-		MaxDailyBytesPerWorker: 4096,
-		MaxDailyBytesGlobal:    7000,
-		Now:                    nowFn,
-		Logger:                 logger,
+		ControlTLS:                   relayCert,
+		AuthMode:                     AuthModeToken,
+		Token:                        []byte(tok),
+		RelayDomain:                  "relay.example.com",
+		PublicConnRatePerIP:          -1,
+		ControlConnRatePerIP:         -1,
+		MaxWorkerBytesPerSec:         -1,
+		MaxDailyBytesPerWorker:       8192, // 4096 public + 4096 builder
+		MaxDailyBytesPerWorkerPublic: 4096,
+		MaxDailyBytesGlobal:          14000, // 7000 public + 7000 builder
+		MaxDailyBytesGlobalPublic:    7000,
+		MaxDailyBytesPerPublicIP:     -1,
+		Now:                          nowFn,
+		Logger:                       logger,
 	})
 	defer stop()
 
@@ -845,7 +871,7 @@ func TestDailyByteCapsAutoDisconnectAndUTCRollover(t *testing.T) {
 		logMu.Lock()
 		logs := logBuf.String()
 		logMu.Unlock()
-		if strings.Contains(logs, "worker_daily_quota") && strings.Contains(logs, "global_daily_quota") {
+		if strings.Contains(logs, "public_worker_daily_quota") && strings.Contains(logs, "public_global_daily_quota") {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -853,7 +879,7 @@ func TestDailyByteCapsAutoDisconnectAndUTCRollover(t *testing.T) {
 	logMu.Lock()
 	logs := logBuf.String()
 	logMu.Unlock()
-	t.Fatalf("expected both worker_daily_quota and global_daily_quota in audit/alarm logs:\n%s", logs)
+	t.Fatalf("expected both public_worker_daily_quota and public_global_daily_quota in audit/alarm logs:\n%s", logs)
 }
 
 func TestPerWorkerBandwidthThrottle(t *testing.T) {
@@ -1295,4 +1321,483 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+func fetchPipeBytes(pub *pipeListener, ip string, port int, hello []byte, n int) int {
+	c, err := pub.dialFrom(ip, port)
+	if err != nil {
+		return -1
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := c.Write(hello); err != nil {
+		return 0
+	}
+	b := make([]byte, n)
+	got, _ := io.ReadFull(c, b)
+	return got
+}
+
+// Must-Fix #1: Exhausting non-builder per-worker, global, or per-IP daily byte
+// caps disconnects ONLY non-builder streams and NEVER cuts off Builders.
+func TestPublicQuotaExhaustionNeverDisconnectsBuilders(t *testing.T) {
+	const tok = "super-secret-relay-token-0123456789"
+	for _, tc := range []struct {
+		name          string
+		workerTotal   int64
+		globalTotal   int64
+		perPublicIP   int64
+		otherPublicOK bool
+	}{
+		{"worker_public_cap", 64 << 10, 1 << 30, -1, false},
+		{"global_public_cap", 1 << 30, 64 << 10, -1, false},
+		{"per_public_ip_cap", 1 << 30, 1 << 30, 32 << 10, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cert, pin := makeSelfSignedCert(t, "relay.example.com")
+			s1, s2 := "w-1111111111111111.relay.example.com", "w-2222222222222222.relay.example.com"
+			h1, h2 := buildFakeClientHello(s1), buildFakeClientHello(s2)
+
+			_, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+				ControlTLS:               cert,
+				AuthMode:                 AuthModeToken,
+				Token:                    []byte(tok),
+				RelayDomain:              "relay.example.com",
+				MaxWorkerBytesPerSec:     -1,
+				MaxDailyBytesPerWorker:   tc.workerTotal,
+				MaxDailyBytesGlobal:      tc.globalTotal,
+				MaxDailyBytesPerPublicIP: tc.perPublicIP,
+				ReservedBuilderIPs:       []string{"198.51.100.7"},
+				Logger:                   slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			defer stop()
+
+			serve := func(l int) func(net.Conn) {
+				return func(c net.Conn) {
+					defer c.Close()
+					_, _ = io.ReadFull(c, make([]byte, l))
+					_, _ = c.Write(bytes.Repeat([]byte("k"), 512))
+					_, _ = io.Copy(io.Discard, c)
+				}
+			}
+			d1 := startPipeTokenWorker(t, ctl, pin, "192.0.2.1", "trueopen1a", s1, tok, serve(len(h1)))
+			defer d1()
+			d2 := startPipeTokenWorker(t, ctl, pin, "192.0.2.2", "trueopen1b", s2, tok, serve(len(h2)))
+			defer d2()
+
+			if got := fetchPipeBytes(pub, "198.51.100.7", 1, h1, 512); got != 512 {
+				t.Fatalf("builder before attack = %d, want 512", got)
+			}
+
+			// Attacker IP pumps > 64 KiB into worker 1 until auto-disconnected.
+			c, _ := pub.dialFrom("203.0.113.9", 2)
+			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+			_, _ = c.Write(h1)
+			go io.Copy(io.Discard, c)
+			for i := 0; i < 80; i++ {
+				if _, err := c.Write(make([]byte, 1024)); err != nil {
+					break
+				}
+			}
+			_ = c.Close()
+			time.Sleep(50 * time.Millisecond)
+
+			// Same attacker IP must now be rejected.
+			if got := fetchPipeBytes(pub, "203.0.113.9", 3, h1, 512); got != 0 {
+				t.Fatalf("attacker IP still served %d bytes after burning quota", got)
+			}
+			// Under per-IP cap, a different honest public IP still works; under worker/global public cap it is rejected.
+			otherPub := fetchPipeBytes(pub, "203.0.113.10", 4, h1, 512)
+			if tc.otherPublicOK && otherPub != 512 {
+				t.Fatalf("distinct public IP blocked by attacker per-IP cap: got %d, want 512", otherPub)
+			}
+			if !tc.otherPublicOK && otherPub != 0 {
+				t.Fatalf("public IP bypassed exhausted worker/global public cap: got %d, want 0", otherPub)
+			}
+
+			// CRITICAL: Builder MUST still fetch full 512 bytes from BOTH workers.
+			if got := fetchPipeBytes(pub, "198.51.100.7", 5, h1, 512); got != 512 {
+				t.Fatalf("Builder cut off on same worker after public quota exhaustion: got %d, want 512", got)
+			}
+			if got := fetchPipeBytes(pub, "198.51.100.7", 6, h2, 512); got != 512 {
+				t.Fatalf("Builder cut off on other worker after public quota exhaustion: got %d, want 512", got)
+			}
+		})
+	}
+}
+
+// Must-Fix #2: Builder has an isolated per-worker bandwidth bucket so 12 external
+// IPs x 4 streams saturating the public bucket cannot starve Builder throughput.
+func TestBuilderBandwidthIsolatedFromPublicSaturation(t *testing.T) {
+	const tok = "super-secret-relay-token-0123456789"
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	s1 := "w-1111111111111111.relay.example.com"
+	h := buildFakeClientHello(s1)
+
+	_, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                  cert,
+		AuthMode:                    AuthModeToken,
+		Token:                       []byte(tok),
+		RelayDomain:                 "relay.example.com",
+		MaxWorkerBytesPerSec:        4 << 20,
+		MaxWorkerBuilderBytesPerSec: 4 << 20,
+		MaxDailyBytesPerWorker:      -1,
+		MaxDailyBytesGlobal:         -1,
+		MaxDailyBytesPerPublicIP:    -1,
+		ReservedBuilderIPs:          []string{"198.51.100.7"},
+		Logger:                      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer stop()
+
+	d := startPipeTokenWorker(t, ctl, pin, "192.0.2.1", "trueopen1a", s1, tok, func(c net.Conn) {
+		defer c.Close()
+		_, _ = io.ReadFull(c, make([]byte, len(h)))
+		b := make([]byte, 32<<10)
+		for {
+			if _, err := c.Write(b); err != nil {
+				return
+			}
+		}
+	})
+	defer d()
+
+	// 12 attacker IPs x 4 streams = 48 saturated external streams.
+	var cs []net.Conn
+	for i := 0; i < 12; i++ {
+		for j := 0; j < 4; j++ {
+			c, _ := pub.dialFrom(fmt.Sprintf("203.0.113.%d", i+1), 100+j)
+			cs = append(cs, c)
+			go func(conn net.Conn) {
+				_, _ = conn.Write(h)
+				_, _ = io.Copy(io.Discard, conn)
+			}(c)
+		}
+	}
+	defer func() {
+		for _, c := range cs {
+			_ = c.Close()
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+
+	// Measure Builder throughput for 2s under full public saturation.
+	bc, err := pub.dialFrom("198.51.100.7", 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bc.Close()
+	_, _ = bc.Write(h)
+	_ = bc.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, _ := io.Copy(io.Discard, bc)
+	kibPerSec := n / 2 / 1024
+	t.Logf("Builder throughput under 48 saturated public streams: %d KiB/s (limit 4096 KiB/s)", kibPerSec)
+	if kibPerSec < 2500 {
+		t.Fatalf("Builder starved by public load: %d KiB/s, want >= 2500 KiB/s", kibPerSec)
+	}
+}
+
+// Must-Fix #3: NAT source IPs with already-registered worker control sessions
+// scale their pre-handshake control cap & burst to (workers * MaxConnsPerWorker)
+// so 1x40 and 4x12 claim bursts with 100ms TLS handshakes all succeed.
+func TestNATClaimBurstScalesWithRegisteredWorkers(t *testing.T) {
+	const tok = "super-secret-relay-token-0123456789"
+	for _, tc := range [][2]int{{1, 40}, {4, 12}} {
+		t.Run(fmt.Sprintf("workers=%d_each=%d", tc[0], tc[1]), func(t *testing.T) {
+			cert, pin := makeSelfSignedCert(t, "relay.example.com")
+			_, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+				ControlTLS:         cert,
+				AuthMode:           AuthModeToken,
+				Token:              []byte(tok),
+				RelayDomain:        "relay.example.com",
+				ReservedBuilderIPs: []string{"198.51.100.7"},
+				Logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			defer stop()
+
+			var hellos [][]byte
+			for w := 0; w < tc[0]; w++ {
+				sni := fmt.Sprintf("w-%016x.relay.example.com", w+1)
+				h := buildFakeClientHello(sni)
+				hellos = append(hellos, h)
+
+				raw, _ := ctl.dialFrom("192.0.2.1", 1)
+				tc1 := tls.Client(raw, pinnedControlTLS(pin))
+				br := newBufReader(tc1)
+				_ = writeControlMsg(tc1, controlMsg{
+					Op: "register_init", AuthMode: AuthModeToken, Operator: fmt.Sprintf("trueopen1w%d", w), SNIHost: sni,
+				})
+				_, _ = readControlMsg(br)
+				_ = writeControlMsg(tc1, controlMsg{Op: "register_auth", Token: tok})
+				if m, err := readControlMsg(br); err != nil || m.Op != "registered" {
+					t.Fatalf("register worker %d: %+v err=%v", w, m, err)
+				}
+				go func(br *bufioReader, sni string, hLen int) {
+					for {
+						m, err := readControlMsg(br)
+						if err != nil {
+							return
+						}
+						if m.Op != "accept" {
+							continue
+						}
+						go func(connID string) {
+							r, err := ctl.dialFrom("192.0.2.1", 2)
+							if err != nil {
+								return
+							}
+							time.Sleep(100 * time.Millisecond)
+							d := tls.Client(r, pinnedControlTLS(pin))
+							if d.Handshake() != nil {
+								_ = r.Close()
+								return
+							}
+							_ = writeControlMsg(d, controlMsg{Op: "claim", ConnID: connID, SNIHost: sni})
+							if a, err := readControlMsg(newBufReader(d)); err != nil || a.Op != "ok" {
+								_ = d.Close()
+								return
+							}
+							_, _ = io.ReadFull(d, make([]byte, hLen))
+							_, _ = d.Write([]byte("OK"))
+							_, _ = io.Copy(io.Discard, d)
+							_ = d.Close()
+						}(m.ConnID)
+					}
+				}(br, sni, len(h))
+			}
+
+			var ok atomic.Int64
+			var wg sync.WaitGroup
+			for w := range hellos {
+				for i := 0; i < tc[1]; i++ {
+					wg.Add(1)
+					go func(wi, idx int) {
+						defer wg.Done()
+						if fetchPipeBytes(pub, "198.51.100.7", 1000+idx, hellos[wi], 2) == 2 {
+							ok.Add(1)
+						}
+					}(w, i)
+				}
+			}
+			wg.Wait()
+			want := int64(tc[0] * tc[1])
+			if got := ok.Load(); got != want {
+				t.Fatalf("NAT burst served %d/%d streams", got, want)
+			}
+		})
+	}
+}
+
+// Polish #1 & #2: Verified known workers bypass global ABCI lookup starvation
+// while still checking live on-chain status; transient RPC errors use the short
+// 3s negative TTL whereas confirmed inactive keys use the 30s TTL.
+func TestKnownWorkerBypassesGlobalLookupStarvationAndShortErrorNegCache(t *testing.T) {
+	chainID := "trueopen-testnet-2"
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	pubKey, sign := makeSecpSigner(t)
+	realOp := "trueopen1realnode00000000000000000000000000000"
+	blipOp := "trueopen1blipnode00000000000000000000000000000"
+	inactOp := "trueopen1inactnod00000000000000000000000000000"
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	var blipErr atomic.Bool
+	blipErr.Store(true)
+	var realLookups, blipLookups, inactLookups atomic.Int64
+
+	_, _, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                  cert,
+		AuthMode:                    AuthModeServiceKey,
+		ChainID:                     chainID,
+		RelayDomain:                 "relay.example.com",
+		ControlConnRatePerIP:        -1,
+		LookupRatePerIP:             100,
+		LookupBurstPerIP:            100,
+		LookupRateGlobal:            0.01,
+		LookupBurstGlobal:           4,
+		LookupNegativeCacheTTL:      30 * time.Second,
+		LookupErrorNegativeCacheTTL: 3 * time.Second,
+		Now:                         nowFn,
+		Logger:                      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		LookupKey: func(_ context.Context, op string) (ServiceKeyRecord, error) {
+			switch op {
+			case realOp:
+				realLookups.Add(1)
+				return ServiceKeyRecord{PubKey: pubKey, AuthNonce: 1, Active: true}, nil
+			case blipOp:
+				blipLookups.Add(1)
+				if blipErr.Load() {
+					return ServiceKeyRecord{}, errors.New("rpc timeout")
+				}
+				return ServiceKeyRecord{PubKey: pubKey, AuthNonce: 1, Active: true}, nil
+			case inactOp:
+				inactLookups.Add(1)
+				return ServiceKeyRecord{PubKey: pubKey, AuthNonce: 1, Active: false}, nil
+			default:
+				return ServiceKeyRecord{}, errors.New("not found")
+			}
+		},
+	})
+	defer stop()
+
+	reg := func(ip, op string, good bool) controlMsg {
+		raw, err := ctl.dialFrom(ip, 1)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer raw.Close()
+		c := tls.Client(raw, pinnedControlTLS(pin))
+		br := newBufReader(c)
+		sni := DeterministicSNIPrefix(chainID, op) + ".relay.example.com"
+		_ = writeControlMsg(c, controlMsg{Op: "register_init", AuthMode: AuthModeServiceKey, ChainID: chainID, Operator: op, SNIHost: sni})
+		ch, err := readControlMsg(br)
+		if err != nil || ch.Op != "challenge" {
+			t.Fatalf("challenge: %+v err=%v", ch, err)
+		}
+		sig := make([]byte, 64)
+		if good {
+			var nonce [32]byte
+			nb, _ := hex.DecodeString(ch.Nonce)
+			copy(nonce[:], nb)
+			dg := ChallengeDigest(chainID, ch.RelayID, op, sni, nonce, ch.ExpiresUnix)
+			sig, _ = sign(context.Background(), dg)
+		}
+		_ = writeControlMsg(c, controlMsg{Op: "register_auth", Nonce: ch.Nonce, AuthNonce: 1, Signature: hex.EncodeToString(sig)})
+		m, err := readControlMsg(br)
+		if err != nil {
+			t.Fatalf("response: %v", err)
+		}
+		return m
+	}
+
+	// 1. Real worker registers once so its verified ACTIVE pubkey is remembered.
+	if m := reg("192.0.2.1", realOp, true); m.Op != "registered" {
+		t.Fatalf("initial register failed: %+v", m)
+	}
+
+	// 2. Junk IPs drain the entire global lookup burst (4).
+	for i := 0; i < 6; i++ {
+		_ = reg(fmt.Sprintf("203.0.113.%d", i+1), fmt.Sprintf("trueopen1junk%031d", i), false)
+	}
+	// Verify an unknown caller IS rate-limited by the empty global bucket.
+	if m := reg("203.0.113.99", "trueopen1junk9900000000000000000000000000000", false); !strings.Contains(m.Error, "rate limited") {
+		t.Fatalf("expected unknown caller to hit global lookup rate limit, got %+v", m)
+	}
+
+	// 3. Known real worker re-registers 10 times under global starvation: ALL 10
+	// must succeed AND still invoke LookupKey on every attempt.
+	beforeReal := realLookups.Load()
+	for i := 0; i < 10; i++ {
+		if m := reg("192.0.2.1", realOp, true); m.Op != "registered" {
+			t.Fatalf("known worker try %d starved under global flood: %+v", i+1, m)
+		}
+	}
+	if got := realLookups.Load() - beforeReal; got != 10 {
+		t.Fatalf("known worker bypassed LookupKey: lookups=%d, want 10", got)
+	}
+
+	// 4. Short 3s error TTL vs 30s inactive-key TTL.
+	advance(1000 * time.Second) // refill global bucket
+	_ = reg("192.0.2.2", blipOp, true)
+	_ = reg("192.0.2.3", inactOp, true)
+	if blipLookups.Load() != 1 || inactLookups.Load() != 1 {
+		t.Fatalf("initial lookups: blip=%d inact=%d", blipLookups.Load(), inactLookups.Load())
+	}
+
+	// After 4s (> 3s error TTL, < 30s inactive TTL): blipOp recovers, inactOp stays cached.
+	blipErr.Store(false)
+	advance(4 * time.Second)
+	if m := reg("192.0.2.2", blipOp, true); m.Op != "registered" {
+		t.Fatalf("transient RPC error should clear after 4s (> 3s TTL), got %+v", m)
+	}
+	if m := reg("192.0.2.3", inactOp, true); !strings.Contains(m.Error, "recently failed") || inactLookups.Load() != 1 {
+		t.Fatalf("confirmed inactive key should stay negatively cached at 4s: resp=%+v lookups=%d", m, inactLookups.Load())
+	}
+}
+
+// Polish #3, #4, #5: IPv6 /64 bucketing, startup warning when no
+// ReservedBuilderIPs configured, and periodic aggregated rejection summary log.
+func TestIPv6Prefix64BucketingAndRejectionSummaryLog(t *testing.T) {
+	const tok = "super-secret-relay-token-0123456789"
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	sni := "w-5555555555555555.relay.example.com"
+	hello := buildFakeClientHello(sni)
+
+	var logBuf bytes.Buffer
+	var logMu sync.Mutex
+	logger := slog.New(slog.NewJSONHandler(&lockedWriter{mu: &logMu, w: &logBuf}, nil))
+
+	_, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:               cert,
+		AuthMode:                 AuthModeToken,
+		Token:                    []byte(tok),
+		RelayDomain:              "relay.example.com",
+		MaxConnsPerIPPerWorker:   1,
+		PublicConnRatePerIP:      -1,
+		ControlConnRatePerIP:     -1,
+		MaxWorkerBytesPerSec:     -1,
+		RejectionSummaryInterval: 40 * time.Millisecond,
+		Logger:                   logger,
+	})
+	defer stop()
+
+	holdCh := make(chan struct{})
+	defer close(holdCh)
+	stopW := startPipeTokenWorker(t, ctl, pin, "192.0.2.70", "trueopen1v6", sni, tok, func(c net.Conn) {
+		defer c.Close()
+		_, _ = io.ReadFull(c, make([]byte, len(hello)))
+		_, _ = c.Write([]byte("OK"))
+		<-holdCh
+	})
+	defer stopW()
+
+	// Open 1 live stream from 2001:db8:abcd:1::1; a 2nd stream from a DIFFERENT
+	// host in the SAME /64 (2001:db8:abcd:1::99) must be rejected by MaxConnsPerIPPerWorker=1.
+	c1, err := pub.dialFrom("2001:db8:abcd:1::1", 50001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Close()
+	_, _ = c1.Write(hello)
+	ack := make([]byte, 2)
+	if _, err := io.ReadFull(c1, ack); err != nil || string(ack) != "OK" {
+		t.Fatalf("first IPv6 stream failed: %q err=%v", string(ack), err)
+	}
+
+	if got := fetchPipeBytes(pub, "2001:db8:abcd:1::99", 50002, hello, 2); got != 0 {
+		t.Fatalf("same IPv6 /64 host bypassed MaxConnsPerIPPerWorker=1: got %d", got)
+	}
+
+	// A host in a DIFFERENT /64 (2001:db8:abcd:2::1) must still succeed.
+	if got := fetchPipeBytes(pub, "2001:db8:abcd:2::1", 50003, hello, 2); got != 2 {
+		t.Fatalf("different IPv6 /64 host unexpectedly blocked: got %d", got)
+	}
+
+	// Verify startup warning (empty ReservedBuilderIPs) AND aggregated rejection summary log.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		logMu.Lock()
+		logs := logBuf.String()
+		logMu.Unlock()
+		if strings.Contains(logs, "without reserved_builder_ips") &&
+			strings.Contains(logs, "relay rejection summary") &&
+			strings.Contains(logs, "public_ip_worker_cap") {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+	t.Fatalf("missing startup warning or aggregated rejection summary:\n%s", logs)
 }

@@ -2,6 +2,7 @@ package outboundrelay
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -68,12 +69,14 @@ type ServerConfig struct {
 	HeartbeatTimeout          time.Duration
 
 	// ReservedBuilderIPs lists trusted Builder static IPs that are exempt from
-	// public per-IP limits and can use reserved per-worker and global slots.
+	// public per-IP limits and receive dedicated per-worker connection slots,
+	// isolated bandwidth buckets, and isolated daily egress byte budgets.
 	ReservedBuilderIPs            []string
 	ReservedBuilderConnsPerWorker int
 	ReservedBuilderConnsGlobal    int
 
-	// Public (:443) per-source-IP DoS controls (non-builders). Negative disables.
+	// Public (:443) per-source-IP DoS controls (non-builders; IPv4 /32, IPv6 /64).
+	// Negative disables.
 	MaxConnsPerIPPerWorker     int
 	MaxPublicConnsPerIP        int
 	MaxPublicPreHandshakePerIP int
@@ -81,24 +84,38 @@ type ServerConfig struct {
 	PublicConnBurstPerIP       int
 
 	// Control (:18465) pre-handshake DoS controls. Applied ONLY while
-	// unauthenticated so multi-worker NAT IPs are never throttled after auth.
+	// unauthenticated and scaled by the number of already-registered workers on
+	// the same source IP so multi-worker NAT bursts are never throttled.
 	// Negative disables.
 	MaxUnauthControlConnsPerIP int
 	ControlConnRatePerIP       float64
 	ControlConnBurstPerIP      int
 
 	// Service-key ABCI LookupKey protections. Negative disables.
-	LookupRatePerIP        float64
-	LookupBurstPerIP       int
-	LookupRateGlobal       float64
-	LookupBurstGlobal      int
-	LookupNegativeCacheTTL time.Duration
+	LookupRatePerIP             float64
+	LookupBurstPerIP            int
+	LookupRateGlobal            float64
+	LookupBurstGlobal           int
+	LookupNegativeCacheTTL      time.Duration
+	LookupErrorNegativeCacheTTL time.Duration
 
-	// Throughput and UTC-day egress byte caps (both directions counted).
-	// Negative disables.
-	MaxWorkerBytesPerSec   int64
-	MaxDailyBytesPerWorker int64
-	MaxDailyBytesGlobal    int64
+	// Per-worker throughput caps (separate public vs Builder buckets so public
+	// saturation cannot starve Builders). Negative disables.
+	MaxWorkerBytesPerSec        int64
+	MaxWorkerBuilderBytesPerSec int64
+
+	// UTC-day egress byte caps (both directions counted; in-memory, reset on
+	// restart and UTC midnight). Public and Builder budgets are strictly
+	// isolated so public exhaustion never disconnects Builders. Negative disables.
+	MaxDailyBytesPerWorker       int64
+	MaxDailyBytesPerWorkerPublic int64
+	MaxDailyBytesGlobal          int64
+	MaxDailyBytesGlobalPublic    int64
+	MaxDailyBytesPerPublicIP     int64
+
+	// RejectionSummaryInterval controls how often aggregated rejection counts
+	// are flushed to slog (default 1m; negative disables).
+	RejectionSummaryInterval time.Duration
 
 	// BlockedOperators lists operator addresses or SNI hosts rejected at
 	// registration and immediately disconnected.
@@ -177,14 +194,36 @@ func (c ServerConfig) withDefaults() ServerConfig {
 	if c.LookupNegativeCacheTTL == 0 {
 		c.LookupNegativeCacheTTL = defaultLookupNegativeCacheTTL
 	}
+	if c.LookupErrorNegativeCacheTTL == 0 {
+		if c.LookupNegativeCacheTTL < 0 {
+			c.LookupErrorNegativeCacheTTL = -1
+		} else {
+			c.LookupErrorNegativeCacheTTL = defaultLookupErrorNegativeCacheTTL
+		}
+	}
 	if c.MaxWorkerBytesPerSec == 0 {
 		c.MaxWorkerBytesPerSec = defaultMaxWorkerBytesPerSec
+	}
+	if c.MaxWorkerBuilderBytesPerSec == 0 {
+		c.MaxWorkerBuilderBytesPerSec = c.MaxWorkerBytesPerSec
 	}
 	if c.MaxDailyBytesPerWorker == 0 {
 		c.MaxDailyBytesPerWorker = defaultMaxDailyBytesPerWorker
 	}
+	if c.MaxDailyBytesPerWorker > 0 && c.MaxDailyBytesPerWorkerPublic == 0 {
+		c.MaxDailyBytesPerWorkerPublic = c.MaxDailyBytesPerWorker / 2
+	}
 	if c.MaxDailyBytesGlobal == 0 {
 		c.MaxDailyBytesGlobal = defaultMaxDailyBytesGlobal
+	}
+	if c.MaxDailyBytesGlobal > 0 && c.MaxDailyBytesGlobalPublic == 0 {
+		c.MaxDailyBytesGlobalPublic = c.MaxDailyBytesGlobal / 2
+	}
+	if c.MaxDailyBytesPerPublicIP == 0 {
+		c.MaxDailyBytesPerPublicIP = defaultMaxDailyBytesPerPublicIP
+	}
+	if c.RejectionSummaryInterval == 0 {
+		c.RejectionSummaryInterval = defaultRejectionSummaryInterval
 	}
 	if c.ClientHelloTimeout <= 0 {
 		c.ClientHelloTimeout = 5 * time.Second
@@ -261,19 +300,29 @@ func (c ServerConfig) Validate() error {
 				c.ReservedBuilderConnsGlobal, c.MaxTotalConns)
 		}
 	}
+	if c.MaxDailyBytesPerWorker > 0 && c.MaxDailyBytesPerWorkerPublic >= c.MaxDailyBytesPerWorker {
+		return fmt.Errorf("max_daily_bytes_per_worker_public (%d) must be less than max_daily_bytes_per_worker (%d)",
+			c.MaxDailyBytesPerWorkerPublic, c.MaxDailyBytesPerWorker)
+	}
+	if c.MaxDailyBytesGlobal > 0 && c.MaxDailyBytesGlobalPublic >= c.MaxDailyBytesGlobal {
+		return fmt.Errorf("max_daily_bytes_global_public (%d) must be less than max_daily_bytes_global (%d)",
+			c.MaxDailyBytesGlobalPublic, c.MaxDailyBytesGlobal)
+	}
 	return nil
 }
 
 type workerSession struct {
-	id         uint64
-	operator   string
-	sniHost    string
-	conn       net.Conn
-	sendCh     chan controlMsg
-	closeOnce  sync.Once
-	closed     chan struct{}
-	liveConns  int64 // guarded by Server.mu
-	pendClaims int64 // guarded by Server.mu
+	id           uint64
+	operator     string
+	sniHost      string
+	ipBucket     netip.Addr
+	conn         net.Conn
+	sendCh       chan controlMsg
+	closeOnce    sync.Once
+	closed       chan struct{}
+	liveConns    int64 // guarded by Server.mu
+	pendClaims   int64 // guarded by Server.mu
+	unregistered bool  // guarded by Server.mu
 }
 
 func (w *workerSession) quotaKey() string {
@@ -333,6 +382,8 @@ type activeStream struct {
 	workerKey string
 	operator  string
 	sniHost   string
+	ipBucket  netip.Addr
+	isBuilder bool
 	cancel    func(reason string)
 }
 
@@ -359,19 +410,23 @@ type Server struct {
 	lookupIPLimiter *ipRateLimiter
 	lookupGlobal    *globalRateLimiter
 	negLookup       *negativeLookupCache
+	knownPubKeys    *knownPubKeyCache
 	dailyBytes      *dailyByteTracker
+	rejections      *rejectionCounter
 
-	mu                  sync.Mutex
-	workers             map[string]*workerSession
-	claims              map[string]*pendingClaim
-	activeStreams       map[uint64]*activeStream
-	blocked             map[string]struct{}
-	workerRateLimiters  map[string]*byteRateLimiter
-	totalConns          int64
-	pubConnsByIP        map[netip.Addr]int
-	pubPreHandshakeByIP map[netip.Addr]int
-	pubIPWorkerConns    map[ipWorkerKey]int
-	unauthCtlByIP       map[netip.Addr]int
+	mu                        sync.Mutex
+	workers                   map[string]*workerSession
+	registeredWorkersByIP     map[netip.Addr]int
+	claims                    map[string]*pendingClaim
+	activeStreams             map[uint64]*activeStream
+	blocked                   map[string]struct{}
+	workerPublicRateLimiters  map[string]*byteRateLimiter
+	workerBuilderRateLimiters map[string]*byteRateLimiter
+	totalConns                int64
+	pubConnsByIP              map[netip.Addr]int
+	pubPreHandshakeByIP       map[netip.Addr]int
+	pubIPWorkerConns          map[ipWorkerKey]int
+	unauthCtlByIP             map[netip.Addr]int
 
 	pubAddrMu sync.Mutex
 	pubAddr   string
@@ -406,39 +461,61 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 	blocked := normalizeBlocklist(cfg.BlockedOperators)
 
-	var workerDaily, globalDaily int64
+	var dLim dailyQuotaLimits
 	if cfg.MaxDailyBytesPerWorker > 0 {
-		workerDaily = cfg.MaxDailyBytesPerWorker
+		if cfg.MaxDailyBytesPerWorkerPublic > 0 {
+			dLim.publicWorker = cfg.MaxDailyBytesPerWorkerPublic
+			dLim.builderWorker = cfg.MaxDailyBytesPerWorker - cfg.MaxDailyBytesPerWorkerPublic
+		} else {
+			dLim.builderWorker = cfg.MaxDailyBytesPerWorker
+		}
 	}
 	if cfg.MaxDailyBytesGlobal > 0 {
-		globalDaily = cfg.MaxDailyBytesGlobal
+		if cfg.MaxDailyBytesGlobalPublic > 0 {
+			dLim.publicGlobal = cfg.MaxDailyBytesGlobalPublic
+			dLim.builderGlobal = cfg.MaxDailyBytesGlobal - cfg.MaxDailyBytesGlobalPublic
+		} else {
+			dLim.builderGlobal = cfg.MaxDailyBytesGlobal
+		}
+	}
+	if cfg.MaxDailyBytesPerPublicIP > 0 {
+		dLim.publicIP = cfg.MaxDailyBytesPerPublicIP
+	}
+
+	var negCache *negativeLookupCache
+	if cfg.LookupNegativeCacheTTL > 0 || cfg.LookupErrorNegativeCacheTTL > 0 {
+		negCache = newNegativeLookupCache(cfg.Now)
 	}
 
 	return &Server{
-		cfg:                 cfg,
-		relayID:             hex.EncodeToString(pin[:]),
-		spkiPin:             pin,
-		allowed:             allowed,
-		reservedIPs:         reservedIPs,
-		reservedWorker:      reservedWorker,
-		reservedGlobal:      reservedGlobal,
-		domain:              NormalizeSNIHost(cfg.RelayDomain),
-		ctlSem:              make(chan struct{}, cfg.MaxControlConns),
-		pubIPLimiter:        newIPRateLimiter(cfg.PublicConnRatePerIP, cfg.PublicConnBurstPerIP, cfg.Now),
-		ctlIPLimiter:        newIPRateLimiter(cfg.ControlConnRatePerIP, cfg.ControlConnBurstPerIP, cfg.Now),
-		lookupIPLimiter:     newIPRateLimiter(cfg.LookupRatePerIP, cfg.LookupBurstPerIP, cfg.Now),
-		lookupGlobal:        newGlobalRateLimiter(cfg.LookupRateGlobal, cfg.LookupBurstGlobal, cfg.Now),
-		negLookup:           newNegativeLookupCache(cfg.LookupNegativeCacheTTL, cfg.Now),
-		dailyBytes:          newDailyByteTracker(workerDaily, globalDaily, cfg.Now),
-		workers:             map[string]*workerSession{},
-		claims:              map[string]*pendingClaim{},
-		activeStreams:       map[uint64]*activeStream{},
-		blocked:             blocked,
-		workerRateLimiters:  map[string]*byteRateLimiter{},
-		pubConnsByIP:        map[netip.Addr]int{},
-		pubPreHandshakeByIP: map[netip.Addr]int{},
-		pubIPWorkerConns:    map[ipWorkerKey]int{},
-		unauthCtlByIP:       map[netip.Addr]int{},
+		cfg:                       cfg,
+		relayID:                   hex.EncodeToString(pin[:]),
+		spkiPin:                   pin,
+		allowed:                   allowed,
+		reservedIPs:               reservedIPs,
+		reservedWorker:            reservedWorker,
+		reservedGlobal:            reservedGlobal,
+		domain:                    NormalizeSNIHost(cfg.RelayDomain),
+		ctlSem:                    make(chan struct{}, cfg.MaxControlConns),
+		pubIPLimiter:              newIPRateLimiter(cfg.PublicConnRatePerIP, cfg.PublicConnBurstPerIP, cfg.Now),
+		ctlIPLimiter:              newIPRateLimiter(cfg.ControlConnRatePerIP, cfg.ControlConnBurstPerIP, cfg.Now),
+		lookupIPLimiter:           newIPRateLimiter(cfg.LookupRatePerIP, cfg.LookupBurstPerIP, cfg.Now),
+		lookupGlobal:              newGlobalRateLimiter(cfg.LookupRateGlobal, cfg.LookupBurstGlobal, cfg.Now),
+		negLookup:                 negCache,
+		knownPubKeys:              newKnownPubKeyCache(cfg.Now),
+		dailyBytes:                newDailyByteTracker(dLim, cfg.Now),
+		rejections:                newRejectionCounter(),
+		workers:                   map[string]*workerSession{},
+		registeredWorkersByIP:     map[netip.Addr]int{},
+		claims:                    map[string]*pendingClaim{},
+		activeStreams:             map[uint64]*activeStream{},
+		blocked:                   blocked,
+		workerPublicRateLimiters:  map[string]*byteRateLimiter{},
+		workerBuilderRateLimiters: map[string]*byteRateLimiter{},
+		pubConnsByIP:              map[netip.Addr]int{},
+		pubPreHandshakeByIP:       map[netip.Addr]int{},
+		pubIPWorkerConns:          map[ipWorkerKey]int{},
+		unauthCtlByIP:             map[netip.Addr]int{},
 	}, nil
 }
 
@@ -480,6 +557,20 @@ func (s *Server) isBlocked(operator, sniHost string) bool {
 	return s.isBlockedLocked(operator, sniHost)
 }
 
+func (s *Server) unregisterWorkerSessionLocked(w *workerSession) {
+	if w == nil || w.unregistered {
+		return
+	}
+	w.unregistered = true
+	if w.ipBucket.IsValid() {
+		if cur := s.registeredWorkersByIP[w.ipBucket]; cur <= 1 {
+			delete(s.registeredWorkersByIP, w.ipBucket)
+		} else {
+			s.registeredWorkersByIP[w.ipBucket] = cur - 1
+		}
+	}
+}
+
 // SetBlockedOperators replaces the active operator/SNI blocklist and immediately
 // disconnects any matching control sessions, pending claims, and active streams.
 func (s *Server) SetBlockedOperators(entries []string) int {
@@ -493,6 +584,7 @@ func (s *Server) SetBlockedOperators(entries []string) int {
 	for sni, w := range s.workers {
 		if s.isBlockedLocked(w.operator, sni) {
 			toCloseWorkers = append(toCloseWorkers, w)
+			s.unregisterWorkerSessionLocked(w)
 			delete(s.workers, sni)
 		}
 	}
@@ -531,14 +623,25 @@ func (s *Server) isReservedBuilder(ip netip.Addr) bool {
 	return ok
 }
 
-func (s *Server) workerRateLimiterLocked(workerKey string) *byteRateLimiter {
+func (s *Server) workerRateLimiterLocked(workerKey string, isBuilder bool) *byteRateLimiter {
+	if isBuilder {
+		if s.cfg.MaxWorkerBuilderBytesPerSec <= 0 {
+			return nil
+		}
+		rl, ok := s.workerBuilderRateLimiters[workerKey]
+		if !ok {
+			rl = newByteRateLimiter(s.cfg.MaxWorkerBuilderBytesPerSec, s.cfg.Now)
+			s.workerBuilderRateLimiters[workerKey] = rl
+		}
+		return rl
+	}
 	if s.cfg.MaxWorkerBytesPerSec <= 0 {
 		return nil
 	}
-	rl, ok := s.workerRateLimiters[workerKey]
+	rl, ok := s.workerPublicRateLimiters[workerKey]
 	if !ok {
 		rl = newByteRateLimiter(s.cfg.MaxWorkerBytesPerSec, s.cfg.Now)
-		s.workerRateLimiters[workerKey] = rl
+		s.workerPublicRateLimiters[workerKey] = rl
 	}
 	return rl
 }
@@ -595,8 +698,16 @@ func (s *Server) ServeListeners(ctx context.Context, pubLn, ctlLn net.Listener) 
 		"reserved_builder_conns_per_worker", s.reservedWorker,
 		"reserved_builder_ips", len(s.reservedIPs),
 		"max_worker_bytes_per_sec", s.cfg.MaxWorkerBytesPerSec,
+		"max_worker_builder_bytes_per_sec", s.cfg.MaxWorkerBuilderBytesPerSec,
 		"max_daily_bytes_per_worker", s.cfg.MaxDailyBytesPerWorker,
-		"max_daily_bytes_global", s.cfg.MaxDailyBytesGlobal)
+		"max_daily_bytes_per_worker_public", s.cfg.MaxDailyBytesPerWorkerPublic,
+		"max_daily_bytes_global", s.cfg.MaxDailyBytesGlobal,
+		"max_daily_bytes_global_public", s.cfg.MaxDailyBytesGlobalPublic,
+		"max_daily_bytes_per_public_ip", s.cfg.MaxDailyBytesPerPublicIP)
+
+	if len(s.reservedIPs) == 0 {
+		s.cfg.Logger.Warn("outbound relay started without reserved_builder_ips; public traffic is not isolated from Builders")
+	}
 
 	go func() {
 		<-ctx.Done()
@@ -606,6 +717,13 @@ func (s *Server) ServeListeners(ctx context.Context, pubLn, ctlLn net.Listener) 
 	}()
 
 	var wg sync.WaitGroup
+	if s.cfg.RejectionSummaryInterval > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.rejectionSummaryLoop(ctx)
+		}()
+	}
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
@@ -619,10 +737,31 @@ func (s *Server) ServeListeners(ctx context.Context, pubLn, ctlLn net.Listener) 
 	return nil
 }
 
+func (s *Server) rejectionSummaryLoop(ctx context.Context) {
+	ticker := time.NewTicker(s.cfg.RejectionSummaryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			counts, total := s.rejections.drain()
+			if total == 0 {
+				continue
+			}
+			s.cfg.Logger.Warn("relay rejection summary",
+				"interval_s", int(s.cfg.RejectionSummaryInterval.Seconds()),
+				"total_rejected", total,
+				"by_reason", counts)
+		}
+	}
+}
+
 func (s *Server) closeAllWorkers() {
 	var streams []*activeStream
 	s.mu.Lock()
 	for k, w := range s.workers {
+		s.unregisterWorkerSessionLocked(w)
 		w.close()
 		delete(s.workers, k)
 	}
@@ -639,25 +778,13 @@ func (s *Server) closeAllWorkers() {
 	}
 }
 
-func (s *Server) disconnectWorkerStreams(workerKey, reason string) {
+func (s *Server) disconnectStreamsMatching(reason string, match func(*activeStream) bool) {
 	var streams []*activeStream
 	s.mu.Lock()
 	for _, st := range s.activeStreams {
-		if st.workerKey == workerKey {
+		if match(st) {
 			streams = append(streams, st)
 		}
-	}
-	s.mu.Unlock()
-	for _, st := range streams {
-		st.cancel(reason)
-	}
-}
-
-func (s *Server) disconnectAllStreams(reason string) {
-	var streams []*activeStream
-	s.mu.Lock()
-	for _, st := range s.activeStreams {
-		streams = append(streams, st)
 	}
 	s.mu.Unlock()
 	for _, st := range streams {
@@ -675,55 +802,85 @@ func (s *Server) acceptControlLoop(ctx context.Context, ln net.Listener) {
 			continue
 		}
 		peerIP, hasIP := parsePeerIP(c.RemoteAddr())
-		if hasIP && !s.ctlIPLimiter.allow(peerIP) {
-			_ = c.Close()
-			continue
-		}
-		if hasIP && s.cfg.MaxUnauthControlConnsPerIP > 0 {
+		ipKey := bucketIP(peerIP)
+
+		var regWorkers int
+		if hasIP {
 			s.mu.Lock()
-			if s.unauthCtlByIP[peerIP] >= s.cfg.MaxUnauthControlConnsPerIP {
-				s.mu.Unlock()
+			regWorkers = s.registeredWorkersByIP[ipKey]
+			s.mu.Unlock()
+		}
+
+		if hasIP {
+			rateScale := 1.0
+			minBurst := 0
+			if regWorkers > 0 {
+				rateScale = float64(regWorkers)
+				minBurst = regWorkers * s.cfg.MaxConnsPerWorker
+			}
+			if !s.ctlIPLimiter.allowScaled(ipKey, rateScale, minBurst) {
+				s.rejections.inc("control_ip_rate")
 				_ = c.Close()
 				continue
 			}
-			s.unauthCtlByIP[peerIP]++
+		}
+
+		if hasIP && s.cfg.MaxUnauthControlConnsPerIP > 0 {
+			unauthCap := s.cfg.MaxUnauthControlConnsPerIP
+			if regWorkers > 0 {
+				if scaled := regWorkers * s.cfg.MaxConnsPerWorker; scaled > unauthCap {
+					unauthCap = scaled
+				}
+				if unauthCap > s.cfg.MaxControlConns {
+					unauthCap = s.cfg.MaxControlConns
+				}
+			}
+			s.mu.Lock()
+			if s.unauthCtlByIP[ipKey] >= unauthCap {
+				s.mu.Unlock()
+				s.rejections.inc("control_unauth_ip_cap")
+				_ = c.Close()
+				continue
+			}
+			s.unauthCtlByIP[ipKey]++
 			s.mu.Unlock()
 		}
 		select {
 		case s.ctlSem <- struct{}{}:
 		default:
 			if hasIP && s.cfg.MaxUnauthControlConnsPerIP > 0 {
-				s.releaseUnauthControl(peerIP)
+				s.releaseUnauthControl(ipKey)
 			}
+			s.rejections.inc("control_global_cap")
 			_ = c.Close()
 			continue
 		}
-		go func(conn net.Conn, ip netip.Addr, ipValid bool) {
+		go func(conn net.Conn, ipB netip.Addr, ipValid bool) {
 			releaseUnauth := sync.OnceFunc(func() {
 				if ipValid && s.cfg.MaxUnauthControlConnsPerIP > 0 {
-					s.releaseUnauthControl(ip)
+					s.releaseUnauthControl(ipB)
 				}
 			})
 			defer func() {
 				releaseUnauth()
 				<-s.ctlSem
 			}()
-			s.handleControlOrClaim(ctx, conn, ip, releaseUnauth)
-		}(c, peerIP, hasIP)
+			s.handleControlOrClaim(ctx, conn, ipB, releaseUnauth)
+		}(c, ipKey, hasIP)
 	}
 }
 
-func (s *Server) releaseUnauthControl(ip netip.Addr) {
+func (s *Server) releaseUnauthControl(ipKey netip.Addr) {
 	s.mu.Lock()
-	if cur := s.unauthCtlByIP[ip]; cur <= 1 {
-		delete(s.unauthCtlByIP, ip)
+	if cur := s.unauthCtlByIP[ipKey]; cur <= 1 {
+		delete(s.unauthCtlByIP, ipKey)
 	} else {
-		s.unauthCtlByIP[ip] = cur - 1
+		s.unauthCtlByIP[ipKey] = cur - 1
 	}
 	s.mu.Unlock()
 }
 
-func (s *Server) handleControlOrClaim(ctx context.Context, c net.Conn, peerIP netip.Addr, releaseUnauth func()) {
+func (s *Server) handleControlOrClaim(ctx context.Context, c net.Conn, ipBucket netip.Addr, releaseUnauth func()) {
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	br := bufio.NewReaderSize(c, maxControlLineBytes)
 	first, err := readControlMsg(br)
@@ -735,7 +892,7 @@ func (s *Server) handleControlOrClaim(ctx context.Context, c net.Conn, peerIP ne
 	case "claim":
 		s.handleDataClaim(c, br, first, releaseUnauth)
 	case "register_init":
-		s.handleWorkerRegister(ctx, c, br, first, peerIP, releaseUnauth)
+		s.handleWorkerRegister(ctx, c, br, first, ipBucket, releaseUnauth)
 	default:
 		_ = writeControlMsg(c, controlMsg{Op: "error", Error: "unexpected initial op"})
 		_ = c.Close()
@@ -798,7 +955,7 @@ func (s *Server) checkSNIAllowed(sniHost, chainID, operator string) error {
 	return nil
 }
 
-func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio.Reader, init controlMsg, peerIP netip.Addr, releaseUnauth func()) {
+func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio.Reader, init controlMsg, ipBucket netip.Addr, releaseUnauth func()) {
 	defer c.Close()
 	if init.AuthMode != s.cfg.AuthMode {
 		_ = writeControlMsg(c, controlMsg{Op: "error", Error: "unsupported auth_mode"})
@@ -824,6 +981,7 @@ func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio
 		}
 	}
 	if s.isBlocked(operator, sniHost) {
+		s.rejections.inc("worker_blocked")
 		_ = writeControlMsg(c, controlMsg{Op: "error", Error: "operator or sni_host is blocked"})
 		return
 	}
@@ -869,21 +1027,41 @@ func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio
 			return
 		}
 		if s.negLookup.isRejected(operator) {
+			s.rejections.inc("lookup_neg_cache")
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "service key lookup recently failed"})
 			return
 		}
-		if !s.lookupIPLimiter.allow(peerIP) || !s.lookupGlobal.allow() {
+		digest := ChallengeDigest(s.cfg.ChainID, s.relayID, operator, sniHost, nonce, expires)
+
+		// If the worker signs cleanly with its previously verified ACTIVE pubkey,
+		// do not consume or block on the global lookup budget (which junk IPs
+		// could saturate), while still querying LookupKey to confirm on-chain
+		// ACTIVE status and AuthNonce.
+		knownPub, hasKnown := s.knownPubKeys.get(operator)
+		knownGoodSig := hasKnown && dispatch.VerifyDigestSignature(knownPub, digest[:], sig) == nil
+
+		if !s.lookupIPLimiter.allow(ipBucket) {
+			s.rejections.inc("lookup_rate_limit")
+			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "service key lookup rate limited"})
+			return
+		}
+		if !knownGoodSig && !s.lookupGlobal.allow() {
+			s.rejections.inc("lookup_rate_limit")
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "service key lookup rate limited"})
 			return
 		}
 		rec, err := s.cfg.LookupKey(ctx, operator)
 		if err != nil {
-			s.negLookup.recordFailure(operator)
+			// Transient RPC/network errors use the short error TTL (default 3s)
+			// rather than the 30s inactive-key TTL so RPC blips do not trip the
+			// worker's 30s disconnect admission brake.
+			s.negLookup.recordFailure(operator, s.cfg.LookupErrorNegativeCacheTTL)
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "service key lookup failed"})
 			return
 		}
 		if !rec.Active || rec.AuthNonce == 0 || len(rec.PubKey) != 33 {
-			s.negLookup.recordFailure(operator)
+			s.knownPubKeys.delete(operator)
+			s.negLookup.recordFailure(operator, s.cfg.LookupNegativeCacheTTL)
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "service key is not current and ACTIVE"})
 			return
 		}
@@ -892,13 +1070,16 @@ func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "service key is not current and ACTIVE"})
 			return
 		}
-		digest := ChallengeDigest(s.cfg.ChainID, s.relayID, operator, sniHost, nonce, expires)
 		if err := dispatch.VerifyDigestSignature(rec.PubKey, digest[:], sig); err != nil {
-			// Do not poison the negative cache on a forged signature: operator
-			// addresses are public and per-IP lookup rate limiting bounds abuse.
+			// If the chain key rotated away from the remembered pubkey, drop the
+			// stale cache entry. Never poison the negative cache on bad signatures.
+			if hasKnown && !bytes.Equal(knownPub, rec.PubKey) {
+				s.knownPubKeys.delete(operator)
+			}
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "signature verification failed"})
 			return
 		}
+		s.knownPubKeys.put(operator, rec.PubKey)
 	}
 
 	// Register session with atomic reconnection takeover: replace any stale
@@ -907,6 +1088,7 @@ func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio
 		id:       s.nextID.Add(1),
 		operator: operator,
 		sniHost:  sniHost,
+		ipBucket: ipBucket,
 		conn:     c,
 		sendCh:   make(chan controlMsg, 64),
 		closed:   make(chan struct{}),
@@ -915,19 +1097,25 @@ func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio
 	s.mu.Lock()
 	if s.isBlockedLocked(operator, sniHost) {
 		s.mu.Unlock()
+		s.rejections.inc("worker_blocked")
 		_ = writeControlMsg(c, controlMsg{Op: "error", Error: "operator or sni_host is blocked"})
 		return
 	}
 	if old, exists := s.workers[sniHost]; exists {
 		replaced = old
+		s.unregisterWorkerSessionLocked(old)
 		s.workers[sniHost] = sess
 	} else {
 		if len(s.workers) >= s.cfg.MaxWorkers {
 			s.mu.Unlock()
+			s.rejections.inc("worker_capacity")
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "relay worker capacity reached"})
 			return
 		}
 		s.workers[sniHost] = sess
+	}
+	if ipBucket.IsValid() {
+		s.registeredWorkersByIP[ipBucket]++
 	}
 	s.mu.Unlock()
 	if replaced != nil {
@@ -941,6 +1129,7 @@ func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio
 	defer func() {
 		sess.close()
 		s.mu.Lock()
+		s.unregisterWorkerSessionLocked(sess)
 		if cur := s.workers[sniHost]; cur == sess {
 			delete(s.workers, sniHost)
 		}
@@ -1020,8 +1209,10 @@ func (s *Server) acceptPublicLoop(ctx context.Context, ln net.Listener) {
 		}
 		peerIP, hasIP := parsePeerIP(c.RemoteAddr())
 		isBuilder := hasIP && s.isReservedBuilder(peerIP)
+		ipKey := bucketIP(peerIP)
 
-		if !isBuilder && hasIP && !s.pubIPLimiter.allow(peerIP) {
+		if !isBuilder && hasIP && !s.pubIPLimiter.allow(ipKey) {
+			s.rejections.inc("public_ip_rate")
 			_ = c.Close()
 			continue
 		}
@@ -1033,38 +1224,41 @@ func (s *Server) acceptPublicLoop(ctx context.Context, ln net.Listener) {
 		}
 		if s.totalConns >= globalLimit {
 			s.mu.Unlock()
+			s.rejections.inc("public_global_cap")
 			_ = c.Close()
 			continue
 		}
 		if !isBuilder && hasIP {
-			if s.cfg.MaxPublicConnsPerIP > 0 && s.pubConnsByIP[peerIP] >= s.cfg.MaxPublicConnsPerIP {
+			if s.cfg.MaxPublicConnsPerIP > 0 && s.pubConnsByIP[ipKey] >= s.cfg.MaxPublicConnsPerIP {
 				s.mu.Unlock()
+				s.rejections.inc("public_ip_cap")
 				_ = c.Close()
 				continue
 			}
-			if s.cfg.MaxPublicPreHandshakePerIP > 0 && s.pubPreHandshakeByIP[peerIP] >= s.cfg.MaxPublicPreHandshakePerIP {
+			if s.cfg.MaxPublicPreHandshakePerIP > 0 && s.pubPreHandshakeByIP[ipKey] >= s.cfg.MaxPublicPreHandshakePerIP {
 				s.mu.Unlock()
+				s.rejections.inc("public_prehandshake_ip_cap")
 				_ = c.Close()
 				continue
 			}
 			if s.cfg.MaxPublicConnsPerIP > 0 {
-				s.pubConnsByIP[peerIP]++
+				s.pubConnsByIP[ipKey]++
 			}
 			if s.cfg.MaxPublicPreHandshakePerIP > 0 {
-				s.pubPreHandshakeByIP[peerIP]++
+				s.pubPreHandshakeByIP[ipKey]++
 			}
 		}
 		s.totalConns++
 		s.mu.Unlock()
 
-		go func(conn net.Conn, ip netip.Addr, ipValid bool, builder bool) {
+		go func(conn net.Conn, ipB netip.Addr, ipValid bool, builder bool) {
 			releasePreHandshake := sync.OnceFunc(func() {
 				if !builder && ipValid && s.cfg.MaxPublicPreHandshakePerIP > 0 {
 					s.mu.Lock()
-					if cur := s.pubPreHandshakeByIP[ip]; cur <= 1 {
-						delete(s.pubPreHandshakeByIP, ip)
+					if cur := s.pubPreHandshakeByIP[ipB]; cur <= 1 {
+						delete(s.pubPreHandshakeByIP, ipB)
 					} else {
-						s.pubPreHandshakeByIP[ip] = cur - 1
+						s.pubPreHandshakeByIP[ipB] = cur - 1
 					}
 					s.mu.Unlock()
 				}
@@ -1075,16 +1269,16 @@ func (s *Server) acceptPublicLoop(ctx context.Context, ln net.Listener) {
 				s.mu.Lock()
 				s.totalConns--
 				if !builder && ipValid && s.cfg.MaxPublicConnsPerIP > 0 {
-					if cur := s.pubConnsByIP[ip]; cur <= 1 {
-						delete(s.pubConnsByIP, ip)
+					if cur := s.pubConnsByIP[ipB]; cur <= 1 {
+						delete(s.pubConnsByIP, ipB)
 					} else {
-						s.pubConnsByIP[ip] = cur - 1
+						s.pubConnsByIP[ipB] = cur - 1
 					}
 				}
 				s.mu.Unlock()
 			}()
-			s.handlePublicConn(ctx, conn, ip, ipValid, builder, releasePreHandshake)
-		}(c, peerIP, hasIP, isBuilder)
+			s.handlePublicConn(ctx, conn, ipB, ipValid, builder, releasePreHandshake)
+		}(c, ipKey, hasIP, isBuilder)
 	}
 }
 
@@ -1106,7 +1300,7 @@ func (s *Server) workerPendingClaimLimit(isBuilder bool) int64 {
 	return int64(s.cfg.MaxPendingClaimsPerWorker) - reserved
 }
 
-func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, peerIP netip.Addr, hasIP bool, isBuilder bool, releasePreHandshake func()) {
+func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, ipBucket netip.Addr, hasIP bool, isBuilder bool, releasePreHandshake func()) {
 	_ = pub.SetReadDeadline(time.Now().Add(s.cfg.ClientHelloTimeout))
 	sniHost, helloBytes, err := PeekClientHello(pub, s.cfg.MaxClientHelloBytes)
 	releasePreHandshake()
@@ -1123,19 +1317,31 @@ func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, peerIP neti
 	s.mu.Lock()
 	var ok bool
 	worker, ok = s.workers[sniHost]
-	if !ok || s.isBlockedLocked(worker.operator, sniHost) {
+	if !ok {
 		s.mu.Unlock()
+		return
+	}
+	if s.isBlockedLocked(worker.operator, sniHost) {
+		s.mu.Unlock()
+		s.rejections.inc("worker_blocked")
 		return
 	}
 	workerKey = worker.quotaKey()
-	if worker.liveConns >= s.workerConnLimit(isBuilder) || worker.pendClaims >= s.workerPendingClaimLimit(isBuilder) {
+	if worker.liveConns >= s.workerConnLimit(isBuilder) {
 		s.mu.Unlock()
+		s.rejections.inc("worker_conn_cap")
+		return
+	}
+	if worker.pendClaims >= s.workerPendingClaimLimit(isBuilder) {
+		s.mu.Unlock()
+		s.rejections.inc("worker_pending_claim_cap")
 		return
 	}
 	if !isBuilder && hasIP && s.cfg.MaxConnsPerIPPerWorker > 0 {
-		ipWKey = ipWorkerKey{ip: peerIP, sniHost: sniHost}
+		ipWKey = ipWorkerKey{ip: ipBucket, sniHost: sniHost}
 		if s.pubIPWorkerConns[ipWKey] >= s.cfg.MaxConnsPerIPPerWorker {
 			s.mu.Unlock()
+			s.rejections.inc("public_ip_worker_cap")
 			return
 		}
 		s.pubIPWorkerConns[ipWKey]++
@@ -1163,7 +1369,8 @@ func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, peerIP neti
 	})
 	defer releasePendingClaim()
 
-	if err := s.dailyBytes.check(workerKey); err != nil {
+	if err := s.dailyBytes.check(workerKey, ipBucket, isBuilder); err != nil {
+		s.rejections.inc(quotaReason(err))
 		return
 	}
 
@@ -1235,17 +1442,25 @@ func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, peerIP neti
 	streamID := s.nextID.Add(1)
 	var workerRL *byteRateLimiter
 	s.mu.Lock()
-	if s.isBlockedLocked(worker.operator, sniHost) || worker.liveConns >= s.workerConnLimit(isBuilder) {
+	if s.isBlockedLocked(worker.operator, sniHost) {
 		s.mu.Unlock()
+		s.rejections.inc("worker_blocked")
+		return
+	}
+	if worker.liveConns >= s.workerConnLimit(isBuilder) {
+		s.mu.Unlock()
+		s.rejections.inc("worker_conn_cap")
 		return
 	}
 	worker.liveConns++
-	workerRL = s.workerRateLimiterLocked(workerKey)
+	workerRL = s.workerRateLimiterLocked(workerKey, isBuilder)
 	s.activeStreams[streamID] = &activeStream{
 		id:        streamID,
 		workerKey: workerKey,
 		operator:  worker.operator,
 		sniHost:   sniHost,
+		ipBucket:  ipBucket,
+		isBuilder: isBuilder,
 		cancel:    abortStream,
 	}
 	s.mu.Unlock()
@@ -1276,7 +1491,7 @@ func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, peerIP neti
 	}()
 
 	// Replay the exact pre-read ClientHello bytes first (counted against quota).
-	if err := s.accountAndEnforceBytes(workerKey, worker.operator, sniHost, int64(len(helloBytes))); err != nil {
+	if err := s.accountAndEnforceBytes(workerKey, worker.operator, sniHost, ipBucket, isBuilder, int64(len(helloBytes))); err != nil {
 		setCloseReason(quotaReason(err))
 		return
 	}
@@ -1293,8 +1508,7 @@ func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, peerIP neti
 	_ = workerConn.SetWriteDeadline(time.Time{})
 
 	// Transparently splice ciphertext bidirectionally with idle + max duration
-	// bounds, throughput pacing, and daily byte quota enforcement, propagating
-	// half-close (CloseWrite) so in-flight responses finish without truncation.
+	// bounds, isolated throughput pacing, and isolated daily byte quotas.
 	deadlineEnd := time.Now().Add(s.cfg.MaxConnDuration)
 	a := &boundedConn{Conn: pub, now: time.Now, idle: s.cfg.IdleTimeout, end: deadlineEnd}
 	b := &boundedConn{Conn: workerConn, now: time.Now, idle: s.cfg.IdleTimeout, end: deadlineEnd}
@@ -1305,7 +1519,7 @@ func (s *Server) handlePublicConn(ctx context.Context, pub net.Conn, peerIP neti
 		for {
 			nr, rerr := src.Read(buf)
 			if nr > 0 {
-				if qerr := s.accountAndEnforceBytes(workerKey, worker.operator, sniHost, int64(nr)); qerr != nil {
+				if qerr := s.accountAndEnforceBytes(workerKey, worker.operator, sniHost, ipBucket, isBuilder, int64(nr)); qerr != nil {
 					abortStream(quotaReason(qerr))
 					break
 				}
@@ -1367,37 +1581,82 @@ func writeFull(w io.Writer, p []byte) (int, error) {
 }
 
 func quotaReason(err error) string {
-	if errors.Is(err, errGlobalDailyQuotaExceeded) {
-		return "global_daily_quota"
+	switch {
+	case errors.Is(err, errPublicIPDailyQuotaExceeded):
+		return "public_ip_daily_quota"
+	case errors.Is(err, errPublicWorkerDailyQuotaExceeded):
+		return "public_worker_daily_quota"
+	case errors.Is(err, errPublicGlobalDailyQuotaExceeded):
+		return "public_global_daily_quota"
+	case errors.Is(err, errBuilderWorkerDailyQuotaExceeded):
+		return "builder_worker_daily_quota"
+	case errors.Is(err, errBuilderGlobalDailyQuotaExceeded):
+		return "builder_global_daily_quota"
+	default:
+		return "quota_exceeded"
 	}
-	if errors.Is(err, errWorkerDailyQuotaExceeded) {
-		return "worker_daily_quota"
-	}
-	return "quota_exceeded"
 }
 
-func (s *Server) accountAndEnforceBytes(workerKey, operator, sniHost string, n int64) error {
-	err, firstTrip, workerTotal, globalTotal := s.dailyBytes.add(workerKey, n)
+func (s *Server) accountAndEnforceBytes(workerKey, operator, sniHost string, ipBucket netip.Addr, isBuilder bool, n int64) error {
+	err, firstTrip, total, limit := s.dailyBytes.add(workerKey, ipBucket, isBuilder, n)
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, errGlobalDailyQuotaExceeded) {
+	reason := quotaReason(err)
+	s.rejections.inc(reason)
+
+	switch {
+	case errors.Is(err, errPublicIPDailyQuotaExceeded):
 		if firstTrip {
-			s.cfg.Logger.Error("ALARM: global daily egress byte cap exceeded; disconnecting all relay streams",
-				"global_bytes", globalTotal,
-				"global_limit_bytes", s.cfg.MaxDailyBytesGlobal)
+			s.cfg.Logger.Warn("ALARM: public source IP daily egress byte cap exceeded; disconnecting IP streams",
+				"remote_ip_bucket", ipBucket.String(),
+				"ip_bytes", total,
+				"ip_limit_bytes", limit)
 		}
-		s.disconnectAllStreams("global_daily_quota")
-		return err
+		s.disconnectStreamsMatching(reason, func(st *activeStream) bool {
+			return !st.isBuilder && st.ipBucket == ipBucket
+		})
+	case errors.Is(err, errPublicWorkerDailyQuotaExceeded):
+		if firstTrip {
+			s.cfg.Logger.Warn("ALARM: public worker daily egress byte cap exceeded; disconnecting non-builder worker streams",
+				"operator", operator,
+				"sni_host", sniHost,
+				"worker_public_bytes", total,
+				"worker_public_limit_bytes", limit)
+		}
+		s.disconnectStreamsMatching(reason, func(st *activeStream) bool {
+			return !st.isBuilder && st.workerKey == workerKey
+		})
+	case errors.Is(err, errPublicGlobalDailyQuotaExceeded):
+		if firstTrip {
+			s.cfg.Logger.Error("ALARM: public global daily egress byte cap exceeded; disconnecting all non-builder streams",
+				"public_global_bytes", total,
+				"public_global_limit_bytes", limit)
+		}
+		s.disconnectStreamsMatching(reason, func(st *activeStream) bool {
+			return !st.isBuilder
+		})
+	case errors.Is(err, errBuilderWorkerDailyQuotaExceeded):
+		if firstTrip {
+			s.cfg.Logger.Error("ALARM: builder worker daily egress byte cap exceeded; disconnecting builder worker streams",
+				"operator", operator,
+				"sni_host", sniHost,
+				"worker_builder_bytes", total,
+				"worker_builder_limit_bytes", limit)
+		}
+		s.disconnectStreamsMatching(reason, func(st *activeStream) bool {
+			return st.isBuilder && st.workerKey == workerKey
+		})
+	case errors.Is(err, errBuilderGlobalDailyQuotaExceeded):
+		if firstTrip {
+			s.cfg.Logger.Error("ALARM: builder global daily egress byte cap exceeded; disconnecting all builder streams",
+				"builder_global_bytes", total,
+				"builder_global_limit_bytes", limit)
+		}
+		s.disconnectStreamsMatching(reason, func(st *activeStream) bool {
+			return st.isBuilder
+		})
 	}
-	if firstTrip {
-		s.cfg.Logger.Warn("ALARM: worker daily egress byte cap exceeded; disconnecting worker relay streams",
-			"operator", operator,
-			"sni_host", sniHost,
-			"worker_bytes", workerTotal,
-			"worker_limit_bytes", s.cfg.MaxDailyBytesPerWorker)
-	}
-	s.disconnectWorkerStreams(workerKey, "worker_daily_quota")
 	return err
 }
 
