@@ -12,6 +12,10 @@ import (
 type ParamsSnapshot struct {
 	ServiceUnbondingPeriodBlocks Uint64String `json:"service_unbonding_period_blocks"`
 	DailySupportWindowBlocks     Uint64String `json:"daily_support_window_blocks"`
+	// EpochLengthBlocks and CandidatePoolBuildLeadBlocks tell when the candidate pool of the
+	// next epoch is open: in the last lead blocks of an epoch and in the first of the next.
+	EpochLengthBlocks            Uint64String `json:"epoch_length_blocks"`
+	CandidatePoolBuildLeadBlocks Uint64String `json:"candidate_pool_build_lead_blocks"`
 	// MaxManifestURIBytes is ModelParamsV1.max_manifest_uri_bytes, the cap on
 	// a registered profile's manifest_uri.
 	MaxManifestURIBytes uint32 `json:"max_manifest_uri_bytes"`

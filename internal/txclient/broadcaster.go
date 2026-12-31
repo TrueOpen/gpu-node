@@ -22,6 +22,8 @@ const (
 	CodeOK              uint32 = 0
 	CodeWrongSequence   uint32 = 32
 	CodeMempoolRejected uint32 = 33
+	// CodeOutOfGas is also the number of other modules' errors: read the log as well.
+	CodeOutOfGas uint32 = 11
 	// CodeInsufficientFee is the SDK's ErrInsufficientFee: the fee is below gas × the node's
 	// minimum-gas-prices.
 	CodeInsufficientFee uint32 = 13
@@ -381,6 +383,8 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 	// gasLimit starts at the configured limit and is raised once to the transaction's simulation
 	// (sizeGas); later attempts keep it.
 	gasLimit, gasSized, unsimulated := b.cfg.GasLimit, false, false
+	// leastGas is what a transaction that ran out of gas in a block is signed again with; 0 before.
+	var leastGas uint64
 	// feeFloor is the fee a node refused a lower one with (CodeInsufficientFee); 0 before.
 	var feeFloor uint64
 	// zeroFee: a V1 protocol transaction is first signed with no fee while the chain charges one
@@ -524,7 +528,8 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 		if err == nil && !gasSized {
 			gasSized = true
 			var sized uint64
-			if sized, unsimulated = b.sizeGas(ctx, req, signed, gasLimit); sized != gasLimit {
+			sized, unsimulated = b.sizeGas(ctx, req, signed, gasLimit)
+			if sized = max(sized, leastGas); sized != gasLimit {
 				gasLimit, signReq.GasLimit = sized, sized
 				// The fee follows the gas (gas × price), within the fee cap.
 				exempt = exemptAt(gasLimit)
@@ -636,6 +641,15 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				}
 				continue
 			}
+			if err == nil && out.outOfGas && gasVariesByBlock(req.Kind) && gasLimit < maxSimulatedGas && attempt+1 < b.cfg.MaxAttempts {
+				leastGas = moreGas(req.Kind, gasLimit)
+				slog.Warn("transaction ran out of gas in its block; sending the message again with more",
+					"kind", string(req.Kind), "task_id", req.TaskID, "tx_hash", out.TxHash, "height", out.IncludedHeight, "gas", gasLimit, "next_gas", leastGas)
+				seenHeight = max(seenHeight, out.IncludedHeight)
+				lastRejected = out
+				sequence, gasSized = 0, false
+				continue
+			}
 			return out, err
 		case result.Code == CodeMempoolFull:
 			// The node takes nothing right now (its mempool is full, or it has just started and
@@ -681,6 +695,11 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 			if err := waitPoll(ctx, pause); err != nil {
 				return obs, err
 			}
+			continue
+		case result.Code == CodeInsufficientFee && exempt && b.needsMoreGas(ctx, req, signed, &gasLimit):
+			// The chain tried the message with the gas requested, and it takes more by now: signed
+			// again with that, still without a fee if the bound allows it.
+			lastRejected = obs
 			continue
 		case result.Code == CodeInsufficientFee && exempt:
 			// The chain did not exempt this zero-fee protocol transaction (this signer does not
@@ -826,6 +845,19 @@ func (b *Broadcaster) raiseFee(capFee, paid Coin, log string, floor *uint64) boo
 	return false
 }
 
+// needsMoreGas simulates a refused transaction again and raises gas to what it takes now.
+func (b *Broadcaster) needsMoreGas(ctx context.Context, req Request, signed []byte, gas *uint64) bool {
+	if !gasVariesByBlock(req.Kind) {
+		return false
+	}
+	sized, unsimulated := b.sizeGas(ctx, req, signed, *gas)
+	if unsimulated || sized <= *gas {
+		return false
+	}
+	*gas = sized
+	return true
+}
+
 // sizeGas is the gas the signed transaction calls for when the RPC can simulate it: its simulated
 // gas with margin and the kind's reserve. A fixed tx.gas_limit ran Verifier results, panel
 // reveals and reference verdicts out of gas (D9 / PC: 250,000 against 251,394), and a chain
@@ -935,6 +967,7 @@ func (b *Broadcaster) waitForInclusionAndConfirmation(ctx context.Context, req R
 	if included.Code != CodeOK {
 		obs.Rejected = true
 		obs.RejectReason = included.Log
+		obs.outOfGas = included.Code == CodeOutOfGas && strings.Contains(included.Log, "out of gas")
 		obs.Status = LifecycleRejected
 		if err := b.record(ctx, req, obs, LifecycleRejected, included.Height, included.Log); err != nil {
 			return obs, err

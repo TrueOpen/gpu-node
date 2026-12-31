@@ -35,14 +35,15 @@ var protocolFeeExemptKinds = map[Kind]bool{
 const ProtocolFeeExemptMaxGas = 1_000_000
 
 // challengeExemptMaxGas is that bound for a dispatch challenge, whose evidence is larger, and for
-// the renewal of model support, which grows with the models it names (max_challenge_tx_gas of the
-// chain's recommended transaction policy).
+// the messages a node keeps its own standing with, which grow with the models it supports
+// (max_challenge_tx_gas of the chain's recommended transaction policy).
 const challengeExemptMaxGas = 12_000_000
 
 // exemptMaxGas is the gas_wanted bound of an exempt transaction of kind.
 func exemptMaxGas(kind Kind) uint64 {
 	switch kind {
-	case MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable, MsgBatchConfirmModelSupport:
+	case MsgChallengeDispatchOmission, MsgChallengeDispatchDraw, MsgReportDispatchRosterUnavailable,
+		MsgBatchConfirmModelSupport, MsgWithdrawModelSupport, MsgReactivateVerifier:
 		return challengeExemptMaxGas
 	}
 	return ProtocolFeeExemptMaxGas
@@ -52,4 +53,24 @@ func exemptMaxGas(kind Kind) uint64 {
 // may let carry no fee.
 func ProtocolFeeExempt(kind Kind) bool {
 	return protocolFeeExemptKinds[kind]
+}
+
+// gasVariesByBlock reports whether the gas of a kind can be many times larger in the block that
+// runs it than in its simulation: while a candidate pool is open the chain writes the node's rows
+// there again. Such a message that runs out of gas did nothing and is sent again with more.
+func gasVariesByBlock(kind Kind) bool {
+	switch kind {
+	case MsgBatchConfirmModelSupport, MsgWithdrawModelSupport, MsgReactivateVerifier:
+		return true
+	}
+	return false
+}
+
+// moreGas is the gas after a transaction with gas ran out of it: twice as much, but no more than
+// goes without a fee until that is not enough.
+func moreGas(kind Kind, gas uint64) uint64 {
+	if free := exemptMaxGas(kind); gas < free {
+		return min(2*gas, free)
+	}
+	return min(2*gas, maxSimulatedGas)
 }

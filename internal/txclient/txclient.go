@@ -107,6 +107,8 @@ type Observation struct {
 	MaterialDigest  codec.Hash
 	Status          LifecycleState
 	IncludedHeight  uint64
+	// outOfGas: the transaction ran out of gas in its block.
+	outOfGas bool
 }
 
 type Coin struct {

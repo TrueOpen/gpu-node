@@ -22,7 +22,7 @@ func TestHubParamsReadsTakeSchema3(t *testing.T) {
 	for _, schema := range []uint32{2, 3} {
 		params := &hubv1.HubParamsV2{SchemaVersion: schema,
 			Epoch:   &hubv1.EpochParamsV1{EpochLengthBlocks: 10},
-			Support: &hubv1.SupportParamsV1{SupportWindowEpochs: 3},
+			Support: &hubv1.SupportParamsV1{SupportWindowEpochs: 3}, CandidatePool: &hubv1.CandidatePoolParamsV1{CandidatePoolBuildLeadBlocks: 4},
 			Service: &hubv1.ServiceParamsV1{ServiceUnbondingPeriodBlocks: 100, MinTaskLiability: &sharedv1.Amount{AtomicUnits: "10"}},
 			Model:   &hubv1.ModelParamsV1{MaxManifestUriBytes: 512},
 			Builder: &hubv1.BuilderParamsV1{SettlementBuilderGraceBlocks: 5}}
@@ -30,7 +30,7 @@ func TestHubParamsReadsTakeSchema3(t *testing.T) {
 			return &hubv1.QueryHubParamsResponse{Params: params}, 0, ""
 		})
 		c := NewKeeperABCIClient(server.URL)
-		if p, err := c.Params(context.Background()); err != nil || p.DailySupportWindowBlocks != 30 {
+		if p, err := c.Params(context.Background()); err != nil || p.DailySupportWindowBlocks != 30 || p.EpochLengthBlocks != 10 || p.CandidatePoolBuildLeadBlocks != 4 {
 			t.Fatalf("schema %d Params: %+v %v", schema, p, err)
 		}
 		if l, err := c.WorkerLiabilityParamsAt(context.Background(), 900); err != nil || l.MinTaskLiability != 10 {
