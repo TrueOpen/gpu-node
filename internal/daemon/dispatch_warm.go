@@ -59,7 +59,7 @@ func (d *Dispatcher) warmOnce(ctx context.Context) {
 	// dropped, not kept: its age is judged by the heights this loop reads, so
 	// once intake opens again a set kept from before would pass for a fresh one.
 	if draining, _ := d.cfg.Local.Draining(); draining {
-		d.chain.dropWarm()
+		d.chain.warm.Store(nil)
 		return
 	}
 	height, err := d.cfg.Chain.CommittedHeight(ctx)
@@ -75,8 +75,11 @@ func (d *Dispatcher) warmOnce(ctx context.Context) {
 // warmReads are the order-independent reads of evaluateOffer at height: this
 // node's service key, node, bond and the liability params, the BuilderSet, the
 // support scope of every supported profile, the epoch beacon of height's own
-// epoch and, for every configured Builder in the BuilderSet, its service key
-// (warmBuilderKey) and VRF key (warmVrfKey) unless the held one still serves.
+// epoch and, for every configured Builder in the BuilderSet, its service key and,
+// unless the one held for the epoch still serves, VRF key (warmVrfKey). The
+// service key is read at every height: the connection checks each Builder's key
+// at each new height too (dispatchstream's verifyBuilder), and finds the answer
+// of this read in the client's cache instead of making the first frame wait.
 func (d *Dispatcher) warmReads(ctx context.Context, height uint64) []func(*dispatchFacts) error {
 	op := d.cfg.Operator
 	reads := []func(*dispatchFacts) error{
@@ -95,7 +98,10 @@ func (d *Dispatcher) warmReads(ctx context.Context, height uint64) []func(*dispa
 			continue
 		}
 		reads = append(reads,
-			func(c *dispatchFacts) error { return d.chain.warmBuilderKey(ctx, c, b, height) },
+			func(c *dispatchFacts) error {
+				_, err := c.CurrentServiceKey(ctx, chainclient.ParticipantTypeBuilder, b, height)
+				return err
+			},
 			func(c *dispatchFacts) error { return d.chain.warmVrfKey(ctx, c, b, height) })
 	}
 	for _, sid := range d.recentSessions() {

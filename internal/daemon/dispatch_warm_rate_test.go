@@ -31,7 +31,7 @@ func TestDispatchWarmReadsPerBlock(t *testing.T) {
 	}
 	perBlock := float64(slow.readCount()-before) / blocks
 	t.Logf("%.2f reads per block", perBlock)
-	if perBlock > 9.5 {
-		t.Fatalf("%.2f reads per block; want this node's own seven facts and little more", perBlock)
+	if perBlock > 11.5 {
+		t.Fatalf("%.2f reads per block; want this node's own seven facts, two Builder keys and little more", perBlock)
 	}
 }

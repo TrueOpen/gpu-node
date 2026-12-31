@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/TrueOpen/cortex/internal/chainclient"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
 
@@ -48,66 +47,24 @@ func TestDispatchWarmReadsNothingWhileIntakeIsClosed(t *testing.T) {
 	}
 }
 
-// Every other fact is read at each height; a Builder's service key once every
-// builderKeyHoldBlocks.
-func TestDispatchWarmHoldsTheBuilderKey(t *testing.T) {
-	x, slow := newWarmHarness(t)
+// A Builder's service key is read ahead at every height, so an offer signed with
+// a key that was revoked is not accepted from the next one on.
+func TestDispatchWarmReadsTheBuilderKeyAtEveryHeight(t *testing.T) {
+	x, _ := newWarmHarness(t)
 	x.at(150)
-	base := x.builderKeyReads(t, hrBuilderA)
-	perBlock := slow.readCount()
-	for h := uint64(151); h < 150+builderKeyHoldBlocks; h++ {
+	before := x.builderKeyReads(t, hrBuilderA)
+	for h := uint64(151); h <= 160; h++ {
 		x.at(h)
-		if x.d.warmHeight() != h {
-			t.Fatalf("no set held at %d", h)
-		}
 	}
-	if got := x.builderKeyReads(t, hrBuilderA) - base; got != 0 {
-		t.Fatalf("%d reads of the key within the hold", got)
+	if got := x.builderKeyReads(t, hrBuilderA) - before; got != 10 {
+		t.Fatalf("%d reads of the key in 10 blocks", got)
 	}
-	t.Logf("%d reads for the first block, %.1f for each of the next", perBlock, float64(slow.readCount()-perBlock)/(builderKeyHoldBlocks-1))
-	x.at(150 + builderKeyHoldBlocks)
-	if got := x.builderKeyReads(t, hrBuilderA) - base; got != 1 {
-		t.Fatalf("%d reads of the key after the hold, want 1", got)
-	}
-	// An offer is still accepted from the held set.
-	if err := x.handle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	x.lastIsAccept(t)
-}
-
-// A Builder key replaced while the old one is held: the held set decides
-// accepts only, so the ticket is checked again with the chain's key.
-func TestDispatchWarmReplacedBuilderKeyIsReadAgainForTheOffer(t *testing.T) {
-	x, _ := newWarmHarness(t)
-	var current chainclient.ServiceKeySnapshot
-	x.chain.with(func(f *fakeDispatchChain) {
-		current = f.builderKeys[hrBuilderA]
-		old := current
-		old.ServicePubkey = f.cortexKey.ServicePubkey // not the key that signs the fixture's ticket
-		old.ServiceAddress = f.cortexKey.ServiceAddress
-		f.builderKeys[hrBuilderA] = old
-	})
-	x.at(150)
-	x.chain.with(func(f *fakeDispatchChain) { f.builderKeys[hrBuilderA] = current })
-	x.at(151)
-	if err := x.handle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	x.lastIsAccept(t)
-}
-
-// A revoked Builder key is accepted for builderKeyHoldBlocks at most, and one
-// that is not ACTIVE or is being rotated is never held.
-func TestDispatchWarmRevokedBuilderKeyIsNotHeldOn(t *testing.T) {
-	x, _ := newWarmHarness(t)
-	x.at(150)
 	x.chain.with(func(f *fakeDispatchChain) {
 		k := f.builderKeys[hrBuilderA]
 		k.Status = "REVOKED"
 		f.builderKeys[hrBuilderA] = k
 	})
-	x.at(150 + builderKeyHoldBlocks)
+	x.at(161)
 	_ = x.handle(context.Background())
 	if n := len(x.infer.starts()); n != 0 {
 		t.Fatal("an order of a revoked Builder key was started")
@@ -116,11 +73,6 @@ func TestDispatchWarmRevokedBuilderKeyIsNotHeldOn(t *testing.T) {
 		if _, ok := m.(*taskv1.DispatchAcceptV1); ok {
 			t.Fatal("an order of a revoked Builder key was accepted")
 		}
-	}
-	before := x.builderKeyReads(t, hrBuilderA)
-	x.at(151 + builderKeyHoldBlocks)
-	if x.builderKeyReads(t, hrBuilderA) == before {
-		t.Fatal("a key that is not ACTIVE must be read at every height")
 	}
 }
 
@@ -134,7 +86,7 @@ func TestDispatchWarmSkipsABuilderOutsideTheSet(t *testing.T) {
 	members(hrBuilderB)
 	x.at(150) // the set is learned here
 	before := x.builderKeyReads(t, hrBuilderA)
-	for h := uint64(151); h < 151+3*builderKeyHoldBlocks; h++ {
+	for h := uint64(151); h < 181; h++ {
 		x.at(h)
 	}
 	if got := x.builderKeyReads(t, hrBuilderA) - before; got != 0 {

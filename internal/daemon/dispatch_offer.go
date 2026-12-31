@@ -464,7 +464,6 @@ func (d *Dispatcher) evaluateOffer(ctx context.Context, builder string, t *taskv
 			}
 		}
 		timing.since("warm_eval", warmWall)
-		d.chain.forgetBuilderKey(builder)
 	}
 	timing.setPath("cold", coldReason)
 	heightWall := time.Now()
