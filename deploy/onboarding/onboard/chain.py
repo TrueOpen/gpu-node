@@ -138,10 +138,17 @@ class Chain:
                 raise ChainError(f"the chain does not know the model 0x{r['chain_model_id']}, version {r['profile_version']}")
             support = max(support, int(model.get("support_min_stake") or 0), int(model.get("pending_support_min_stake") or 0))
             least = max(least, int(profile.get("min_stake") or 0), floors.get(profile.get("resource_tier", 0), 0))
-        # Without a bond only where the chain has switched that on.
+        # Without a bond only where the chain has switched on stakeless admission or credits a waived_bond.
         stakeless = bool((params.get("dispatch_weight") or {}).get("stakeless_admission"))
-        running = least if stakeless else max(least, support)
-        return {"running_bond": running, "min_bond": least if stakeless else max(least, support, units(service.get("service_bond_min_initial"))), "stakeless": stakeless, "support_min_stake": support,
+        no_bond = params.get("no_bond") or {}
+        waived = max(0, units(no_bond.get("waived_bond")))
+        admission_check_rule = int(no_bond.get("admission_check_rule") or 0)
+        raw_running = least if stakeless else max(least, support)
+        raw_initial = least if stakeless else max(least, support, units(service.get("service_bond_min_initial")))
+        running = max(0, raw_running - waived)
+        initial = max(0, raw_initial - waived)
+        return {"running_bond": running, "min_bond": initial, "stakeless": stakeless, "waived_bond": waived,
+                "admission_check_rule": admission_check_rule, "support_min_stake": support,
                 "order_multiple": int(service.get("worker_bond_order_value_multiple") or 0), "epoch_blocks": int(params["epoch"]["epoch_length_blocks"])}
 
     def task_rules(self) -> Dict[str, Any]:

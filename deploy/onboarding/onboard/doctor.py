@@ -808,7 +808,12 @@ def verdict(t: Target, rows: List[Row], registered: bool = False) -> None:
         try:
             terms = Chain(t.net).terms(fit)
             share = terms["order_multiple"]
-            fact("Least bond", "Least bond", usdc(terms["min_bond"]), *((f"one order is at most 1/{share} of the bond", f"one order is at most 1/{share} of the bond") if share else ("", "")))
+            waived = int(terms.get("waived_bond") or 0)
+            if terms["min_bond"] == 0 and waived > 0:
+                note = f"waived by chain ({usdc(waived)} credit" + ("; admission check required)" if int(terms.get("admission_check_rule") or 0) else ")")
+                fact("Least bond", "Least bond", usdc(0), note, note)
+            else:
+                fact("Least bond", "Least bond", usdc(terms["min_bond"]), *((f"one order is at most 1/{share} of the bond", f"one order is at most 1/{share} of the bond") if share else ("", "")))
         except (ChainError, KeyError, ValueError, TypeError) as err:
             fact("Least bond", "Least bond", "?", "the chain could not be read", "the chain could not be read", "!")
     if failed:
