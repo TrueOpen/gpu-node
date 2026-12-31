@@ -45,6 +45,10 @@ var ErrLocalFault = errors.New("v1verify: this node's own fault")
 type SeatRef struct {
 	TaskID    string
 	Reference bool
+	// ReferenceStage: the task is with the reference group, which must rule on
+	// it. Before that a reference place has nothing to do and no event names it,
+	// so finding it here is expected, not an alarm.
+	ReferenceStage bool
 	// Standing: a substitute place not woken yet (no event names it until
 	// its activation, so finding it here is expected, not an alarm).
 	Standing bool
@@ -192,8 +196,8 @@ type Config struct {
 	// alarms when it lags the chain by PollerLagAlarmBlocks or more.
 	PollerCursor         func(ctx context.Context) (uint64, error)
 	PollerLagAlarmBlocks uint64
-	// LowBalance reports whether the service address can no longer pay for
-	// this node's transactions (a description when it cannot).
+	// LowBalance reports whether the service address is running out of money
+	// for the transactions it pays for (a description when it is).
 	LowBalance func(ctx context.Context) (string, bool, error)
 	// ReferenceStaggerBlocks is the gap between two covering reference
 	// Verifiers' verdicts on one task after each one's own sample is ready,
@@ -479,6 +483,10 @@ func (e *Engine) reconcile(ctx context.Context, height uint64) bool {
 				e.log.Info("reconcile: tracking a standing substitute place", "task", seat.TaskID)
 				continue
 			}
+			if seat.Reference && !seat.ReferenceStage {
+				e.log.Info("reconcile: tracking a reference place whose turn has not come", "task", seat.TaskID)
+				continue
+			}
 			e.count(func(s *Stats) { s.ReconciledSeats++ })
 			e.log.Warn("ALARM: reconcile found a V1 seat the event stream did not deliver", "task", seat.TaskID, "reference", seat.Reference)
 		}
@@ -493,7 +501,7 @@ func (e *Engine) reconcile(ctx context.Context, height uint64) bool {
 	if e.cfg.LowBalance != nil {
 		if what, low, err := e.cfg.LowBalance(ctx); err == nil && low {
 			e.count(func(s *Stats) { s.BalanceAlarms++ })
-			e.log.Error("ALARM: the service address cannot pay for V1 commits and reveals", "balance", what)
+			e.log.Error("ALARM: the service address is running out of money for transaction fees", "balance", what)
 		}
 	}
 	return added

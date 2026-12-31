@@ -800,26 +800,32 @@ type BalanceReader interface {
 	Balance(ctx context.Context, address, denom string) (*big.Int, error)
 }
 
-// V1VerifyLowBalanceTxs is how many transactions at the fee cap the service
-// address must be able to pay before the balance alarm fires.
+// V1VerifyLowBalanceTxs is how many paid transactions the service address must
+// be able to send before the balance alarm fires.
 const V1VerifyLowBalanceTxs = 20
 
 // V1VerifyLowBalance reports whether the current service address holds less
-// than V1VerifyLowBalanceTxs fee caps (round 1, 问题 21): a Verifier that
-// cannot pay misses its commits and reveals.
+// than V1VerifyLowBalanceTxs transactions cost now (round 1, 问题 21): each at
+// tx.gas_limit × the gas price, not at tx.max_fee_amount, which is only a bound.
+// The V1 votes are fee-exempt (txclient.ProtocolFeeExempt); what the address pays
+// for is mainly the daily support confirmation, and the votes too should the
+// chain stop exempting them. A chain that charges nothing never alarms.
 func V1VerifyLowBalance(rt *Runtime, bank BalanceReader) func(ctx context.Context) (string, bool, error) {
 	return func(ctx context.Context) (string, bool, error) {
 		_, addr := rt.WorkloadSubmitter()
-		feeCap := rt.TxFeeCap()
-		if addr == "" || feeCap.Denom == "" || feeCap.Amount == 0 {
+		if addr == "" || rt.paidTxFee == nil {
 			return "", false, nil
 		}
-		have, err := bank.Balance(ctx, addr, feeCap.Denom)
+		fee, err := rt.paidTxFee(ctx)
+		if err != nil || fee.Denom == "" || fee.Amount == 0 {
+			return "", false, err
+		}
+		have, err := bank.Balance(ctx, addr, fee.Denom)
 		if err != nil {
 			return "", false, err
 		}
-		need := new(big.Int).Mul(new(big.Int).SetUint64(feeCap.Amount), big.NewInt(V1VerifyLowBalanceTxs))
-		return fmt.Sprintf("%s%s at %s (alarm below %s%s)", have, feeCap.Denom, addr, need, feeCap.Denom), have.Cmp(need) < 0, nil
+		need := new(big.Int).Mul(new(big.Int).SetUint64(fee.Amount), big.NewInt(V1VerifyLowBalanceTxs))
+		return fmt.Sprintf("%s%s at %s (alarm below %s%s)", have, fee.Denom, addr, need, fee.Denom), have.Cmp(need) < 0, nil
 	}
 }
 
@@ -862,7 +868,7 @@ func (c V1VerifyChain) InFlightSeats(ctx context.Context, verifier string) ([]v1
 			continue
 		}
 		out = append(out, v1verify.SeatRef{TaskID: hex.EncodeToString(t.GetTaskId()), Reference: t.GetIsReference(),
-			Standing: !t.GetSeated() && !t.GetIsReference()})
+			ReferenceStage: t.GetReferenceStage(), Standing: !t.GetSeated() && !t.GetIsReference()})
 	}
 	return out, truncated, nil
 }
