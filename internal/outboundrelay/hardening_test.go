@@ -293,6 +293,12 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 	if srv.cfg.MaxDailyBytesPerPublicIP != 2<<30 {
 		t.Fatalf("MaxDailyBytesPerPublicIP = %d, want 2GiB", srv.cfg.MaxDailyBytesPerPublicIP)
 	}
+	if srv.cfg.MaxUnauthControlConnsGlobal != 1024 {
+		t.Fatalf("MaxUnauthControlConnsGlobal = %d, want 1024", srv.cfg.MaxUnauthControlConnsGlobal)
+	}
+	if srv.cfg.ReservedRegisteredUnauthControlConns != 256 {
+		t.Fatalf("ReservedRegisteredUnauthControlConns = %d, want 256", srv.cfg.ReservedRegisteredUnauthControlConns)
+	}
 
 	// Invalid reserved builder IP fails closed.
 	if _, err := NewServer(ServerConfig{
@@ -343,6 +349,52 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 		MaxDailyBytesGlobalPublic: 1024,
 	}); err == nil {
 		t.Fatal("expected error when public global daily cap is positive while total global daily cap is disabled (-1)")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                  relayCert,
+		AuthMode:                    AuthModeToken,
+		Token:                       tok,
+		MaxControlConns:             100,
+		MaxUnauthControlConnsGlobal: 101,
+	}); err == nil {
+		t.Fatal("expected error when max_unauth_control_conns_global > max_control_conns")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                           relayCert,
+		AuthMode:                             AuthModeToken,
+		Token:                                tok,
+		MaxControlConns:                      100,
+		MaxUnauthControlConnsGlobal:          32,
+		ReservedRegisteredUnauthControlConns: 32,
+	}); err == nil {
+		t.Fatal("expected error when reserved_registered_unauth_control_conns >= max_unauth_control_conns_global")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                           relayCert,
+		AuthMode:                             AuthModeToken,
+		Token:                                tok,
+		MaxUnauthControlConnsGlobal:          -1,
+		ReservedRegisteredUnauthControlConns: 16,
+	}); err == nil {
+		t.Fatal("expected error when reserved_registered_unauth_control_conns > 0 while max_unauth_control_conns_global is disabled (-1)")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                           relayCert,
+		AuthMode:                             AuthModeToken,
+		Token:                                tok,
+		MaxUnauthControlConnsGlobal:          -1,
+		ReservedRegisteredUnauthControlConns: -1,
+	}); err != nil {
+		t.Fatalf("expected disabled global unauth control cap to validate cleanly, got %v", err)
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                           relayCert,
+		AuthMode:                             AuthModeToken,
+		Token:                                tok,
+		MaxUnauthControlConnsGlobal:          64,
+		ReservedRegisteredUnauthControlConns: -1,
+	}); err != nil {
+		t.Fatalf("expected global unauth control cap with disabled reserved pool to validate cleanly, got %v", err)
 	}
 }
 
@@ -2028,4 +2080,286 @@ func TestRotatedKeyEvictsKnownPubKeyEvenOnStaleAuthNonce(t *testing.T) {
 	if _, ok := srv.knownPubKeys.get(op); ok {
 		t.Fatal("stale knownPubKeys entry was not evicted when key rotated and client sent old AuthNonce")
 	}
+}
+
+func TestGlobalUnauthControlCapStopsFourRegisteredNATIPsFromExhaustingControlPort(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv, _, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                           cert,
+		AuthMode:                             AuthModeToken,
+		Token:                                []byte(tok),
+		RelayDomain:                          "relay.example.com",
+		MaxControlConns:                      2048,
+		MaxUnauthControlConnsGlobal:          1024,
+		ReservedRegisteredUnauthControlConns: 256,
+		ControlConnRatePerIP:                 -1,
+		Logger:                               quiet,
+	})
+	defer stop()
+
+	// Register 8 workers on each of 4 attacker NAT IPs (4 x 512 = 2048 per-IP scaled budget)
+	// plus 1 honest worker on a 5th IP.
+	for ipIdx := 1; ipIdx <= 4; ipIdx++ {
+		ip := fmt.Sprintf("192.0.2.%d", ipIdx)
+		for w := 0; w < 8; w++ {
+			id := (ipIdx-1)*8 + w + 1
+			defer startPipeTokenWorker(t, ctl, pin, ip, fmt.Sprintf("trueopen1atk%d", id),
+				fmt.Sprintf("w-%016x.relay.example.com", id), tok, func(c net.Conn) { _ = c.Close() })()
+		}
+	}
+	defer startPipeTokenWorker(t, ctl, pin, "192.0.2.50", "trueopen1honest50",
+		"w-0000000000000050.relay.example.com", tok, func(c net.Conn) { _ = c.Close() })()
+
+	// Flood 4 x 512 = 2048 idle unauthenticated control connections across the 4 attacker NAT IPs.
+	var held []net.Conn
+	closeHeld := func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+		held = nil
+	}
+	defer closeHeld()
+	for ipIdx := 1; ipIdx <= 4; ipIdx++ {
+		ip := fmt.Sprintf("192.0.2.%d", ipIdx)
+		for i := 0; i < 512; i++ {
+			if c, err := ctl.dialFrom(ip, 10000+i); err == nil {
+				held = append(held, c)
+			}
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(ctl.ch) == 0 {
+			srv.mu.Lock()
+			got := srv.unauthCtlTotal
+			srv.mu.Unlock()
+			if got == 1024 {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	srv.mu.Lock()
+	unauthTotal := srv.unauthCtlTotal
+	unauthUnreg := srv.unauthCtlUnregistered
+	srv.mu.Unlock()
+	if unauthTotal != 1024 {
+		t.Fatalf("unauthCtlTotal = %d, want exact cap 1024", unauthTotal)
+	}
+	if unauthUnreg != 0 {
+		t.Fatalf("unauthCtlUnregistered = %d, want 0 (all 4 attacker IPs had registered workers)", unauthUnreg)
+	}
+	if semUsed := len(srv.ctlSem); semUsed > 1024+33 {
+		t.Fatalf("ctlSem used = %d, want <= %d (must preserve >= 1024 slots for authenticated control traffic)", semUsed, 1024+33)
+	}
+	counts, _ := srv.rejections.drain()
+	if counts["control_unauth_global_cap"] == 0 {
+		t.Fatalf("expected control_unauth_global_cap rejections, got %v", counts)
+	}
+
+	// Close all attacker connections and verify exact 0 accounting cleanup.
+	closeHeld()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		tot, unreg, byIP := srv.unauthCtlTotal, srv.unauthCtlUnregistered, len(srv.unauthCtlByIP)
+		srv.mu.Unlock()
+		if tot == 0 && unreg == 0 && byIP == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.mu.Lock()
+	t.Fatalf("counters leaked after disconnect: total=%d unreg=%d byIP=%d", srv.unauthCtlTotal, srv.unauthCtlUnregistered, len(srv.unauthCtlByIP))
+}
+
+func TestReservedRegisteredUnauthControlPoolSurvivesUnregisteredFlood(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                           cert,
+		AuthMode:                             AuthModeToken,
+		Token:                                []byte(tok),
+		RelayDomain:                          "relay.example.com",
+		MaxControlConns:                      128,
+		MaxUnauthControlConnsPerIP:           4,
+		MaxUnauthControlConnsGlobal:          24,
+		ReservedRegisteredUnauthControlConns: 8, // unregistered cap = 16; 8 reserved for registered IPs
+		ControlConnRatePerIP:                 -1,
+		PublicConnRatePerIP:                  -1,
+		Logger:                               quiet,
+	})
+	defer stop()
+
+	workerSNI := "w-0000000000000099.relay.example.com"
+	hello := buildFakeClientHello(workerSNI)
+	defer startPipeTokenWorker(t, ctl, pin, "192.0.2.99", "trueopen1reg99", workerSNI, tok, func(c net.Conn) {
+		defer c.Close()
+		buf := make([]byte, len(hello))
+		if _, err := io.ReadFull(c, buf); err != nil {
+			return
+		}
+		_, _ = c.Write([]byte("PONG_UNDER_FLOOD"))
+	})()
+
+	// Flood 40 distinct unregistered IPs (1 idle unauth control conn each).
+	// Unregistered callers must be capped at 24 - 8 = 16.
+	var flood []net.Conn
+	closeFlood := func() {
+		for _, c := range flood {
+			_ = c.Close()
+		}
+		flood = nil
+	}
+	defer closeFlood()
+	for i := 1; i <= 40; i++ {
+		if c, err := ctl.dialFrom(fmt.Sprintf("198.51.100.%d", i), 20000+i); err == nil {
+			flood = append(flood, c)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(ctl.ch) == 0 {
+			srv.mu.Lock()
+			u := srv.unauthCtlUnregistered
+			srv.mu.Unlock()
+			if u == 16 {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	srv.mu.Lock()
+	gotTotal, gotUnreg := srv.unauthCtlTotal, srv.unauthCtlUnregistered
+	srv.mu.Unlock()
+	if gotUnreg != 16 || gotTotal != 16 {
+		t.Fatalf("after unregistered flood: total=%d unreg=%d, want (16, 16)", gotTotal, gotUnreg)
+	}
+	counts, _ := srv.rejections.drain()
+	if counts["control_unauth_global_unreg_cap"] == 0 {
+		t.Fatalf("expected control_unauth_global_unreg_cap rejections, got %v", counts)
+	}
+
+	// Another brand-new unregistered IP must be immediately rejected.
+	extraUnreg, err := ctl.dialFrom("198.51.100.200", 25000)
+	if err == nil {
+		defer extraUnreg.Close()
+		_ = extraUnreg.SetDeadline(time.Now().Add(500 * time.Millisecond))
+		tc := tls.Client(extraUnreg, pinnedControlTLS(pin))
+		if herr := tc.Handshake(); herr == nil {
+			t.Fatal("expected unregistered IP beyond unreg cap (16) to be rejected immediately")
+		}
+	}
+
+	// Meanwhile, the registered worker on 192.0.2.99 MUST still open real data claims
+	// through the 8-slot reserved registered unauth pool and serve public traffic end-to-end!
+	for round := 0; round < 3; round++ {
+		pconn, err := pub.dialFrom("203.0.113.55", 30000+round)
+		if err != nil {
+			t.Fatalf("public dial round %d: %v", round, err)
+		}
+		_ = pconn.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := pconn.Write(hello); err != nil {
+			pconn.Close()
+			t.Fatalf("public write round %d: %v", round, err)
+		}
+		resp := make([]byte, len("PONG_UNDER_FLOOD"))
+		if _, err := io.ReadFull(pconn, resp); err != nil {
+			pconn.Close()
+			t.Fatalf("registered worker failed to serve claim under unregistered flood (round %d): %v", round, err)
+		}
+		pconn.Close()
+		if string(resp) != "PONG_UNDER_FLOOD" {
+			t.Fatalf("round %d resp=%q, want PONG_UNDER_FLOOD", round, resp)
+		}
+	}
+
+	// Close flood connections and verify counters return to exact 0.
+	closeFlood()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		tot, unreg, byIP := srv.unauthCtlTotal, srv.unauthCtlUnregistered, len(srv.unauthCtlByIP)
+		srv.mu.Unlock()
+		if tot == 0 && unreg == 0 && byIP == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.mu.Lock()
+	t.Fatalf("counters leaked after flood cleanup: total=%d unreg=%d byIP=%d", srv.unauthCtlTotal, srv.unauthCtlUnregistered, len(srv.unauthCtlByIP))
+}
+
+func TestUnauthControlCountersExactZeroAfterAuthPromotionAndUnregisterRace(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv, _, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                           cert,
+		AuthMode:                             AuthModeToken,
+		Token:                                []byte(tok),
+		RelayDomain:                          "relay.example.com",
+		MaxControlConns:                      64,
+		MaxUnauthControlConnsPerIP:           8,
+		MaxUnauthControlConnsGlobal:          16,
+		ReservedRegisteredUnauthControlConns: 4,
+		ControlConnRatePerIP:                 -1,
+		Logger:                               quiet,
+	})
+	defer stop()
+
+	// 1. Register a worker on 192.0.2.88.
+	stopWorker := startPipeTokenWorker(t, ctl, pin, "192.0.2.88", "trueopen1race88",
+		"w-0000000000000088.relay.example.com", tok, func(c net.Conn) { _ = c.Close() })
+
+	// 2. Open an idle unauth control conn from 192.0.2.88 (recorded with countedUnreg=false).
+	idle, err := ctl.dialFrom("192.0.2.88", 41001)
+	if err != nil {
+		t.Fatalf("dial idle: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		tot := srv.unauthCtlTotal
+		srv.mu.Unlock()
+		if tot == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 3. Unregister the worker on 192.0.2.88 BEFORE closing the idle unauth conn.
+	stopWorker()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		n := len(srv.registeredWorkersByIP)
+		srv.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 4. Close the idle unauth conn and verify exact 0 counters (no underflow or leak).
+	_ = idle.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		tot, unreg, byIP := srv.unauthCtlTotal, srv.unauthCtlUnregistered, len(srv.unauthCtlByIP)
+		srv.mu.Unlock()
+		if tot == 0 && unreg == 0 && byIP == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.mu.Lock()
+	t.Fatalf("counters did not return to exact 0: total=%d unreg=%d byIP=%d", srv.unauthCtlTotal, srv.unauthCtlUnregistered, len(srv.unauthCtlByIP))
 }
