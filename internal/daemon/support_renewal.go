@@ -221,8 +221,8 @@ func (r *SupportRenewer) RunOnce(ctx context.Context) (settled bool) {
 		}
 		if err := r.cfg.Confirmer.RenewDailySupport(ctx, profile.ModelID); err != nil {
 			r.report(profile.ModelID, fmt.Errorf("renew daily support: %w", err))
-			if errors.Is(err, modelregistry.ErrSupportFeeRefused) {
-				// Money does not arrive between two ticks: spaced like a submission.
+			if errors.Is(err, modelregistry.ErrSupportFeeRefused) || errors.Is(err, modelregistry.ErrSupportOutOfGas) {
+				// Neither money nor a cheaper block comes between two ticks: spaced like a submission.
 				r.submittedAt = now
 			}
 			return false

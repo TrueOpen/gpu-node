@@ -45,6 +45,9 @@ const AlertSupportFeeRefused = "model_support_fee_refused"
 // cannot pay for it.
 var ErrSupportFeeRefused = errors.New("model support tx refused for its fee")
 
+// ErrSupportOutOfGas: the renewal ran out of gas in every block it was sent to.
+var ErrSupportOutOfGas = errors.New("model support tx ran out of gas")
+
 type TxSupportConfirmerOptions struct {
 	ChainID         string
 	OperatorAddress string
@@ -358,6 +361,9 @@ func (c txSupportConfirmer) submitAndConfirm(ctx context.Context, material Suppo
 	confirmationID := SupportConfirmationID(material)
 	if obs.FeeRefused() {
 		return "", fmt.Errorf("%w: %s", ErrSupportFeeRefused, obs.RejectReason)
+	}
+	if obs.Rejected && obs.OutOfGas {
+		return "", fmt.Errorf("%w: %s", ErrSupportOutOfGas, obs.RejectReason)
 	}
 	if obs.Rejected {
 		return "", fmt.Errorf("model support tx rejected: %s", obs.RejectReason)

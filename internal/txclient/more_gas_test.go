@@ -76,7 +76,7 @@ func TestOnlyUpkeepOutOfGasIsSentAgain(t *testing.T) {
 	// It ends after the attempts of one Submit; the renewer tries again later.
 	again := inBlock(CodeOutOfGas, outOfGasLog, 100)
 	_, rpc, obs := submitGrowing(t, MsgBatchConfirmModelSupport, []uint64{215_000}, []BroadcastResult{ok, ok, ok, ok}, []InclusionResult{again, again, again, again})
-	if !obs.Rejected || len(rpc.broadcasts) != 3 {
+	if !obs.Rejected || !obs.OutOfGas || len(rpc.broadcasts) != 3 {
 		t.Fatalf("%+v, broadcasts %d", obs, len(rpc.broadcasts))
 	}
 }

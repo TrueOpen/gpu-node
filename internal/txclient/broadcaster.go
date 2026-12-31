@@ -641,7 +641,7 @@ func (b *Broadcaster) Submit(ctx context.Context, req Request) (Observation, err
 				}
 				continue
 			}
-			if err == nil && out.outOfGas && gasVariesByBlock(req.Kind) && gasLimit < maxSimulatedGas && attempt+1 < b.cfg.MaxAttempts {
+			if err == nil && out.OutOfGas && gasVariesByBlock(req.Kind) && gasLimit < maxSimulatedGas && attempt+1 < b.cfg.MaxAttempts {
 				leastGas = moreGas(req.Kind, gasLimit)
 				slog.Warn("transaction ran out of gas in its block; sending the message again with more",
 					"kind", string(req.Kind), "task_id", req.TaskID, "tx_hash", out.TxHash, "height", out.IncludedHeight, "gas", gasLimit, "next_gas", leastGas)
@@ -967,7 +967,7 @@ func (b *Broadcaster) waitForInclusionAndConfirmation(ctx context.Context, req R
 	if included.Code != CodeOK {
 		obs.Rejected = true
 		obs.RejectReason = included.Log
-		obs.outOfGas = included.Code == CodeOutOfGas && strings.Contains(included.Log, "out of gas")
+		obs.OutOfGas = included.Code == CodeOutOfGas && strings.Contains(included.Log, "out of gas")
 		obs.Status = LifecycleRejected
 		if err := b.record(ctx, req, obs, LifecycleRejected, included.Height, included.Log); err != nil {
 			return obs, err

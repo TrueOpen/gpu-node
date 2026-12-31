@@ -185,11 +185,21 @@ func TestSupportRenewerRetriesAFailureOnTheNextTick(t *testing.T) {
 
 // A service address that cannot pay does not send the same transaction on every tick.
 func TestSupportRenewerSpacesTriesItCannotPayFor(t *testing.T) {
+	testSpacedTries(t, fmt.Errorf("service address: %w", modelregistry.ErrSupportFeeRefused))
+}
+
+// Neither does one whose renewals run out of gas.
+func TestSupportRenewerSpacesTriesOutOfGas(t *testing.T) {
+	testSpacedTries(t, fmt.Errorf("service address: %w", modelregistry.ErrSupportOutOfGas))
+}
+
+func testSpacedTries(t *testing.T, failure error) {
+	t.Helper()
 	renewer, confirmer := renewalFixture(t, 1000, 900, nil)
 	now := time.Unix(1000, 0)
 	renewer.cfg.Now = func() time.Time { return now }
 	renewer.cfg.ResubmitAfter = time.Minute
-	confirmer.err = fmt.Errorf("service address: %w", modelregistry.ErrSupportFeeRefused)
+	confirmer.err = failure
 	reported := 0
 	renewer.cfg.OnFailure = func(string, error) { reported++ }
 
