@@ -27,7 +27,7 @@ import (
 // broadcast themselves with the node endpoints of the cortexd configuration.
 func newOperatorCommand(stdout io.Writer) *cobra.Command {
 	var configPath, keyRef, passwordFile string
-	cmd := helpOnEmpty("operator", "Operator-signed V1 Verifier transactions (role lock, environment class, capacity, pause, reactivation)")
+	cmd := helpOnEmpty("operator", "Operator-signed transactions (role lock, environment class, Verifier capacity, pause and reactivation, Worker pause)")
 	cmd.PersistentFlags().StringVar(&configPath, "config", "", "cortexd configuration (node endpoints, chain id, fees, signer URI)")
 	cmd.PersistentFlags().StringVar(&keyRef, "key-ref", "operator.json", "the operator key in the configured signer")
 	cmd.PersistentFlags().StringVar(&passwordFile, "password-file", "", "password file of the operator key (default: the configured signer's)")
@@ -123,5 +123,6 @@ func newOperatorCommand(stdout io.Writer) *cobra.Command {
 			})
 		},
 	})
+	cmd.AddCommand(newWorkerPauseCommand(stdout, &configPath, &keyRef, &passwordFile))
 	return cmd
 }
