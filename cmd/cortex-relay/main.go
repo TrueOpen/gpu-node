@@ -45,8 +45,7 @@ func main() {
 		maxPublicPreHSIP            = flag.Int("max-public-prehandshake-per-ip", 8, "maximum concurrent pre-ClientHello public connections per non-builder source IP (-1 disables)")
 		publicConnRateIP            = flag.Float64("public-conn-rate-per-ip", 30.0, "maximum new public connections/sec per non-builder source IP (-1 disables)")
 		maxUnauthControlIP          = flag.Int("max-unauth-control-conns-per-ip", 16, "base maximum concurrent unauthenticated pre-handshake control connections per source IP (scaled by registered workers on that IP; -1 disables)")
-		maxUnauthControlGlobal      = flag.Int("max-unauth-control-conns-global", 1024, "maximum global concurrent unauthenticated pre-handshake control connections across all IPs (-1 disables)")
-		reservedRegUnauthControl    = flag.Int("reserved-registered-unauth-control-conns", 256, "portion of -max-unauth-control-conns-global reserved exclusively for IPs with active registered workers (-1 disables)")
+		maxUnauthControlGlobal      = flag.Int("max-unauth-control-conns-global", 1024, "maximum global concurrent unauthenticated pre-handshake control connections across all IPs (evicts oldest unauth conn from heaviest IP share when full; -1 disables)")
 		controlConnRateIP           = flag.Float64("control-conn-rate-per-ip", 30.0, "base maximum new control connections/sec per source IP (scaled by registered workers on that IP; -1 disables)")
 		lookupRateIP                = flag.Float64("lookup-rate-per-ip", 2.0, "maximum service-key ABCI lookups/sec per source IP (-1 disables)")
 		lookupRateGlobal            = flag.Float64("lookup-rate-global", 20.0, "maximum global service-key ABCI lookups/sec for unknown/unverified callers (-1 disables)")
@@ -79,38 +78,37 @@ func main() {
 	}
 
 	cfg := outboundrelay.ServerConfig{
-		PublicListen:                         *publicListen,
-		ControlListen:                        *controlListen,
-		ControlTLS:                           cert,
-		AuthMode:                             strings.TrimSpace(*authMode),
-		RelayDomain:                          strings.TrimSpace(*relayDomain),
-		MaxWorkers:                           *maxWorkers,
-		MaxConnsPerWorker:                    *maxConnsWorker,
-		MaxTotalConns:                        *maxTotalConns,
-		ReservedBuilderIPs:                   splitCSV(*reservedBuilderIPs),
-		ReservedBuilderConnsPerWorker:        *reservedBuilderWorker,
-		MaxConnsPerIPPerWorker:               *maxConnsIPWorker,
-		MaxPublicConnsPerIP:                  *maxPublicConnsIP,
-		MaxPublicPreHandshakePerIP:           *maxPublicPreHSIP,
-		PublicConnRatePerIP:                  *publicConnRateIP,
-		MaxUnauthControlConnsPerIP:           *maxUnauthControlIP,
-		MaxUnauthControlConnsGlobal:          *maxUnauthControlGlobal,
-		ReservedRegisteredUnauthControlConns: *reservedRegUnauthControl,
-		ControlConnRatePerIP:                 *controlConnRateIP,
-		LookupRatePerIP:                      *lookupRateIP,
-		LookupRateGlobal:                     *lookupRateGlobal,
-		LookupNegativeCacheTTL:               *lookupNegCacheTTL,
-		LookupErrorNegativeCacheTTL:          *lookupErrNegCacheTTL,
-		MaxWorkerBytesPerSec:                 *maxWorkerBytesPerSec,
-		MaxWorkerBuilderBytesPerSec:          *maxWorkerBuilderBytesPerSec,
-		MaxDailyBytesPerWorker:               *maxDailyBytesWorker,
-		MaxDailyBytesPerWorkerPublic:         *maxDailyBytesWorkerPublic,
-		MaxDailyBytesGlobal:                  *maxDailyBytesGlobal,
-		MaxDailyBytesGlobalPublic:            *maxDailyBytesGlobalPublic,
-		MaxDailyBytesPerPublicIP:             *maxDailyBytesPublicIP,
-		IdleTimeout:                          *idleTimeout,
-		MaxConnDuration:                      *maxConnDuration,
-		Logger:                               slog.Default(),
+		PublicListen:                  *publicListen,
+		ControlListen:                 *controlListen,
+		ControlTLS:                    cert,
+		AuthMode:                      strings.TrimSpace(*authMode),
+		RelayDomain:                   strings.TrimSpace(*relayDomain),
+		MaxWorkers:                    *maxWorkers,
+		MaxConnsPerWorker:             *maxConnsWorker,
+		MaxTotalConns:                 *maxTotalConns,
+		ReservedBuilderIPs:            splitCSV(*reservedBuilderIPs),
+		ReservedBuilderConnsPerWorker: *reservedBuilderWorker,
+		MaxConnsPerIPPerWorker:        *maxConnsIPWorker,
+		MaxPublicConnsPerIP:           *maxPublicConnsIP,
+		MaxPublicPreHandshakePerIP:    *maxPublicPreHSIP,
+		PublicConnRatePerIP:           *publicConnRateIP,
+		MaxUnauthControlConnsPerIP:    *maxUnauthControlIP,
+		MaxUnauthControlConnsGlobal:   *maxUnauthControlGlobal,
+		ControlConnRatePerIP:          *controlConnRateIP,
+		LookupRatePerIP:               *lookupRateIP,
+		LookupRateGlobal:              *lookupRateGlobal,
+		LookupNegativeCacheTTL:        *lookupNegCacheTTL,
+		LookupErrorNegativeCacheTTL:   *lookupErrNegCacheTTL,
+		MaxWorkerBytesPerSec:          *maxWorkerBytesPerSec,
+		MaxWorkerBuilderBytesPerSec:   *maxWorkerBuilderBytesPerSec,
+		MaxDailyBytesPerWorker:        *maxDailyBytesWorker,
+		MaxDailyBytesPerWorkerPublic:  *maxDailyBytesWorkerPublic,
+		MaxDailyBytesGlobal:           *maxDailyBytesGlobal,
+		MaxDailyBytesGlobalPublic:     *maxDailyBytesGlobalPublic,
+		MaxDailyBytesPerPublicIP:      *maxDailyBytesPublicIP,
+		IdleTimeout:                   *idleTimeout,
+		MaxConnDuration:               *maxConnDuration,
+		Logger:                        slog.Default(),
 	}
 	cfg.AllowedSNIHosts = splitCSV(*allowedSNI)
 	if blockPath := strings.TrimSpace(*blockedOperatorsFile); blockPath != "" {

@@ -28,7 +28,6 @@ const (
 	defaultMaxUnauthControlPerIP       = 16
 	defaultMaxScaledUnauthControlPerIP = 512
 	defaultMaxUnauthControlGlobal      = 1024
-	defaultReservedRegisteredUnauthCtl = 256
 	defaultControlConnRatePerIP        = 30.0
 	defaultControlConnBurstPerIP       = 60
 	defaultLookupRatePerIP             = 2.0
