@@ -27,6 +27,10 @@ const (
 	PauseReasonLateSubmission uint32 = 1
 	PauseReasonUnbonding      uint32 = 2
 	PauseReasonJailed         uint32 = 4
+	PauseReasonPendingPenalty uint32 = 8  // a penalty waits for its execution
+	PauseReasonLateFaults     uint32 = 16 // too many faults of being late, for a fixed time
+	PauseReasonFreezeEnding   uint32 = 32 // its pay is frozen and the end of the freeze is near
+	PauseReasonByWorker       uint32 = 64 // the Worker stopped its orders itself
 )
 
 // WorkerQuotaSnapshot is hub.v1.QueryWorkerQuotaResponse.
@@ -47,13 +51,18 @@ func PauseReasonNames(bits uint32) []string {
 	for _, r := range []struct {
 		bit  uint32
 		name string
-	}{{PauseReasonLateSubmission, "late_submission"}, {PauseReasonUnbonding, "unbonding"}, {PauseReasonJailed, "jailed"}} {
+	}{
+		{PauseReasonLateSubmission, "late_submission"}, {PauseReasonUnbonding, "unbonding"}, {PauseReasonJailed, "jailed"},
+		{PauseReasonPendingPenalty, "pending_penalty"}, {PauseReasonLateFaults, "late_faults"},
+		{PauseReasonFreezeEnding, "freeze_ending"}, {PauseReasonByWorker, "stopped_by_worker"},
+	} {
 		if bits&r.bit != 0 {
 			out = append(out, r.name)
+			bits &^= r.bit
 		}
 	}
-	if rest := bits &^ (PauseReasonLateSubmission | PauseReasonUnbonding | PauseReasonJailed); rest != 0 {
-		out = append(out, fmt.Sprintf("unknown(%d)", rest))
+	if bits != 0 {
+		out = append(out, fmt.Sprintf("unknown(%d)", bits))
 	}
 	return out
 }

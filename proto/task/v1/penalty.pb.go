@@ -701,8 +701,15 @@ type MaterialPauseState struct {
 	LastPauseBlocks   uint64 `protobuf:"varint,3,opt,name=last_pause_blocks,json=lastPauseBlocks,proto3" json:"last_pause_blocks,omitempty"`
 	// A further stop that begins at or below this height is longer than the last.
 	RepeatUntilHeight uint64 `protobuf:"varint,4,opt,name=repeat_until_height,json=repeatUntilHeight,proto3" json:"repeat_until_height,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The order the last stop came from, the height it began at, and the two fields
+	// above as they were before it. When the order turns out to be no fault, the stop
+	// is undone with them. An earlier stop is not undone once a later one has begun.
+	TaskId                    []byte `protobuf:"bytes,5,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	PausedHeight              uint64 `protobuf:"varint,6,opt,name=paused_height,json=pausedHeight,proto3" json:"paused_height,omitempty"`
+	PreviousPauseBlocks       uint64 `protobuf:"varint,7,opt,name=previous_pause_blocks,json=previousPauseBlocks,proto3" json:"previous_pause_blocks,omitempty"`
+	PreviousRepeatUntilHeight uint64 `protobuf:"varint,8,opt,name=previous_repeat_until_height,json=previousRepeatUntilHeight,proto3" json:"previous_repeat_until_height,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *MaterialPauseState) Reset() {
@@ -759,6 +766,34 @@ func (x *MaterialPauseState) GetLastPauseBlocks() uint64 {
 func (x *MaterialPauseState) GetRepeatUntilHeight() uint64 {
 	if x != nil {
 		return x.RepeatUntilHeight
+	}
+	return 0
+}
+
+func (x *MaterialPauseState) GetTaskId() []byte {
+	if x != nil {
+		return x.TaskId
+	}
+	return nil
+}
+
+func (x *MaterialPauseState) GetPausedHeight() uint64 {
+	if x != nil {
+		return x.PausedHeight
+	}
+	return 0
+}
+
+func (x *MaterialPauseState) GetPreviousPauseBlocks() uint64 {
+	if x != nil {
+		return x.PreviousPauseBlocks
+	}
+	return 0
+}
+
+func (x *MaterialPauseState) GetPreviousRepeatUntilHeight() uint64 {
+	if x != nil {
+		return x.PreviousRepeatUntilHeight
 	}
 	return 0
 }
@@ -1940,6 +1975,77 @@ func (x *EventMaterialPaused) GetUndelivered() bool {
 	return false
 }
 
+// EventMaterialPauseEnded is emitted when such a stop ends. The Worker can still be
+// stopped for another reason.
+type EventMaterialPauseEnded struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkerAddress string                 `protobuf:"bytes,1,opt,name=worker_address,json=workerAddress,proto3" json:"worker_address,omitempty"`
+	// The order the stop came from.
+	TaskId        []byte          `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Height        uint64          `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`
+	End           FaultPauseEndV1 `protobuf:"varint,4,opt,name=end,proto3,enum=task.v1.FaultPauseEndV1" json:"end,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventMaterialPauseEnded) Reset() {
+	*x = EventMaterialPauseEnded{}
+	mi := &file_task_v1_penalty_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventMaterialPauseEnded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventMaterialPauseEnded) ProtoMessage() {}
+
+func (x *EventMaterialPauseEnded) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_penalty_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventMaterialPauseEnded.ProtoReflect.Descriptor instead.
+func (*EventMaterialPauseEnded) Descriptor() ([]byte, []int) {
+	return file_task_v1_penalty_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *EventMaterialPauseEnded) GetWorkerAddress() string {
+	if x != nil {
+		return x.WorkerAddress
+	}
+	return ""
+}
+
+func (x *EventMaterialPauseEnded) GetTaskId() []byte {
+	if x != nil {
+		return x.TaskId
+	}
+	return nil
+}
+
+func (x *EventMaterialPauseEnded) GetHeight() uint64 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *EventMaterialPauseEnded) GetEnd() FaultPauseEndV1 {
+	if x != nil {
+		return x.End
+	}
+	return FaultPauseEndV1_FAULT_PAUSE_END_V1_UNSPECIFIED
+}
+
 // EventQuotaOvercharge is emitted on every change of a QuotaOverchargeState.
 type EventQuotaOvercharge struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
@@ -1953,7 +2059,7 @@ type EventQuotaOvercharge struct {
 
 func (x *EventQuotaOvercharge) Reset() {
 	*x = EventQuotaOvercharge{}
-	mi := &file_task_v1_penalty_proto_msgTypes[26]
+	mi := &file_task_v1_penalty_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1965,7 +2071,7 @@ func (x *EventQuotaOvercharge) String() string {
 func (*EventQuotaOvercharge) ProtoMessage() {}
 
 func (x *EventQuotaOvercharge) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_penalty_proto_msgTypes[26]
+	mi := &file_task_v1_penalty_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1978,7 +2084,7 @@ func (x *EventQuotaOvercharge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventQuotaOvercharge.ProtoReflect.Descriptor instead.
 func (*EventQuotaOvercharge) Descriptor() ([]byte, []int) {
-	return file_task_v1_penalty_proto_rawDescGZIP(), []int{26}
+	return file_task_v1_penalty_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *EventQuotaOvercharge) GetTaskId() []byte {
@@ -2013,7 +2119,7 @@ var File_task_v1_penalty_proto protoreflect.FileDescriptor
 
 const file_task_v1_penalty_proto_rawDesc = "" +
 	"\n" +
-	"\x15task/v1/penalty.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x17cosmos/msg/v1/msg.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x16task/v1/dispatch.proto\x1a\x1ctask/v1/dispatch_state.proto\x1a\x18task/v1/fee_rule_5.proto\x1a\x1btask/v1/infer_receipt.proto\x1a\x1ctask/v1/msg_assignment.proto\x1a\x19task/v1/msg_session.proto\"\xa7\x01\n" +
+	"\x15task/v1/penalty.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x17cosmos/msg/v1/msg.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x16task/v1/dispatch.proto\x1a\x1ctask/v1/dispatch_state.proto\x1a\x19task/v1/fault_pause.proto\x1a\x18task/v1/fee_rule_5.proto\x1a\x1btask/v1/infer_receipt.proto\x1a\x1ctask/v1/msg_assignment.proto\x1a\x19task/v1/msg_session.proto\"\xa7\x01\n" +
 	"\x17EmissionRevocationState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12!\n" +
 	"\tfault_ids\x18\x02 \x03(\fB\x04\xc8\xf3\x18\x02R\bfaultIds\x12\x18\n" +
@@ -2062,12 +2168,16 @@ const file_task_v1_penalty_proto_rawDesc = "" +
 	"\x13InferTimeoutEntryV1\x12\x16\n" +
 	"\x06height\x18\x01 \x01(\x04R\x06height\x12A\n" +
 	"\x0fgateway_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0egatewayAddress\x12\x1d\n" +
-	"\atask_id\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\xe1\x01\n" +
+	"\atask_id\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\x9a\x03\n" +
 	"\x12MaterialPauseState\x12?\n" +
 	"\x0eworker_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rworkerAddress\x12.\n" +
 	"\x13paused_until_height\x18\x02 \x01(\x04R\x11pausedUntilHeight\x12*\n" +
 	"\x11last_pause_blocks\x18\x03 \x01(\x04R\x0flastPauseBlocks\x12.\n" +
-	"\x13repeat_until_height\x18\x04 \x01(\x04R\x11repeatUntilHeight\"\xa5\x05\n" +
+	"\x13repeat_until_height\x18\x04 \x01(\x04R\x11repeatUntilHeight\x12\x1d\n" +
+	"\atask_id\x18\x05 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12#\n" +
+	"\rpaused_height\x18\x06 \x01(\x04R\fpausedHeight\x122\n" +
+	"\x15previous_pause_blocks\x18\a \x01(\x04R\x13previousPauseBlocks\x12?\n" +
+	"\x1cprevious_repeat_until_height\x18\b \x01(\x04R\x19previousRepeatUntilHeight\"\xa5\x05\n" +
 	"\x14QuotaOverchargeState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12=\n" +
 	"\rpayer_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\fpayerAddress\x12\x1b\n" +
@@ -2149,7 +2259,12 @@ const file_task_v1_penalty_proto_rawDesc = "" +
 	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12\x16\n" +
 	"\x06height\x18\x03 \x01(\x04R\x06height\x12.\n" +
 	"\x13paused_until_height\x18\x04 \x01(\x04R\x11pausedUntilHeight\x12 \n" +
-	"\vundelivered\x18\x05 \x01(\bR\vundelivered\"\xdf\x01\n" +
+	"\vundelivered\x18\x05 \x01(\bR\vundelivered\"\xbd\x01\n" +
+	"\x17EventMaterialPauseEnded\x12?\n" +
+	"\x0eworker_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rworkerAddress\x12\x1d\n" +
+	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12\x16\n" +
+	"\x06height\x18\x03 \x01(\x04R\x06height\x12*\n" +
+	"\x03end\x18\x04 \x01(\x0e2\x18.task.v1.FaultPauseEndV1R\x03end\"\xdf\x01\n" +
 	"\x14EventQuotaOvercharge\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12=\n" +
 	"\rpayer_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\fpayerAddress\x128\n" +
@@ -2176,7 +2291,7 @@ func file_task_v1_penalty_proto_rawDescGZIP() []byte {
 }
 
 var file_task_v1_penalty_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_task_v1_penalty_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_task_v1_penalty_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_task_v1_penalty_proto_goTypes = []any{
 	(QuotaOverchargeStatusV1)(0),                      // 0: task.v1.QuotaOverchargeStatusV1
 	(*EmissionRevocationState)(nil),                   // 1: task.v1.EmissionRevocationState
@@ -2205,31 +2320,33 @@ var file_task_v1_penalty_proto_goTypes = []any{
 	(*EventPenaltyLockReleased)(nil),                  // 24: task.v1.EventPenaltyLockReleased
 	(*EventInferTimeoutPaused)(nil),                   // 25: task.v1.EventInferTimeoutPaused
 	(*EventMaterialPaused)(nil),                       // 26: task.v1.EventMaterialPaused
-	(*EventQuotaOvercharge)(nil),                      // 27: task.v1.EventQuotaOvercharge
-	(*v1.Amount)(nil),                                 // 28: shared.v1.Amount
-	(DispatchBasisKindV1)(0),                          // 29: task.v1.DispatchBasisKindV1
-	(*DispatchTicketV1)(nil),                          // 30: task.v1.DispatchTicketV1
-	(*SignedOrderV2)(nil),                             // 31: task.v1.SignedOrderV2
-	(*DispatchChallengeState)(nil),                    // 32: task.v1.DispatchChallengeState
-	(v1.MutationStatusV1)(0),                          // 33: shared.v1.MutationStatusV1
-	(*DispatchAcceptV1)(nil),                          // 34: task.v1.DispatchAcceptV1
-	(*InferReceiptV3)(nil),                            // 35: task.v1.InferReceiptV3
+	(*EventMaterialPauseEnded)(nil),                   // 27: task.v1.EventMaterialPauseEnded
+	(*EventQuotaOvercharge)(nil),                      // 28: task.v1.EventQuotaOvercharge
+	(*v1.Amount)(nil),                                 // 29: shared.v1.Amount
+	(DispatchBasisKindV1)(0),                          // 30: task.v1.DispatchBasisKindV1
+	(*DispatchTicketV1)(nil),                          // 31: task.v1.DispatchTicketV1
+	(*SignedOrderV2)(nil),                             // 32: task.v1.SignedOrderV2
+	(*DispatchChallengeState)(nil),                    // 33: task.v1.DispatchChallengeState
+	(v1.MutationStatusV1)(0),                          // 34: shared.v1.MutationStatusV1
+	(*DispatchAcceptV1)(nil),                          // 35: task.v1.DispatchAcceptV1
+	(*InferReceiptV3)(nil),                            // 36: task.v1.InferReceiptV3
+	(FaultPauseEndV1)(0),                              // 37: task.v1.FaultPauseEndV1
 }
 var file_task_v1_penalty_proto_depIdxs = []int32{
 	2,  // 0: task.v1.EmissionRevocationState.flow:type_name -> task.v1.RecordedOrderFlowV1
-	28, // 1: task.v1.RecordedOrderFlowV1.compute_amount:type_name -> shared.v1.Amount
-	28, // 2: task.v1.RecordedOrderFlowV1.inference_fee:type_name -> shared.v1.Amount
-	28, // 3: task.v1.RecordedOrderFlowV1.gateway_amount:type_name -> shared.v1.Amount
-	29, // 4: task.v1.RecordedOrderFlowV1.basis:type_name -> task.v1.DispatchBasisKindV1
-	28, // 5: task.v1.RevocationAnchorState.worker_fee_max:type_name -> shared.v1.Amount
-	28, // 6: task.v1.GatewayFaultPayClaimState.amount:type_name -> shared.v1.Amount
+	29, // 1: task.v1.RecordedOrderFlowV1.compute_amount:type_name -> shared.v1.Amount
+	29, // 2: task.v1.RecordedOrderFlowV1.inference_fee:type_name -> shared.v1.Amount
+	29, // 3: task.v1.RecordedOrderFlowV1.gateway_amount:type_name -> shared.v1.Amount
+	30, // 4: task.v1.RecordedOrderFlowV1.basis:type_name -> task.v1.DispatchBasisKindV1
+	29, // 5: task.v1.RevocationAnchorState.worker_fee_max:type_name -> shared.v1.Amount
+	29, // 6: task.v1.GatewayFaultPayClaimState.amount:type_name -> shared.v1.Amount
 	7,  // 7: task.v1.InferTimeoutPauseState.entries:type_name -> task.v1.InferTimeoutEntryV1
 	0,  // 8: task.v1.QuotaOverchargeState.status:type_name -> task.v1.QuotaOverchargeStatusV1
-	28, // 9: task.v1.QuotaOverchargeState.over_quota_amount:type_name -> shared.v1.Amount
-	28, // 10: task.v1.QuotaOverchargeState.max_refund_amount:type_name -> shared.v1.Amount
-	28, // 11: task.v1.QuotaOverchargeState.refund_amount:type_name -> shared.v1.Amount
-	28, // 12: task.v1.QuotaOverchargeState.channel_quota:type_name -> shared.v1.Amount
-	28, // 13: task.v1.QuotaOverchargeState.channel_used:type_name -> shared.v1.Amount
+	29, // 9: task.v1.QuotaOverchargeState.over_quota_amount:type_name -> shared.v1.Amount
+	29, // 10: task.v1.QuotaOverchargeState.max_refund_amount:type_name -> shared.v1.Amount
+	29, // 11: task.v1.QuotaOverchargeState.refund_amount:type_name -> shared.v1.Amount
+	29, // 12: task.v1.QuotaOverchargeState.channel_quota:type_name -> shared.v1.Amount
+	29, // 13: task.v1.QuotaOverchargeState.channel_used:type_name -> shared.v1.Amount
 	1,  // 14: task.v1.PenaltyRulesGenesisState.emission_revocations:type_name -> task.v1.EmissionRevocationState
 	3,  // 15: task.v1.PenaltyRulesGenesisState.revocation_anchors:type_name -> task.v1.RevocationAnchorState
 	4,  // 16: task.v1.PenaltyRulesGenesisState.gateway_fault_pay_claims:type_name -> task.v1.GatewayFaultPayClaimState
@@ -2238,28 +2355,29 @@ var file_task_v1_penalty_proto_depIdxs = []int32{
 	9,  // 19: task.v1.PenaltyRulesGenesisState.quota_overcharges:type_name -> task.v1.QuotaOverchargeState
 	10, // 20: task.v1.PenaltyRulesGenesisState.penalty_hold_counts:type_name -> task.v1.PenaltyHoldCountState
 	8,  // 21: task.v1.PenaltyRulesGenesisState.material_pauses:type_name -> task.v1.MaterialPauseState
-	30, // 22: task.v1.MsgChallengeDispatchInputMismatch.ticket:type_name -> task.v1.DispatchTicketV1
-	31, // 23: task.v1.MsgChallengeDispatchInputMismatch.order:type_name -> task.v1.SignedOrderV2
-	32, // 24: task.v1.MsgChallengeDispatchInputMismatchResponse.challenge:type_name -> task.v1.DispatchChallengeState
-	33, // 25: task.v1.MsgChallengeDispatchInputMismatchResponse.status:type_name -> shared.v1.MutationStatusV1
-	30, // 26: task.v1.MsgClaimGatewayFaultPay.ticket:type_name -> task.v1.DispatchTicketV1
-	34, // 27: task.v1.MsgClaimGatewayFaultPay.accept:type_name -> task.v1.DispatchAcceptV1
-	35, // 28: task.v1.MsgClaimGatewayFaultPay.receipt:type_name -> task.v1.InferReceiptV3
-	28, // 29: task.v1.MsgClaimGatewayFaultPayResponse.amount:type_name -> shared.v1.Amount
-	33, // 30: task.v1.MsgClaimGatewayFaultPayResponse.status:type_name -> shared.v1.MutationStatusV1
-	28, // 31: task.v1.QuotaRefundItemV1.amount:type_name -> shared.v1.Amount
+	31, // 22: task.v1.MsgChallengeDispatchInputMismatch.ticket:type_name -> task.v1.DispatchTicketV1
+	32, // 23: task.v1.MsgChallengeDispatchInputMismatch.order:type_name -> task.v1.SignedOrderV2
+	33, // 24: task.v1.MsgChallengeDispatchInputMismatchResponse.challenge:type_name -> task.v1.DispatchChallengeState
+	34, // 25: task.v1.MsgChallengeDispatchInputMismatchResponse.status:type_name -> shared.v1.MutationStatusV1
+	31, // 26: task.v1.MsgClaimGatewayFaultPay.ticket:type_name -> task.v1.DispatchTicketV1
+	35, // 27: task.v1.MsgClaimGatewayFaultPay.accept:type_name -> task.v1.DispatchAcceptV1
+	36, // 28: task.v1.MsgClaimGatewayFaultPay.receipt:type_name -> task.v1.InferReceiptV3
+	29, // 29: task.v1.MsgClaimGatewayFaultPayResponse.amount:type_name -> shared.v1.Amount
+	34, // 30: task.v1.MsgClaimGatewayFaultPayResponse.status:type_name -> shared.v1.MutationStatusV1
+	29, // 31: task.v1.QuotaRefundItemV1.amount:type_name -> shared.v1.Amount
 	16, // 32: task.v1.MsgDecideQuotaRefunds.items:type_name -> task.v1.QuotaRefundItemV1
 	9,  // 33: task.v1.QueryQuotaOverchargeResponse.overcharge:type_name -> task.v1.QuotaOverchargeState
 	10, // 34: task.v1.QueryPenaltyHoldCountResponse.count:type_name -> task.v1.PenaltyHoldCountState
-	28, // 35: task.v1.EventPenaltyLockReleased.locked_amount:type_name -> shared.v1.Amount
+	29, // 35: task.v1.EventPenaltyLockReleased.locked_amount:type_name -> shared.v1.Amount
 	7,  // 36: task.v1.EventInferTimeoutPaused.timeouts:type_name -> task.v1.InferTimeoutEntryV1
-	0,  // 37: task.v1.EventQuotaOvercharge.status:type_name -> task.v1.QuotaOverchargeStatusV1
-	28, // 38: task.v1.EventQuotaOvercharge.amount:type_name -> shared.v1.Amount
-	39, // [39:39] is the sub-list for method output_type
-	39, // [39:39] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	37, // 37: task.v1.EventMaterialPauseEnded.end:type_name -> task.v1.FaultPauseEndV1
+	0,  // 38: task.v1.EventQuotaOvercharge.status:type_name -> task.v1.QuotaOverchargeStatusV1
+	29, // 39: task.v1.EventQuotaOvercharge.amount:type_name -> shared.v1.Amount
+	40, // [40:40] is the sub-list for method output_type
+	40, // [40:40] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_penalty_proto_init() }
@@ -2269,6 +2387,7 @@ func file_task_v1_penalty_proto_init() {
 	}
 	file_task_v1_dispatch_proto_init()
 	file_task_v1_dispatch_state_proto_init()
+	file_task_v1_fault_pause_proto_init()
 	file_task_v1_fee_rule_5_proto_init()
 	file_task_v1_infer_receipt_proto_init()
 	file_task_v1_msg_assignment_proto_init()
@@ -2279,7 +2398,7 @@ func file_task_v1_penalty_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_penalty_proto_rawDesc), len(file_task_v1_penalty_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   27,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

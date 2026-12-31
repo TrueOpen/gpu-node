@@ -282,6 +282,60 @@ func (RecheckCountReasonV1) EnumDescriptor() ([]byte, []int) {
 	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{3}
 }
 
+// VerificationFeeRefundStatusV1 is what became of the verification fee of a
+// rechecked order. It is decided once, when the audit of the order ends.
+type VerificationFeeRefundStatusV1 int32
+
+const (
+	// Not decided yet, or the order keeps its fee.
+	VerificationFeeRefundStatusV1_VERIFICATION_FEE_REFUND_STATUS_V1_UNSPECIFIED VerificationFeeRefundStatusV1 = 0
+	// Paid back to the user, or there was no fee to pay back.
+	VerificationFeeRefundStatusV1_VERIFICATION_FEE_REFUND_STATUS_V1_PAID VerificationFeeRefundStatusV1 = 1
+	// Recorded as arrears, which the audit pool pays later.
+	VerificationFeeRefundStatusV1_VERIFICATION_FEE_REFUND_STATUS_V1_OWED VerificationFeeRefundStatusV1 = 2
+)
+
+// Enum value maps for VerificationFeeRefundStatusV1.
+var (
+	VerificationFeeRefundStatusV1_name = map[int32]string{
+		0: "VERIFICATION_FEE_REFUND_STATUS_V1_UNSPECIFIED",
+		1: "VERIFICATION_FEE_REFUND_STATUS_V1_PAID",
+		2: "VERIFICATION_FEE_REFUND_STATUS_V1_OWED",
+	}
+	VerificationFeeRefundStatusV1_value = map[string]int32{
+		"VERIFICATION_FEE_REFUND_STATUS_V1_UNSPECIFIED": 0,
+		"VERIFICATION_FEE_REFUND_STATUS_V1_PAID":        1,
+		"VERIFICATION_FEE_REFUND_STATUS_V1_OWED":        2,
+	}
+)
+
+func (x VerificationFeeRefundStatusV1) Enum() *VerificationFeeRefundStatusV1 {
+	p := new(VerificationFeeRefundStatusV1)
+	*p = x
+	return p
+}
+
+func (x VerificationFeeRefundStatusV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (VerificationFeeRefundStatusV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_v1_recheck_proto_enumTypes[4].Descriptor()
+}
+
+func (VerificationFeeRefundStatusV1) Type() protoreflect.EnumType {
+	return &file_task_v1_v1_recheck_proto_enumTypes[4]
+}
+
+func (x VerificationFeeRefundStatusV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use VerificationFeeRefundStatusV1.Descriptor instead.
+func (VerificationFeeRefundStatusV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_v1_recheck_proto_rawDescGZIP(), []int{4}
+}
+
 // RecheckPeriodV1 is one settlement period whose orders are candidates.
 type RecheckPeriodV1 struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -375,6 +429,11 @@ type RecheckTriggerState struct {
 	SeedHeight uint64 `protobuf:"varint,20,opt,name=seed_height,json=seedHeight,proto3" json:"seed_height,omitempty"`
 	// Orders this recheck started to audit, ended ones included.
 	AuditedOrders uint32 `protobuf:"varint,21,opt,name=audited_orders,json=auditedOrders,proto3" json:"audited_orders,omitempty"`
+	// Written only under freeze_rule 1. Of held_orders, those whose audit ended, also
+	// when another recheck started it, and those of them that ended in a hard reject or
+	// without their material.
+	EndedOrders   uint32 `protobuf:"varint,22,opt,name=ended_orders,json=endedOrders,proto3" json:"ended_orders,omitempty"`
+	FailedOrders  uint32 `protobuf:"varint,23,opt,name=failed_orders,json=failedOrders,proto3" json:"failed_orders,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -556,6 +615,20 @@ func (x *RecheckTriggerState) GetAuditedOrders() uint32 {
 	return 0
 }
 
+func (x *RecheckTriggerState) GetEndedOrders() uint32 {
+	if x != nil {
+		return x.EndedOrders
+	}
+	return 0
+}
+
+func (x *RecheckTriggerState) GetFailedOrders() uint32 {
+	if x != nil {
+		return x.FailedOrders
+	}
+	return 0
+}
+
 // RecheckHoldState says that a recheck holds an order, and as which of its
 // orders (from 1).
 type RecheckHoldState struct {
@@ -641,9 +714,16 @@ type RecheckOrderState struct {
 	// Height it entered the queue at; zero while it is not queued.
 	QueuedHeight uint64 `protobuf:"varint,10,opt,name=queued_height,json=queuedHeight,proto3" json:"queued_height,omitempty"`
 	// It takes a place under must_audit_network_max_open.
-	HoldsPlace    bool `protobuf:"varint,11,opt,name=holds_place,json=holdsPlace,proto3" json:"holds_place,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	HoldsPlace                  bool                          `protobuf:"varint,11,opt,name=holds_place,json=holdsPlace,proto3" json:"holds_place,omitempty"`
+	VerificationFeeRefundStatus VerificationFeeRefundStatusV1 `protobuf:"varint,12,opt,name=verification_fee_refund_status,json=verificationFeeRefundStatus,proto3,enum=task.v1.VerificationFeeRefundStatusV1" json:"verification_fee_refund_status,omitempty"`
+	// The verification fee the settlement of the order collected and the user gets
+	// back. Unset while the status is unset.
+	VerificationFeeRefund *v1.Amount `protobuf:"bytes,13,opt,name=verification_fee_refund,json=verificationFeeRefund,proto3" json:"verification_fee_refund,omitempty"`
+	// Sequence of the arrears row of a refund that was not paid at once; it stays
+	// when the row is paid.
+	VerificationFeeArrearsSeq uint64 `protobuf:"varint,14,opt,name=verification_fee_arrears_seq,json=verificationFeeArrearsSeq,proto3" json:"verification_fee_arrears_seq,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *RecheckOrderState) Reset() {
@@ -751,6 +831,27 @@ func (x *RecheckOrderState) GetHoldsPlace() bool {
 		return x.HoldsPlace
 	}
 	return false
+}
+
+func (x *RecheckOrderState) GetVerificationFeeRefundStatus() VerificationFeeRefundStatusV1 {
+	if x != nil {
+		return x.VerificationFeeRefundStatus
+	}
+	return VerificationFeeRefundStatusV1_VERIFICATION_FEE_REFUND_STATUS_V1_UNSPECIFIED
+}
+
+func (x *RecheckOrderState) GetVerificationFeeRefund() *v1.Amount {
+	if x != nil {
+		return x.VerificationFeeRefund
+	}
+	return nil
+}
+
+func (x *RecheckOrderState) GetVerificationFeeArrearsSeq() uint64 {
+	if x != nil {
+		return x.VerificationFeeArrearsSeq
+	}
+	return 0
 }
 
 // WorkerMustAuditState is a Worker's forced audits under must_audit_orders.
@@ -1214,8 +1315,14 @@ type EventRecheckOrderEnded struct {
 	Status        RecheckOrderStatusV1   `protobuf:"varint,4,opt,name=status,proto3,enum=task.v1.RecheckOrderStatusV1" json:"status,omitempty"`
 	Audited       bool                   `protobuf:"varint,5,opt,name=audited,proto3" json:"audited,omitempty"`
 	Amount        *v1.Amount             `protobuf:"bytes,6,opt,name=amount,proto3" json:"amount,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The verification fee the user gets back, apart from amount. It is paid or
+	// recorded when the audit ends, which can be before this event.
+	VerificationFeeRefund *v1.Amount `protobuf:"bytes,7,opt,name=verification_fee_refund,json=verificationFeeRefund,proto3" json:"verification_fee_refund,omitempty"`
+	// The part of verification_fee_refund that was recorded as arrears: all of it or
+	// nothing. EventVerificationFeeRefunded reports the payment.
+	VerificationFeeRefundArrears *v1.Amount `protobuf:"bytes,8,opt,name=verification_fee_refund_arrears,json=verificationFeeRefundArrears,proto3" json:"verification_fee_refund_arrears,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *EventRecheckOrderEnded) Reset() {
@@ -1286,6 +1393,20 @@ func (x *EventRecheckOrderEnded) GetAudited() bool {
 func (x *EventRecheckOrderEnded) GetAmount() *v1.Amount {
 	if x != nil {
 		return x.Amount
+	}
+	return nil
+}
+
+func (x *EventRecheckOrderEnded) GetVerificationFeeRefund() *v1.Amount {
+	if x != nil {
+		return x.VerificationFeeRefund
+	}
+	return nil
+}
+
+func (x *EventRecheckOrderEnded) GetVerificationFeeRefundArrears() *v1.Amount {
+	if x != nil {
+		return x.VerificationFeeRefundArrears
 	}
 	return nil
 }
@@ -1680,7 +1801,7 @@ const file_task_v1_v1_recheck_proto_rawDesc = "" +
 	"\x18task/v1/v1_recheck.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/rest_encoding.proto\"A\n" +
 	"\x0fRecheckPeriodV1\x12\x16\n" +
 	"\x06period\x18\x01 \x01(\x04R\x06period\x12\x16\n" +
-	"\x06orders\x18\x02 \x01(\x04R\x06orders\"\xc8\x06\n" +
+	"\x06orders\x18\x02 \x01(\x04R\x06orders\"\x90\a\n" +
 	"\x13RecheckTriggerState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x120\n" +
 	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x120\n" +
@@ -1706,11 +1827,13 @@ const file_task_v1_v1_recheck_proto_rawDesc = "" +
 	"\x11must_audit_active\x18\x13 \x01(\bR\x0fmustAuditActive\x12\x1f\n" +
 	"\vseed_height\x18\x14 \x01(\x04R\n" +
 	"seedHeight\x12%\n" +
-	"\x0eaudited_orders\x18\x15 \x01(\rR\rauditedOrders\"{\n" +
+	"\x0eaudited_orders\x18\x15 \x01(\rR\rauditedOrders\x12!\n" +
+	"\fended_orders\x18\x16 \x01(\rR\vendedOrders\x12#\n" +
+	"\rfailed_orders\x18\x17 \x01(\rR\ffailedOrders\"{\n" +
 	"\x10RecheckHoldState\x12,\n" +
 	"\x0ftrigger_task_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\rtriggerTaskId\x12\x1a\n" +
 	"\bposition\x18\x02 \x01(\rR\bposition\x12\x1d\n" +
-	"\atask_id\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\xb9\x03\n" +
+	"\atask_id\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\"\xb2\x05\n" +
 	"\x11RecheckOrderState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x120\n" +
 	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12\x16\n" +
@@ -1726,7 +1849,10 @@ const file_task_v1_v1_recheck_proto_rawDesc = "" +
 	"\rqueued_height\x18\n" +
 	" \x01(\x04R\fqueuedHeight\x12\x1f\n" +
 	"\vholds_place\x18\v \x01(\bR\n" +
-	"holdsPlace\"\xf3\x01\n" +
+	"holdsPlace\x12k\n" +
+	"\x1everification_fee_refund_status\x18\f \x01(\x0e2&.task.v1.VerificationFeeRefundStatusV1R\x1bverificationFeeRefundStatus\x12I\n" +
+	"\x17verification_fee_refund\x18\r \x01(\v2\x11.shared.v1.AmountR\x15verificationFeeRefund\x12?\n" +
+	"\x1cverification_fee_arrears_seq\x18\x0e \x01(\x04R\x19verificationFeeArrearsSeq\"\xf3\x01\n" +
 	"\x14WorkerMustAuditState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12\x1c\n" +
 	"\tremaining\x18\x02 \x01(\rR\tremaining\x12\x14\n" +
@@ -1763,14 +1889,16 @@ const file_task_v1_v1_recheck_proto_rawDesc = "" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12,\n" +
 	"\x0ftrigger_task_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\rtriggerTaskId\x120\n" +
 	"\x06worker\x18\x03 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12/\n" +
-	"\x06amount\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\"\x99\x02\n" +
+	"\x06amount\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\"\xca\x03\n" +
 	"\x16EventRecheckOrderEnded\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12,\n" +
 	"\x0ftrigger_task_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\rtriggerTaskId\x120\n" +
 	"\x06worker\x18\x03 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x125\n" +
 	"\x06status\x18\x04 \x01(\x0e2\x1d.task.v1.RecheckOrderStatusV1R\x06status\x12\x18\n" +
 	"\aaudited\x18\x05 \x01(\bR\aaudited\x12/\n" +
-	"\x06amount\x18\x06 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\"\xa6\x02\n" +
+	"\x06amount\x18\x06 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\x12O\n" +
+	"\x17verification_fee_refund\x18\a \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x15verificationFeeRefund\x12^\n" +
+	"\x1fverification_fee_refund_arrears\x18\b \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x1cverificationFeeRefundArrears\"\xa6\x02\n" +
 	"\x18EventRecheckOriginClosed\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x120\n" +
 	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12%\n" +
@@ -1823,7 +1951,11 @@ const file_task_v1_v1_recheck_proto_rawDesc = "" +
 	"#RECHECK_COUNT_REASON_V1_UNSPECIFIED\x10\x00\x12*\n" +
 	"&RECHECK_COUNT_REASON_V1_NOT_REGISTERED\x10\x01\x12$\n" +
 	" RECHECK_COUNT_REASON_V1_REPORTED\x10\x02\x12*\n" +
-	"&RECHECK_COUNT_REASON_V1_RECHECK_FAILED\x10\x03B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"&RECHECK_COUNT_REASON_V1_RECHECK_FAILED\x10\x03*\xaa\x01\n" +
+	"\x1dVerificationFeeRefundStatusV1\x121\n" +
+	"-VERIFICATION_FEE_REFUND_STATUS_V1_UNSPECIFIED\x10\x00\x12*\n" +
+	"&VERIFICATION_FEE_REFUND_STATUS_V1_PAID\x10\x01\x12*\n" +
+	"&VERIFICATION_FEE_REFUND_STATUS_V1_OWED\x10\x02B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_v1_recheck_proto_rawDescOnce sync.Once
@@ -1837,57 +1969,62 @@ func file_task_v1_v1_recheck_proto_rawDescGZIP() []byte {
 	return file_task_v1_v1_recheck_proto_rawDescData
 }
 
-var file_task_v1_v1_recheck_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_task_v1_v1_recheck_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_task_v1_v1_recheck_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_task_v1_v1_recheck_proto_goTypes = []any{
 	(RecheckReasonV1)(0),               // 0: task.v1.RecheckReasonV1
 	(RecheckTriggerStatusV1)(0),        // 1: task.v1.RecheckTriggerStatusV1
 	(RecheckOrderStatusV1)(0),          // 2: task.v1.RecheckOrderStatusV1
 	(RecheckCountReasonV1)(0),          // 3: task.v1.RecheckCountReasonV1
-	(*RecheckPeriodV1)(nil),            // 4: task.v1.RecheckPeriodV1
-	(*RecheckTriggerState)(nil),        // 5: task.v1.RecheckTriggerState
-	(*RecheckHoldState)(nil),           // 6: task.v1.RecheckHoldState
-	(*RecheckOrderState)(nil),          // 7: task.v1.RecheckOrderState
-	(*WorkerMustAuditState)(nil),       // 8: task.v1.WorkerMustAuditState
-	(*RecheckGenesisState)(nil),        // 9: task.v1.RecheckGenesisState
-	(*EventRecheckTriggered)(nil),      // 10: task.v1.EventRecheckTriggered
-	(*EventRecheckNotStarted)(nil),     // 11: task.v1.EventRecheckNotStarted
-	(*EventRecheckSeedWaiting)(nil),    // 12: task.v1.EventRecheckSeedWaiting
-	(*EventRecheckOrderHeld)(nil),      // 13: task.v1.EventRecheckOrderHeld
-	(*EventRecheckOrderEnded)(nil),     // 14: task.v1.EventRecheckOrderEnded
-	(*EventRecheckOriginClosed)(nil),   // 15: task.v1.EventRecheckOriginClosed
-	(*EventMustAuditChanged)(nil),      // 16: task.v1.EventMustAuditChanged
-	(*QueryRecheckOrderRequest)(nil),   // 17: task.v1.QueryRecheckOrderRequest
-	(*QueryRecheckOrderResponse)(nil),  // 18: task.v1.QueryRecheckOrderResponse
-	(*QueryWorkerRecheckRequest)(nil),  // 19: task.v1.QueryWorkerRecheckRequest
-	(*QueryWorkerRecheckResponse)(nil), // 20: task.v1.QueryWorkerRecheckResponse
-	(*v1.Amount)(nil),                  // 21: shared.v1.Amount
+	(VerificationFeeRefundStatusV1)(0), // 4: task.v1.VerificationFeeRefundStatusV1
+	(*RecheckPeriodV1)(nil),            // 5: task.v1.RecheckPeriodV1
+	(*RecheckTriggerState)(nil),        // 6: task.v1.RecheckTriggerState
+	(*RecheckHoldState)(nil),           // 7: task.v1.RecheckHoldState
+	(*RecheckOrderState)(nil),          // 8: task.v1.RecheckOrderState
+	(*WorkerMustAuditState)(nil),       // 9: task.v1.WorkerMustAuditState
+	(*RecheckGenesisState)(nil),        // 10: task.v1.RecheckGenesisState
+	(*EventRecheckTriggered)(nil),      // 11: task.v1.EventRecheckTriggered
+	(*EventRecheckNotStarted)(nil),     // 12: task.v1.EventRecheckNotStarted
+	(*EventRecheckSeedWaiting)(nil),    // 13: task.v1.EventRecheckSeedWaiting
+	(*EventRecheckOrderHeld)(nil),      // 14: task.v1.EventRecheckOrderHeld
+	(*EventRecheckOrderEnded)(nil),     // 15: task.v1.EventRecheckOrderEnded
+	(*EventRecheckOriginClosed)(nil),   // 16: task.v1.EventRecheckOriginClosed
+	(*EventMustAuditChanged)(nil),      // 17: task.v1.EventMustAuditChanged
+	(*QueryRecheckOrderRequest)(nil),   // 18: task.v1.QueryRecheckOrderRequest
+	(*QueryRecheckOrderResponse)(nil),  // 19: task.v1.QueryRecheckOrderResponse
+	(*QueryWorkerRecheckRequest)(nil),  // 20: task.v1.QueryWorkerRecheckRequest
+	(*QueryWorkerRecheckResponse)(nil), // 21: task.v1.QueryWorkerRecheckResponse
+	(*v1.Amount)(nil),                  // 22: shared.v1.Amount
 }
 var file_task_v1_v1_recheck_proto_depIdxs = []int32{
 	0,  // 0: task.v1.RecheckTriggerState.reason:type_name -> task.v1.RecheckReasonV1
 	1,  // 1: task.v1.RecheckTriggerState.status:type_name -> task.v1.RecheckTriggerStatusV1
-	4,  // 2: task.v1.RecheckTriggerState.periods:type_name -> task.v1.RecheckPeriodV1
+	5,  // 2: task.v1.RecheckTriggerState.periods:type_name -> task.v1.RecheckPeriodV1
 	3,  // 3: task.v1.RecheckTriggerState.count_reason:type_name -> task.v1.RecheckCountReasonV1
-	21, // 4: task.v1.RecheckOrderState.held_amount:type_name -> shared.v1.Amount
+	22, // 4: task.v1.RecheckOrderState.held_amount:type_name -> shared.v1.Amount
 	2,  // 5: task.v1.RecheckOrderState.status:type_name -> task.v1.RecheckOrderStatusV1
-	5,  // 6: task.v1.RecheckGenesisState.triggers:type_name -> task.v1.RecheckTriggerState
-	6,  // 7: task.v1.RecheckGenesisState.holds:type_name -> task.v1.RecheckHoldState
-	7,  // 8: task.v1.RecheckGenesisState.orders:type_name -> task.v1.RecheckOrderState
-	8,  // 9: task.v1.RecheckGenesisState.must_audits:type_name -> task.v1.WorkerMustAuditState
-	0,  // 10: task.v1.EventRecheckTriggered.reason:type_name -> task.v1.RecheckReasonV1
-	21, // 11: task.v1.EventRecheckOrderHeld.amount:type_name -> shared.v1.Amount
-	2,  // 12: task.v1.EventRecheckOrderEnded.status:type_name -> task.v1.RecheckOrderStatusV1
-	21, // 13: task.v1.EventRecheckOrderEnded.amount:type_name -> shared.v1.Amount
-	3,  // 14: task.v1.EventRecheckOriginClosed.count_reason:type_name -> task.v1.RecheckCountReasonV1
-	3,  // 15: task.v1.EventMustAuditChanged.count_reason:type_name -> task.v1.RecheckCountReasonV1
-	7,  // 16: task.v1.QueryRecheckOrderResponse.order:type_name -> task.v1.RecheckOrderState
-	8,  // 17: task.v1.QueryWorkerRecheckResponse.must_audit:type_name -> task.v1.WorkerMustAuditState
-	5,  // 18: task.v1.QueryWorkerRecheckResponse.rechecks:type_name -> task.v1.RecheckTriggerState
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	4,  // 6: task.v1.RecheckOrderState.verification_fee_refund_status:type_name -> task.v1.VerificationFeeRefundStatusV1
+	22, // 7: task.v1.RecheckOrderState.verification_fee_refund:type_name -> shared.v1.Amount
+	6,  // 8: task.v1.RecheckGenesisState.triggers:type_name -> task.v1.RecheckTriggerState
+	7,  // 9: task.v1.RecheckGenesisState.holds:type_name -> task.v1.RecheckHoldState
+	8,  // 10: task.v1.RecheckGenesisState.orders:type_name -> task.v1.RecheckOrderState
+	9,  // 11: task.v1.RecheckGenesisState.must_audits:type_name -> task.v1.WorkerMustAuditState
+	0,  // 12: task.v1.EventRecheckTriggered.reason:type_name -> task.v1.RecheckReasonV1
+	22, // 13: task.v1.EventRecheckOrderHeld.amount:type_name -> shared.v1.Amount
+	2,  // 14: task.v1.EventRecheckOrderEnded.status:type_name -> task.v1.RecheckOrderStatusV1
+	22, // 15: task.v1.EventRecheckOrderEnded.amount:type_name -> shared.v1.Amount
+	22, // 16: task.v1.EventRecheckOrderEnded.verification_fee_refund:type_name -> shared.v1.Amount
+	22, // 17: task.v1.EventRecheckOrderEnded.verification_fee_refund_arrears:type_name -> shared.v1.Amount
+	3,  // 18: task.v1.EventRecheckOriginClosed.count_reason:type_name -> task.v1.RecheckCountReasonV1
+	3,  // 19: task.v1.EventMustAuditChanged.count_reason:type_name -> task.v1.RecheckCountReasonV1
+	8,  // 20: task.v1.QueryRecheckOrderResponse.order:type_name -> task.v1.RecheckOrderState
+	9,  // 21: task.v1.QueryWorkerRecheckResponse.must_audit:type_name -> task.v1.WorkerMustAuditState
+	6,  // 22: task.v1.QueryWorkerRecheckResponse.rechecks:type_name -> task.v1.RecheckTriggerState
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_v1_recheck_proto_init() }
@@ -1900,7 +2037,7 @@ func file_task_v1_v1_recheck_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_v1_recheck_proto_rawDesc), len(file_task_v1_v1_recheck_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      5,
 			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   0,

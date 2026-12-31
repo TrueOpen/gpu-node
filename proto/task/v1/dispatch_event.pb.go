@@ -926,8 +926,15 @@ type EventBuilderDispatchFaultRecorded struct {
 	// Actual victim compensation, paid first and counted in total_paid. Equals
 	// the Hub DispatchFaultState.compensated_amount; zero when no Worker is paid.
 	CompensatedAmount *v1.Amount `protobuf:"bytes,8,opt,name=compensated_amount,json=compensatedAmount,proto3" json:"compensated_amount,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The penalty was lowered, to zero if need be, by
+	// DispatchParamsV1.max_omission_penalties_per_order. unfilled_amount then leaves out
+	// the part above the limit.
+	PenaltyCapped bool `protobuf:"varint,9,opt,name=penalty_capped,json=penaltyCapped,proto3" json:"penalty_capped,omitempty"`
+	// The compensation that was due was lowered, to zero if need be, by
+	// DispatchParamsV1.max_omission_compensations_per_order.
+	CompensationCapped bool `protobuf:"varint,10,opt,name=compensation_capped,json=compensationCapped,proto3" json:"compensation_capped,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *EventBuilderDispatchFaultRecorded) Reset() {
@@ -1014,6 +1021,20 @@ func (x *EventBuilderDispatchFaultRecorded) GetCompensatedAmount() *v1.Amount {
 		return x.CompensatedAmount
 	}
 	return nil
+}
+
+func (x *EventBuilderDispatchFaultRecorded) GetPenaltyCapped() bool {
+	if x != nil {
+		return x.PenaltyCapped
+	}
+	return false
+}
+
+func (x *EventBuilderDispatchFaultRecorded) GetCompensationCapped() bool {
+	if x != nil {
+		return x.CompensationCapped
+	}
+	return false
 }
 
 // EventSessionDeposited records the committed transition; exact replay emits nothing.
@@ -1442,7 +1463,7 @@ const file_task_v1_dispatch_event_proto_rawDesc = "" +
 	"\fchallenge_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\vchallengeId\x12\x1d\n" +
 	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x126\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\".shared.v1.DispatchChallengeKindV1R\x04kind\x12<\n" +
-	"\aoutcome\x18\x04 \x01(\x0e2\".task.v1.DispatchChallengeStatusV1R\aoutcome\"\x97\x04\n" +
+	"\aoutcome\x18\x04 \x01(\x0e2\".task.v1.DispatchChallengeStatusV1R\aoutcome\"\xef\x04\n" +
 	"!EventBuilderDispatchFaultRecorded\x122\n" +
 	"\abuilder\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\abuilder\x12\x1f\n" +
 	"\bfault_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\afaultId\x126\n" +
@@ -1451,7 +1472,10 @@ const file_task_v1_dispatch_event_proto_rawDesc = "" +
 	"\x0epenalty_amount\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\rpenaltyAmount\x12@\n" +
 	"\x0funfilled_amount\x18\x06 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x0eunfilledAmount\x12\\\n" +
 	"\x1bcompensated_worker_or_empty\x18\a \x01(\tB\x18Ҵ-\x14cosmos.AddressStringH\x00R\x18compensatedWorkerOrEmpty\x88\x01\x01\x12F\n" +
-	"\x12compensated_amount\x18\b \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x11compensatedAmountB\x1e\n" +
+	"\x12compensated_amount\x18\b \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x11compensatedAmount\x12%\n" +
+	"\x0epenalty_capped\x18\t \x01(\bR\rpenaltyCapped\x12/\n" +
+	"\x13compensation_capped\x18\n" +
+	" \x01(\bR\x12compensationCappedB\x1e\n" +
 	"\x1c_compensated_worker_or_empty\"\x92\x02\n" +
 	"\x15EventSessionDeposited\x12#\n" +
 	"\n" +

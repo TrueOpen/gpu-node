@@ -169,10 +169,11 @@ const (
 	// Freeze the automatic execution until governance decides. Governance or
 	// the cheat review authority.
 	PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD PendingCheatResolutionActionV1 = 2
-	// Lift the freeze and execute now. Governance only.
+	// Lift the freeze and execute now. Governance only. Under freeze_rule 1 never before
+	// execute_at_height.
 	PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY PendingCheatResolutionActionV1 = 3
 	// Give a hold or a lock that is about to end one more period. Governance only,
-	// once per effect.
+	// once per effect. Under freeze_rule 1 only a manual hold (params 236) has it.
 	PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND PendingCheatResolutionActionV1 = 4
 )
 
@@ -749,9 +750,22 @@ type MinerEscalationState struct {
 	// Model of the origin hard reject.
 	ModelId []byte `protobuf:"bytes,14,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	// material_lock_rule 1: times the supplement phase was extended.
-	Extensions    uint32 `protobuf:"varint,15,opt,name=extensions,proto3" json:"extensions,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Extensions uint32 `protobuf:"varint,15,opt,name=extensions,proto3" json:"extensions,omitempty"`
+	// Fields 16-21 are written only under freeze_rule 1 (v1_freeze.proto).
+	// It stands still while a penalty of the Worker is pending; blocks its phase had
+	// left then.
+	Suspended            bool   `protobuf:"varint,16,opt,name=suspended,proto3" json:"suspended,omitempty"`
+	SuspendedPhaseBlocks uint64 `protobuf:"varint,17,opt,name=suspended_phase_blocks,json=suspendedPhaseBlocks,proto3" json:"suspended_phase_blocks,omitempty"`
+	// Orders and extensions ran out before target_orders was reached. It ends with the
+	// freeze.
+	Incomplete bool `protobuf:"varint,18,opt,name=incomplete,proto3" json:"incomplete,omitempty"`
+	// escalation_window_blocks, escalation_supplement_blocks and
+	// escalation_extensions_max when it started.
+	WindowBlocks     uint64 `protobuf:"varint,19,opt,name=window_blocks,json=windowBlocks,proto3" json:"window_blocks,omitempty"`
+	SupplementBlocks uint64 `protobuf:"varint,20,opt,name=supplement_blocks,json=supplementBlocks,proto3" json:"supplement_blocks,omitempty"`
+	ExtensionsMax    uint32 `protobuf:"varint,21,opt,name=extensions_max,json=extensionsMax,proto3" json:"extensions_max,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *MinerEscalationState) Reset() {
@@ -889,6 +903,48 @@ func (x *MinerEscalationState) GetExtensions() uint32 {
 	return 0
 }
 
+func (x *MinerEscalationState) GetSuspended() bool {
+	if x != nil {
+		return x.Suspended
+	}
+	return false
+}
+
+func (x *MinerEscalationState) GetSuspendedPhaseBlocks() uint64 {
+	if x != nil {
+		return x.SuspendedPhaseBlocks
+	}
+	return 0
+}
+
+func (x *MinerEscalationState) GetIncomplete() bool {
+	if x != nil {
+		return x.Incomplete
+	}
+	return false
+}
+
+func (x *MinerEscalationState) GetWindowBlocks() uint64 {
+	if x != nil {
+		return x.WindowBlocks
+	}
+	return 0
+}
+
+func (x *MinerEscalationState) GetSupplementBlocks() uint64 {
+	if x != nil {
+		return x.SupplementBlocks
+	}
+	return 0
+}
+
+func (x *MinerEscalationState) GetExtensionsMax() uint32 {
+	if x != nil {
+		return x.ExtensionsMax
+	}
+	return 0
+}
+
 // SporadicHitEntryV1 is one sporadic hit of a Worker.
 type SporadicHitEntryV1 struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -898,8 +954,16 @@ type SporadicHitEntryV1 struct {
 	Height        uint64                 `protobuf:"varint,4,opt,name=height,proto3" json:"height,omitempty"`
 	ModelId       []byte                 `protobuf:"bytes,5,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	// The hit already confirmed a cheat: it is kept, inside its window, only so
-	// that its incident is never counted again.
-	Consumed      bool `protobuf:"varint,6,opt,name=consumed,proto3" json:"consumed,omitempty"`
+	// that its incident is never counted again. Under freeze_rule 1 also a hit that a
+	// CONVICTION case was opened for, whatever becomes of the case.
+	Consumed bool `protobuf:"varint,6,opt,name=consumed,proto3" json:"consumed,omitempty"`
+	// Fields 7-9 are written only under freeze_rule 1 (v1_freeze.proto).
+	// A hard reject or two signed outputs are among what it stands for.
+	HardEvidence bool `protobuf:"varint,7,opt,name=hard_evidence,json=hardEvidence,proto3" json:"hard_evidence,omitempty"`
+	// The CONVICTION case that is about it, or zero.
+	ReviewCaseId uint64 `protobuf:"varint,8,opt,name=review_case_id,json=reviewCaseId,proto3" json:"review_case_id,omitempty"`
+	// The probe orders it was counted from, ascending; their evidence is kept.
+	ProbeTaskIds  [][]byte `protobuf:"bytes,9,rep,name=probe_task_ids,json=probeTaskIds,proto3" json:"probe_task_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -976,8 +1040,30 @@ func (x *SporadicHitEntryV1) GetConsumed() bool {
 	return false
 }
 
+func (x *SporadicHitEntryV1) GetHardEvidence() bool {
+	if x != nil {
+		return x.HardEvidence
+	}
+	return false
+}
+
+func (x *SporadicHitEntryV1) GetReviewCaseId() uint64 {
+	if x != nil {
+		return x.ReviewCaseId
+	}
+	return 0
+}
+
+func (x *SporadicHitEntryV1) GetProbeTaskIds() [][]byte {
+	if x != nil {
+		return x.ProbeTaskIds
+	}
+	return nil
+}
+
 // MinerSporadicHitState is a Worker's sporadic hits inside the rolling window
-// (key worker). It outlives the Worker's bond exit.
+// (key worker). It outlives the Worker's bond exit. Under freeze_rule 1 a hit also stays
+// while a CONVICTION case or a pending penalty names it.
 type MinerSporadicHitState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Worker        string                 `protobuf:"bytes,1,opt,name=worker,proto3" json:"worker,omitempty"`
@@ -1460,8 +1546,11 @@ type MinerGrayReviewState struct {
 	// Bad probes already covered by a declaration; the passes a declaration
 	// states are its total less the bad probes revealed since the last one.
 	DeclaredBadProbes uint32 `protobuf:"varint,15,opt,name=declared_bad_probes,json=declaredBadProbes,proto3" json:"declared_bad_probes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Written only under freeze_rule 1 (v1_freeze.proto): the probes that bad_probes counts,
+	// ascending. The next hit takes them over; their evidence is kept.
+	BadProbeTaskIds [][]byte `protobuf:"bytes,16,rep,name=bad_probe_task_ids,json=badProbeTaskIds,proto3" json:"bad_probe_task_ids,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *MinerGrayReviewState) Reset() {
@@ -1599,6 +1688,13 @@ func (x *MinerGrayReviewState) GetDeclaredBadProbes() uint32 {
 	return 0
 }
 
+func (x *MinerGrayReviewState) GetBadProbeTaskIds() [][]byte {
+	if x != nil {
+		return x.BadProbeTaskIds
+	}
+	return nil
+}
+
 // MinerGrayWatchState is the gray watch of one Worker and model (key
 // (worker, model_id)).
 type MinerGrayWatchState struct {
@@ -1612,8 +1708,11 @@ type MinerGrayWatchState struct {
 	WatchBadCount       uint32                 `protobuf:"varint,7,opt,name=watch_bad_count,json=watchBadCount,proto3" json:"watch_bad_count,omitempty"`
 	ForcedPassUnclaimed uint32                 `protobuf:"varint,8,opt,name=forced_pass_unclaimed,json=forcedPassUnclaimed,proto3" json:"forced_pass_unclaimed,omitempty"`
 	BatchStartHeight    uint64                 `protobuf:"varint,9,opt,name=batch_start_height,json=batchStartHeight,proto3" json:"batch_start_height,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Written only under freeze_rule 1 (v1_freeze.proto): the probes that watch_bad_count counts,
+	// ascending. The next hit takes them over; their evidence is kept.
+	BadProbeTaskIds [][]byte `protobuf:"bytes,10,rep,name=bad_probe_task_ids,json=badProbeTaskIds,proto3" json:"bad_probe_task_ids,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *MinerGrayWatchState) Reset() {
@@ -1709,6 +1808,13 @@ func (x *MinerGrayWatchState) GetBatchStartHeight() uint64 {
 	return 0
 }
 
+func (x *MinerGrayWatchState) GetBadProbeTaskIds() [][]byte {
+	if x != nil {
+		return x.BadProbeTaskIds
+	}
+	return nil
+}
+
 // PendingCheatEffectState is a confirmed cheat or an undelivered material
 // whose bond slash, batch forfeiture and tombstone wait for the end of the
 // 24-hour publication window (key effect_id). The dispatch pause is in force
@@ -1745,7 +1851,7 @@ type PendingCheatEffectState struct {
 	// effect: the brake no longer freezes it.
 	BrakeReleased bool `protobuf:"varint,22,opt,name=brake_released,json=brakeReleased,proto3" json:"brake_released,omitempty"`
 	// Executing the effect failed; it is frozen until governance applies or
-	// cancels it.
+	// cancels it. Unset under freeze_rule 1, see execution_failures.
 	ExecutionFailed bool `protobuf:"varint,23,opt,name=execution_failed,json=executionFailed,proto3" json:"execution_failed,omitempty"`
 	// Executing the effect leaves the trigger batch alone: it is neither held nor
 	// forfeited (MATERIAL_EXPIRED under late_unsubmitted_rule 1 only).
@@ -1769,7 +1875,19 @@ type PendingCheatEffectState struct {
 	// A height the act is not older than, zero when it is not known. Two effects of one
 	// step belong to the same offence when the act of the later one is not later than
 	// the confirmation of the earlier one. The bond pays for an offence once.
-	ActHeight     uint64 `protobuf:"varint,34,opt,name=act_height,json=actHeight,proto3" json:"act_height,omitempty"`
+	ActHeight uint64 `protobuf:"varint,34,opt,name=act_height,json=actHeight,proto3" json:"act_height,omitempty"`
+	// Fields 35-38 are written only under freeze_rule 1 (v1_freeze.proto). Under it
+	// nothing that was paid is taken back, and fixed_amount, lock_reduced and
+	// lock_released stay unset: the bond is slashed by slash_bps when it is executed, and
+	// the penalty holds the whole bond until then. A failed execution is tried again
+	// without governance, until params 237 is over.
+	// WorkerForfeitState carries it out. It cannot be cancelled, held, applied or
+	// extended any more.
+	Executing         bool   `protobuf:"varint,35,opt,name=executing,proto3" json:"executing,omitempty"`
+	ExecutionFailures uint32 `protobuf:"varint,36,opt,name=execution_failures,json=executionFailures,proto3" json:"execution_failures,omitempty"`
+	NextAttemptHeight uint64 `protobuf:"varint,37,opt,name=next_attempt_height,json=nextAttemptHeight,proto3" json:"next_attempt_height,omitempty"`
+	// The sporadic hits that confirmed the cheat, ascending.
+	IncidentIds   []uint64 `protobuf:"varint,38,rep,packed,name=incident_ids,json=incidentIds,proto3" json:"incident_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2035,6 +2153,34 @@ func (x *PendingCheatEffectState) GetActHeight() uint64 {
 	return 0
 }
 
+func (x *PendingCheatEffectState) GetExecuting() bool {
+	if x != nil {
+		return x.Executing
+	}
+	return false
+}
+
+func (x *PendingCheatEffectState) GetExecutionFailures() uint32 {
+	if x != nil {
+		return x.ExecutionFailures
+	}
+	return 0
+}
+
+func (x *PendingCheatEffectState) GetNextAttemptHeight() uint64 {
+	if x != nil {
+		return x.NextAttemptHeight
+	}
+	return 0
+}
+
+func (x *PendingCheatEffectState) GetIncidentIds() []uint64 {
+	if x != nil {
+		return x.IncidentIds
+	}
+	return nil
+}
+
 // V1PenaltySummaryPruneState schedules the removal of one Hub V1 penalty
 // slash summary (key (due_height, source_id)).
 type V1PenaltySummaryPruneState struct {
@@ -2094,10 +2240,14 @@ func (x *V1PenaltySummaryPruneState) GetSourceId() []byte {
 type V1DeadlineRetryState struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1 material window, 2 audit life cap, 3 escalation, 4 gray review,
-	// 5 gray watch.
-	Kind          uint32 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	ItemKey       []byte `protobuf:"bytes,2,opt,name=item_key,json=itemKey,proto3" json:"item_key,omitempty"`
-	Failures      uint32 `protobuf:"varint,3,opt,name=failures,proto3" json:"failures,omitempty"`
+	// 5 gray watch, 6 review and watch gate. Under freeze_rule 1 also 7 a freeze, 8 an
+	// executed penalty, 9 a review case, 10 the payment of a Worker.
+	Kind     uint32 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	ItemKey  []byte `protobuf:"bytes,2,opt,name=item_key,json=itemKey,proto3" json:"item_key,omitempty"`
+	Failures uint32 `protobuf:"varint,3,opt,name=failures,proto3" json:"failures,omitempty"`
+	// Height of the next try, zero when it does not wait at the moment. Written for the
+	// kinds 7-10 only.
+	RetryHeight   uint64 `protobuf:"varint,4,opt,name=retry_height,json=retryHeight,proto3" json:"retry_height,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2149,6 +2299,13 @@ func (x *V1DeadlineRetryState) GetItemKey() []byte {
 func (x *V1DeadlineRetryState) GetFailures() uint32 {
 	if x != nil {
 		return x.Failures
+	}
+	return 0
+}
+
+func (x *V1DeadlineRetryState) GetRetryHeight() uint64 {
+	if x != nil {
+		return x.RetryHeight
 	}
 	return 0
 }
@@ -4288,7 +4445,8 @@ func (x *EventV1DeadlineItemDeferred) GetRetryHeight() uint64 {
 }
 
 // EventPendingCheatExecutionFailed is emitted when executing a pending effect
-// failed; the effect stays frozen until governance applies or cancels it.
+// failed; the effect stays frozen until governance applies or cancels it. Under
+// freeze_rule 1 it is tried again at next_attempt_height instead.
 type EventPendingCheatExecutionFailed struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EffectId      uint64                 `protobuf:"varint,1,opt,name=effect_id,json=effectId,proto3" json:"effect_id,omitempty"`
@@ -4763,7 +4921,7 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\x11worker_registered\x18\x15 \x01(\bR\x10workerRegistered\x12.\n" +
 	"\x13sources_open_height\x18\x16 \x01(\x04R\x11sourcesOpenHeight\x12V\n" +
 	"\x13sources_open_reason\x18\x17 \x01(\x0e2&.task.v1.V1MaterialSourcesOpenReasonV1R\x11sourcesOpenReason\x12+\n" +
-	"\x11windows_restarted\x18\x18 \x01(\bR\x10windowsRestarted\"\xea\x04\n" +
+	"\x11windows_restarted\x18\x18 \x01(\bR\x10windowsRestarted\"\xd7\x06\n" +
 	"\x14MinerEscalationState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12\x16\n" +
 	"\x06active\x18\x02 \x01(\bR\x06active\x12#\n" +
@@ -4783,7 +4941,15 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\bmodel_id\x18\x0e \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12\x1e\n" +
 	"\n" +
 	"extensions\x18\x0f \x01(\rR\n" +
-	"extensions\"\xdd\x01\n" +
+	"extensions\x12\x1c\n" +
+	"\tsuspended\x18\x10 \x01(\bR\tsuspended\x124\n" +
+	"\x16suspended_phase_blocks\x18\x11 \x01(\x04R\x14suspendedPhaseBlocks\x12\x1e\n" +
+	"\n" +
+	"incomplete\x18\x12 \x01(\bR\n" +
+	"incomplete\x12#\n" +
+	"\rwindow_blocks\x18\x13 \x01(\x04R\fwindowBlocks\x12+\n" +
+	"\x11supplement_blocks\x18\x14 \x01(\x04R\x10supplementBlocks\x12%\n" +
+	"\x0eextensions_max\x18\x15 \x01(\rR\rextensionsMax\"\xd4\x02\n" +
 	"\x12SporadicHitEntryV1\x12\x1f\n" +
 	"\vincident_id\x18\x01 \x01(\x04R\n" +
 	"incidentId\x12*\n" +
@@ -4791,7 +4957,10 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\x0etrigger_period\x18\x03 \x01(\x04R\rtriggerPeriod\x12\x16\n" +
 	"\x06height\x18\x04 \x01(\x04R\x06height\x12\x1f\n" +
 	"\bmodel_id\x18\x05 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12\x1a\n" +
-	"\bconsumed\x18\x06 \x01(\bR\bconsumed\"\x80\x01\n" +
+	"\bconsumed\x18\x06 \x01(\bR\bconsumed\x12#\n" +
+	"\rhard_evidence\x18\a \x01(\bR\fhardEvidence\x12$\n" +
+	"\x0ereview_case_id\x18\b \x01(\x04R\freviewCaseId\x12*\n" +
+	"\x0eprobe_task_ids\x18\t \x03(\fB\x04\xc8\xf3\x18\x02R\fprobeTaskIds\"\x80\x01\n" +
 	"\x15MinerSporadicHitState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x125\n" +
 	"\x04hits\x18\x02 \x03(\v2\x1b.task.v1.SporadicHitEntryV1B\x04\xc8\xde\x1f\x00R\x04hits\"\x95\x01\n" +
@@ -4822,7 +4991,7 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\bmodel_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12!\n" +
 	"\fsample_count\x18\x03 \x01(\rR\vsampleCount\x12\x1d\n" +
 	"\n" +
-	"gray_count\x18\x04 \x01(\rR\tgrayCount\"\xf2\x04\n" +
+	"gray_count\x18\x04 \x01(\rR\tgrayCount\"\xa5\x05\n" +
 	"\x14MinerGrayReviewState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12\x1f\n" +
 	"\bmodel_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12\x16\n" +
@@ -4841,7 +5010,8 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"bad_probes\x18\f \x01(\rR\tbadProbes\x122\n" +
 	"\x15forced_pass_unclaimed\x18\r \x01(\rR\x13forcedPassUnclaimed\x12,\n" +
 	"\x12batch_start_height\x18\x0e \x01(\x04R\x10batchStartHeight\x12.\n" +
-	"\x13declared_bad_probes\x18\x0f \x01(\rR\x11declaredBadProbes\"\x9b\x03\n" +
+	"\x13declared_bad_probes\x18\x0f \x01(\rR\x11declaredBadProbes\x121\n" +
+	"\x12bad_probe_task_ids\x18\x10 \x03(\fB\x04\xc8\xf3\x18\x02R\x0fbadProbeTaskIds\"\xce\x03\n" +
 	"\x13MinerGrayWatchState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12\x1f\n" +
 	"\bmodel_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12,\n" +
@@ -4852,7 +5022,9 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\x12watch_sample_count\x18\x06 \x01(\rR\x10watchSampleCount\x12&\n" +
 	"\x0fwatch_bad_count\x18\a \x01(\rR\rwatchBadCount\x122\n" +
 	"\x15forced_pass_unclaimed\x18\b \x01(\rR\x13forcedPassUnclaimed\x12,\n" +
-	"\x12batch_start_height\x18\t \x01(\x04R\x10batchStartHeight\"\xb2\v\n" +
+	"\x12batch_start_height\x18\t \x01(\x04R\x10batchStartHeight\x121\n" +
+	"\x12bad_probe_task_ids\x18\n" +
+	" \x03(\fB\x04\xc8\xf3\x18\x02R\x0fbadProbeTaskIds\"\xd2\f\n" +
 	"\x17PendingCheatEffectState\x12\x1b\n" +
 	"\teffect_id\x18\x01 \x01(\x04R\beffectId\x120\n" +
 	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12\x1f\n" +
@@ -4893,15 +5065,20 @@ const file_task_v1_v1_consequence_proto_rawDesc = "" +
 	"\n" +
 	"reward_day\x18! \x01(\x04R\trewardDay\x12\x1d\n" +
 	"\n" +
-	"act_height\x18\" \x01(\x04R\tactHeight\"^\n" +
+	"act_height\x18\" \x01(\x04R\tactHeight\x12\x1c\n" +
+	"\texecuting\x18# \x01(\bR\texecuting\x12-\n" +
+	"\x12execution_failures\x18$ \x01(\rR\x11executionFailures\x12.\n" +
+	"\x13next_attempt_height\x18% \x01(\x04R\x11nextAttemptHeight\x12!\n" +
+	"\fincident_ids\x18& \x03(\x04R\vincidentIds\"^\n" +
 	"\x1aV1PenaltySummaryPruneState\x12\x1d\n" +
 	"\n" +
 	"due_height\x18\x01 \x01(\x04R\tdueHeight\x12!\n" +
-	"\tsource_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\bsourceId\"g\n" +
+	"\tsource_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\bsourceId\"\x8a\x01\n" +
 	"\x14V1DeadlineRetryState\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x1f\n" +
 	"\bitem_key\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x01R\aitemKey\x12\x1a\n" +
-	"\bfailures\x18\x03 \x01(\rR\bfailures\"p\n" +
+	"\bfailures\x18\x03 \x01(\rR\bfailures\x12!\n" +
+	"\fretry_height\x18\x04 \x01(\x04R\vretryHeight\"p\n" +
 	"\x10MinerV1GateState\x120\n" +
 	"\x06worker\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12*\n" +
 	"\x11gate_until_height\x18\x02 \x01(\x04R\x0fgateUntilHeight\"|\n" +

@@ -82,6 +82,8 @@ func validateV1Message(msg proto.Message) (bool, error) {
 			return true, fmt.Errorf("verifier service pause needs operator_address")
 		}
 		return true, nil
+	case *taskv1.MsgSetWorkerServicePause:
+		return true, validateWorkerServicePause(m)
 	case *hubv1.MsgReactivateVerifier:
 		if m.GetOperatorAddress() == "" {
 			return true, fmt.Errorf("verifier reactivation needs operator_address")
