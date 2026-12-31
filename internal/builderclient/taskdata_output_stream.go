@@ -202,6 +202,8 @@ type connectOutputStream struct {
 	// Builder already holds in full; see watchForSealedOnOpen.
 	early    chan outputReply
 	endpoint string
+	// answered is set once the Builder has reported its progress.
+	answered bool
 }
 
 type outputReply struct {
@@ -273,6 +275,7 @@ func (c *ConnectTaskDataClient) OpenTaskOutputStream(ctx context.Context, endpoi
 	}
 	s.short = response.GetProgress().LastFrameShort
 	s.heldOnOpen = count
+	s.answered = true
 	for _, chunk := range state.chunks[count:] {
 		if err := s.send(outputChunkFrame(chunk, s.ticket)); err != nil {
 			return fail(err)
@@ -365,6 +368,17 @@ func classifyOutputStreamError(err error) error {
 	return classifyConnectError(nexusv1connect.IngressAPIUploadTaskOutputStreamProcedure, err)
 }
 
+// classify marks a stream that broke after the Builder had answered it as
+// retryable. Opening it again sends the same signed frames, and only those
+// after the progress the Builder reports, so nothing is delivered twice.
+func (s *connectOutputStream) classify(err error) error {
+	classified := classifyOutputStreamError(err)
+	if !s.answered {
+		return classified
+	}
+	return retryableUnlessAnswered(s.ctx, classified, err)
+}
+
 // Only active network operations are timed. The model may legitimately spend
 // longer than this limit generating the next chunk between calls.
 func (s *connectOutputStream) networkIO(operation string, call func() error) error {
@@ -416,10 +430,10 @@ func (s *connectOutputStream) send(frame *nexusv1.UploadTaskOutputStreamRequest)
 		defer func() { _ = s.Close() }()
 		if errors.Is(err, io.EOF) {
 			if _, receiveErr := s.receive("send error response"); receiveErr != nil {
-				return classifyOutputStreamError(receiveErr)
+				return s.classify(receiveErr)
 			}
 		}
-		return classifyOutputStreamError(err)
+		return s.classify(err)
 	}
 	return nil
 }
@@ -473,14 +487,14 @@ func (s *connectOutputStream) Finish(fin OutputFin) (OutputStreamResult, error) 
 	if err := s.networkIO("send frame", func() error { return s.stream.Send(frame) }); err != nil {
 		s.failed = true
 		if !errors.Is(err, io.EOF) {
-			return OutputStreamResult{}, classifyOutputStreamError(err)
+			return OutputStreamResult{}, s.classify(err)
 		}
 		// io.EOF: the Builder ended the stream before the Fin reached it.
 		_, answer := s.receive("send error response")
 		if answer == nil {
-			return OutputStreamResult{}, classifyOutputStreamError(err)
+			return OutputStreamResult{}, s.classify(err)
 		}
-		answer = classifyOutputStreamError(answer)
+		answer = s.classify(answer)
 		if connect.CodeOf(answer) == connect.CodeAlreadyExists && s.heldOnOpen == count {
 			return s.alreadyDelivered(root, count), nil
 		}
@@ -488,14 +502,14 @@ func (s *connectOutputStream) Finish(fin OutputFin) (OutputStreamResult, error) 
 	}
 	s.closed = true
 	if err := s.networkIO("close request", s.stream.CloseRequest); err != nil {
-		return OutputStreamResult{}, classifyOutputStreamError(err)
+		return OutputStreamResult{}, s.classify(err)
 	}
 	// An AlreadyExists read here came after the Fin and may mean the Fin was
 	// refused (task data deleted, stream superseded, blob conflict), so it stays
 	// an error; the reconnect finds out whether the Builder really sealed.
 	response, err := s.receive("Fin acknowledgement")
 	if err != nil {
-		return OutputStreamResult{}, classifyOutputStreamError(err)
+		return OutputStreamResult{}, s.classify(err)
 	}
 	result := response.GetResult()
 	if result == nil || !result.Accepted || result.LastSeq != count-1 || result.LeafCount != count || !bytes.Equal(result.OutputMmrRoot, root[:]) {
@@ -503,7 +517,7 @@ func (s *connectOutputStream) Finish(fin OutputFin) (OutputStreamResult, error) 
 	}
 	if _, err := s.receive("stream completion"); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return OutputStreamResult{}, classifyOutputStreamError(err)
+			return OutputStreamResult{}, s.classify(err)
 		}
 		return OutputStreamResult{}, fmt.Errorf("output stream continued after final acknowledgement")
 	}
@@ -539,7 +553,7 @@ func (s *connectOutputStream) sealedOnOpen(count uint64) (bool, error) {
 		if reply.err == nil {
 			return false, fmt.Errorf("output stream answered before the Fin")
 		}
-		err := classifyOutputStreamError(reply.err)
+		err := s.classify(reply.err)
 		if connect.CodeOf(err) == connect.CodeAlreadyExists {
 			return true, nil
 		}
