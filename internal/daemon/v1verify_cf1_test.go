@@ -68,6 +68,31 @@ func TestV1VerifyChainServesTheCF1Queries(t *testing.T) {
 	}
 }
 
+// Which places of the chain's answer the reconcile pass takes for one with
+// nothing to do yet: a reference Verifier in a seat of the panel is not one.
+func TestInFlightSeatsTellWaitingReferencePlaces(t *testing.T) {
+	id := bytes.Repeat([]byte{1}, 32)
+	for _, c := range []struct {
+		name              string
+		entry             *taskv1.V1VerifierTaskEntryV1
+		waiting, standing bool
+	}{
+		{"seat", &taskv1.V1VerifierTaskEntryV1{TaskId: id, Seated: true}, false, false},
+		{"substitute not woken", &taskv1.V1VerifierTaskEntryV1{TaskId: id}, false, true},
+		{"seat held by a reference Verifier", &taskv1.V1VerifierTaskEntryV1{TaskId: id, IsReference: true, Seated: true}, false, false},
+		{"reference place, not its turn", &taskv1.V1VerifierTaskEntryV1{TaskId: id, IsReference: true}, true, false},
+		{"reference place, its turn", &taskv1.V1VerifierTaskEntryV1{TaskId: id, IsReference: true, ReferenceStage: true}, false, false},
+	} {
+		seats, _, err := V1VerifyChain{Keeper: cf1Keeper{tasks: []*taskv1.V1VerifierTaskEntryV1{c.entry}}}.InFlightSeats(context.Background(), "v")
+		if err != nil || len(seats) != 1 {
+			t.Fatalf("%s: %+v %v", c.name, seats, err)
+		}
+		if s := seats[0]; s.ReferenceWaiting() != c.waiting || s.Standing != c.standing {
+			t.Errorf("%s: %+v waiting=%v", c.name, s, s.ReferenceWaiting())
+		}
+	}
+}
+
 // CHAINFIX1 K: the withdrawal is MsgWithdrawModelSupport under the service
 // address, for the operator.
 func TestV1WithdrawSupportSendsTheCF1Message(t *testing.T) {

@@ -320,7 +320,7 @@ func TestReconcileFindsMissedSeatsAndAlarms(t *testing.T) {
 
 // A reference place found by the reconcile pass before the task goes to the
 // reference group is tracked without an alarm; one whose turn has come, and a
-// seat of the panel, alarm.
+// seat of the panel, whoever holds it, alarm.
 func TestReconcileAlarmsOnlyOnPlacesWithWorkToDo(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -328,7 +328,8 @@ func TestReconcileAlarmsOnlyOnPlacesWithWorkToDo(t *testing.T) {
 		role  Role
 		alarm bool
 	}{
-		{"seat", SeatRef{}, RoleSeat, true},
+		{"seat", SeatRef{Seated: true}, RoleSeat, true},
+		{"seat held by a reference Verifier", SeatRef{Reference: true, Seated: true}, RoleReference, true},
 		{"reference place, not its turn", SeatRef{Reference: true}, RoleReference, false},
 		{"reference place, its turn", SeatRef{Reference: true, ReferenceStage: true}, RoleReference, true},
 	} {

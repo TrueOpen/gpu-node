@@ -43,15 +43,24 @@ var ErrLocalFault = errors.New("v1verify: this node's own fault")
 
 // SeatRef is one task the chain names this node for (SeatLister).
 type SeatRef struct {
-	TaskID    string
+	TaskID string
+	// Reference: this node serves the task as a reference Verifier. It may hold
+	// a seat of the panel all the same (Seated).
 	Reference bool
-	// ReferenceStage: the task is with the reference group, which must rule on
-	// it. Before that a reference place has nothing to do and no event names it,
-	// so finding it here is expected, not an alarm.
+	// Seated: it holds a seat of the panel now.
+	Seated bool
+	// ReferenceStage: the task is with the reference group, which must rule on it.
 	ReferenceStage bool
 	// Standing: a substitute place not woken yet (no event names it until
 	// its activation, so finding it here is expected, not an alarm).
 	Standing bool
+}
+
+// ReferenceWaiting reports a reference place with neither a seat nor a task to
+// rule on yet: it has nothing to do and no event names it, so finding it in the
+// reconcile pass is expected, not an alarm.
+func (s SeatRef) ReferenceWaiting() bool {
+	return s.Reference && !s.Seated && !s.ReferenceStage
 }
 
 // SeatLister is the optional chain query of the V1 tasks a Verifier holds a
@@ -483,7 +492,7 @@ func (e *Engine) reconcile(ctx context.Context, height uint64) bool {
 				e.log.Info("reconcile: tracking a standing substitute place", "task", seat.TaskID)
 				continue
 			}
-			if seat.Reference && !seat.ReferenceStage {
+			if seat.ReferenceWaiting() {
 				e.log.Info("reconcile: tracking a reference place whose turn has not come", "task", seat.TaskID)
 				continue
 			}

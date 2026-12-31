@@ -868,7 +868,7 @@ func (c V1VerifyChain) InFlightSeats(ctx context.Context, verifier string) ([]v1
 			continue
 		}
 		out = append(out, v1verify.SeatRef{TaskID: hex.EncodeToString(t.GetTaskId()), Reference: t.GetIsReference(),
-			ReferenceStage: t.GetReferenceStage(), Standing: !t.GetSeated() && !t.GetIsReference()})
+			Seated: t.GetSeated(), ReferenceStage: t.GetReferenceStage(), Standing: !t.GetSeated() && !t.GetIsReference()})
 	}
 	return out, truncated, nil
 }
