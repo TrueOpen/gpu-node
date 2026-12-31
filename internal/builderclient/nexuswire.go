@@ -35,9 +35,12 @@ const (
 //
 // Anything received restarts the first wait. The peer returns window updates
 // while it reads an upload, so a slow upload that still moves is not pinged.
+// The ping of a quiet connection can still wait behind an upload on another
+// one: a slow uplink with a deep queue holds it for many seconds. The second
+// wait has to outlast that queue.
 const (
 	nexusHTTP2SendPingTimeout = 15 * time.Second
-	nexusHTTP2PingTimeout     = 5 * time.Second
+	nexusHTTP2PingTimeout     = 15 * time.Second
 )
 
 // errNexusRedirect marks a refused redirect: a policy rejection, never a
