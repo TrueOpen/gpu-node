@@ -24,6 +24,22 @@ const (
 	nexusIdleConnTimeout     = 90 * time.Second
 )
 
+// A path can stop carrying a connection without telling either end: a device in
+// between forgets it, or a route changes. An HTTP/2 connection in that state
+// stays in the pool and every request joins it, so a request that times out is
+// retried on the same dead connection until the kernel gives up on it, many
+// minutes later. A connection on which nothing has arrived for
+// nexusHTTP2SendPingTimeout is therefore sent a ping, and one that stays silent
+// for another nexusHTTP2PingTimeout is closed, which fails the requests on it
+// and makes the next one dial.
+//
+// Anything received restarts the first wait. The peer returns window updates
+// while it reads an upload, so a slow upload that still moves is not pinged.
+const (
+	nexusHTTP2SendPingTimeout = 15 * time.Second
+	nexusHTTP2PingTimeout     = 5 * time.Second
+)
+
 // errNexusRedirect marks a refused redirect: a policy rejection, never a
 // transport failure.
 var errNexusRedirect = errors.New("nexus endpoint redirect refused")
@@ -70,6 +86,12 @@ func configureNexusTransport(transport *http.Transport) {
 	}
 	if transport.IdleConnTimeout < nexusIdleConnTimeout {
 		transport.IdleConnTimeout = nexusIdleConnTimeout
+	}
+	if transport.HTTP2 == nil {
+		transport.HTTP2 = &http.HTTP2Config{
+			SendPingTimeout: nexusHTTP2SendPingTimeout,
+			PingTimeout:     nexusHTTP2PingTimeout,
+		}
 	}
 }
 
