@@ -37,9 +37,20 @@ Where the chain admits nodes without a bond, or a model asks for no stake, there
 
 ## What you must supply
 
-- a network file: use the bundled `networks/trueopen-testnet-2.json` for `trueopen-testnet-2` (endpoints `https://testnet-rpc.trueopen.ai` and `https://testnet-rest.trueopen.ai` with pinned `node_tls_pubkey_hash`; update the pin if the `*.trueopen.ai` TLS certificate rotates, and pair with `--bin-dir` and an official `--packages` checkout until release binaries and package hashes are pinned), or fill in a copy of `networks/testnet.example.json` using official endpoints and hashes. **The network file is the root of trust**: it names the node binaries, model packages and chain endpoints installed as root, so never use one from an untrusted source. Gateways are read from the chain;
-- `cortexd` and `cortexctl`: a URL and SHA-256 in the network file, or `--bin-dir` with your own build (`make build`);
+- a network file: use the bundled `networks/trueopen-testnet-2.json` for `trueopen-testnet-2` (endpoints `https://testnet-rpc.trueopen.ai` and `https://testnet-rest.trueopen.ai`, pinned `node_tls_pubkey_hash`, and pre-built `linux/amd64` `cortexd` / `cortexctl` release binaries pinned by SHA-256; update the TLS pin if the `*.trueopen.ai` certificate rotates, and pair with an official `--packages` checkout until model package hashes are pinned), or fill in a copy of `networks/testnet.example.json` using official endpoints and hashes. **The network file is the root of trust**: it names the node binaries, model packages and chain endpoints installed as root, so never use one from an untrusted source. Gateways are read from the chain;
+- `cortexd` and `cortexctl`: downloaded automatically and verified by SHA-256 from `programs` in `networks/trueopen-testnet-2.json`, or supplied locally via `--bin-dir` with your own build (`make build`);
 - model packages: a list of `url` and `sha256` under `packages` in the network file, or `--packages <folder>`. **Only pass `--packages` with a checkout of the official registry (`github.com/TrueOpen/public-model-registry`)**: a local folder has no hash vouching for it, and its contents decide what is installed as root.
+
+### Obtaining `noded` (on your signing machine)
+
+`1-register.json` and `2-declare-models.json` are signed and broadcast with `noded` on the computer that holds your operator key (never copy the operator key to a rented GPU machine). Download `noded` from a published release of `https://github.com/TrueOpen/validator` when available, or build the `trueopen-testnet-2`-compatible CLI from source (Go 1.25.10+):
+
+```sh
+git clone https://github.com/TrueOpen/validator.git
+cd validator
+git checkout 064f0a715f9e9383562f99e618e6ca2f65f78c20
+make build   # produces ./build/noded
+```
 
 ## Models
 

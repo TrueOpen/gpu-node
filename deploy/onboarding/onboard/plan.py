@@ -78,9 +78,10 @@ def missing(cfg: Dict[str, Any], registration: Dict[str, Any], bond: int) -> Tup
     models = [{"@type": "/hub.v1.MsgDeclareModelSupport", "operator_address": op, "model_id": b64(r["chain_model_id"]),
                "inference_capability": True, "verification_capability": False, "audit_capability": False}
               for r in rows if not doctor.declared(chain.model_support(op, r["chain_model_id"]), epoch)]
-    # What counts now: until its epoch comes, a new or higher bond does not.
+    # What counts now: until its epoch comes, a new or higher bond does not; a chain-level waived_bond counts immediately.
     begins = int(state.get("effective_bond_epoch") or 0)
-    counting = active if epoch >= begins else int(state.get("effective_active_bond") or 0)
+    waived = int(terms.get("waived_bond") or 0)
+    counting = (active if epoch >= begins else int(state.get("effective_active_bond") or 0)) + waived
     together = terms["stakeless"] or counting >= terms["support_min_stake"]
     facts = {**terms, "registered": bool(known), "height": height, "lacking": lacking, "active": active, "least": least, "pays": not known or lacking > 0,
              "next_epoch": max(epoch + 1, begins) * length}
@@ -167,7 +168,8 @@ def next_steps(cfg: Dict[str, Any], bond: int, journal: Journal) -> None:
             print(f"\n   ./node.sh port-test --root {root}" + (f" --bond {bond / 1e6:g}" if bond else "") + "\n")
             say("Only then is the file to sign written.", "Only then is the file to sign written.")
             return
-        if not bond and not (facts["stakeless"] and not facts["registered"]):
+        no_bond_needed = facts["stakeless"] or (facts["lacking"] == 0 and int(facts.get("waived_bond") or 0) > 0)
+        if not bond and not (no_bond_needed and not facts["registered"]):
             share = facts["order_multiple"]
             point(f"Decide on the bond: at least {doctor.usdc(facts['lacking'])} now" + (f"; one order is at most 1/{share} of it" if share else "") + ". Then run this, which writes the file to sign:",
                   f"Decide on the bond: at least {doctor.usdc(facts['lacking'])} now" + (f"; one order is at most 1/{share} of it" if share else "") + ". Then run this, which writes the file to sign:")
@@ -196,6 +198,9 @@ def next_steps(cfg: Dict[str, Any], bond: int, journal: Journal) -> None:
         show_command(net, DECLARE)
     if not files:
         say("The registration on chain is complete; there is nothing to sign.", "The registration on chain is complete; there is nothing to sign.", "✓")
+    if int(facts.get("admission_check_rule") or 0) != 0 and int(facts.get("waived_bond") or 0) > 0:
+        say("This chain credits a waived bond and requires an admission check before taking orders; cortexd requests it automatically once started.",
+            "This chain credits a waived bond and requires an admission check before taking orders; cortexd requests it automatically once started.", "!")
     point(f"Start: ./node.sh start --root {root} --wait. It waits until the registration is complete and the checks pass, then starts; you can run it now.",
           f"Start: ./node.sh start --root {root} --wait. It waits until the registration is complete and the checks pass, then starts; you can run it now.")
 

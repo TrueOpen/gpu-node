@@ -8,8 +8,14 @@
  "node_tls_pubkey_hash": "69a5f408c1a03ce2f79deb428dc5fd19fdd836a5fb5257d56f31fc7b9be3ea5b",
  "second_rpc_endpoint": "",
  "programs": {
-  "cortexd": {"url": "", "sha256": ""},
-  "cortexctl": {"url": "", "sha256": ""}
+  "cortexd": {
+   "url": "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.1/cortexd-linux-amd64",
+   "sha256": "007ed0df67043a268c021f6b112d78952b507fa3a72a9419c3100c7f34a28b03"
+  },
+  "cortexctl": {
+   "url": "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.1/cortexctl-linux-amd64",
+   "sha256": "f765b6a1243b1fd1524ca79bd338c2a08ecae148e3130de190d85ddb8c600ccd"
+  }
  },
  "packages": []
 }
