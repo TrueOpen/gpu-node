@@ -300,6 +300,12 @@ func (c ServerConfig) Validate() error {
 				c.ReservedBuilderConnsGlobal, c.MaxTotalConns)
 		}
 	}
+	if c.MaxDailyBytesPerWorker < 0 && c.MaxDailyBytesPerWorkerPublic > 0 {
+		return errors.New("max_daily_bytes_per_worker_public cannot be positive when max_daily_bytes_per_worker is disabled (< 0)")
+	}
+	if c.MaxDailyBytesGlobal < 0 && c.MaxDailyBytesGlobalPublic > 0 {
+		return errors.New("max_daily_bytes_global_public cannot be positive when max_daily_bytes_global is disabled (< 0)")
+	}
 	if c.MaxDailyBytesPerWorker > 0 && c.MaxDailyBytesPerWorkerPublic >= c.MaxDailyBytesPerWorker {
 		return fmt.Errorf("max_daily_bytes_per_worker_public (%d) must be less than max_daily_bytes_per_worker (%d)",
 			c.MaxDailyBytesPerWorkerPublic, c.MaxDailyBytesPerWorker)
@@ -811,12 +817,24 @@ func (s *Server) acceptControlLoop(ctx context.Context, ln net.Listener) {
 			s.mu.Unlock()
 		}
 
+		maxScaledUnauth := max(defaultMaxScaledUnauthControlPerIP, s.cfg.MaxUnauthControlConnsPerIP)
+		if maxScaledUnauth > s.cfg.MaxControlConns {
+			maxScaledUnauth = s.cfg.MaxControlConns
+		}
+
 		if hasIP {
 			rateScale := 1.0
 			minBurst := 0
 			if regWorkers > 0 {
-				rateScale = float64(regWorkers)
 				minBurst = regWorkers * s.cfg.MaxConnsPerWorker
+				if minBurst > maxScaledUnauth {
+					minBurst = maxScaledUnauth
+				}
+				maxScale := float64(maxScaledUnauth) / float64(max(1, s.cfg.MaxConnsPerWorker))
+				if maxScale < 1.0 {
+					maxScale = 1.0
+				}
+				rateScale = min(float64(regWorkers), maxScale)
 			}
 			if !s.ctlIPLimiter.allowScaled(ipKey, rateScale, minBurst) {
 				s.rejections.inc("control_ip_rate")
@@ -828,11 +846,12 @@ func (s *Server) acceptControlLoop(ctx context.Context, ln net.Listener) {
 		if hasIP && s.cfg.MaxUnauthControlConnsPerIP > 0 {
 			unauthCap := s.cfg.MaxUnauthControlConnsPerIP
 			if regWorkers > 0 {
-				if scaled := regWorkers * s.cfg.MaxConnsPerWorker; scaled > unauthCap {
-					unauthCap = scaled
+				scaled := regWorkers * s.cfg.MaxConnsPerWorker
+				if scaled > maxScaledUnauth {
+					scaled = maxScaledUnauth
 				}
-				if unauthCap > s.cfg.MaxControlConns {
-					unauthCap = s.cfg.MaxControlConns
+				if scaled > unauthCap {
+					unauthCap = scaled
 				}
 			}
 			s.mu.Lock()
@@ -1066,16 +1085,15 @@ func (s *Server) handleWorkerRegister(ctx context.Context, c net.Conn, br *bufio
 			return
 		}
 		s.negLookup.clear(operator)
+		if hasKnown && !bytes.Equal(knownPub, rec.PubKey) {
+			s.knownPubKeys.delete(operator)
+		}
 		if auth.AuthNonce != rec.AuthNonce {
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "service key is not current and ACTIVE"})
 			return
 		}
 		if err := dispatch.VerifyDigestSignature(rec.PubKey, digest[:], sig); err != nil {
-			// If the chain key rotated away from the remembered pubkey, drop the
-			// stale cache entry. Never poison the negative cache on bad signatures.
-			if hasKnown && !bytes.Equal(knownPub, rec.PubKey) {
-				s.knownPubKeys.delete(operator)
-			}
+			// Never poison the negative cache on bad signatures.
 			_ = writeControlMsg(c, controlMsg{Op: "error", Error: "signature verification failed"})
 			return
 		}

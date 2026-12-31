@@ -26,6 +26,7 @@ const (
 	defaultPublicConnRatePerIP         = 30.0
 	defaultPublicConnBurstPerIP        = 60
 	defaultMaxUnauthControlPerIP       = 16
+	defaultMaxScaledUnauthControlPerIP = 512
 	defaultControlConnRatePerIP        = 30.0
 	defaultControlConnBurstPerIP       = 60
 	defaultLookupRatePerIP             = 2.0
@@ -92,8 +93,9 @@ func bucketIP(ip netip.Addr) netip.Addr {
 
 // tokenBucket is a simple mutex-free (caller-locked) continuous token bucket.
 type tokenBucket struct {
-	tokens   float64
-	lastTime time.Time
+	tokens    float64
+	lastTime  time.Time
+	peakBurst float64 // highest burst already credited since last full idle recovery
 }
 
 func (b *tokenBucket) allow(now time.Time, rate float64, burst float64) bool {
@@ -165,21 +167,45 @@ func (l *ipRateLimiter) allowScaled(ip netip.Addr, rateScale float64, minBurst i
 		if len(l.buckets) >= maxTrackedIPs {
 			l.evictLocked(now)
 		}
-		b = &tokenBucket{}
+		b = &tokenBucket{
+			tokens:    effBurst,
+			lastTime:  now,
+			peakBurst: effBurst,
+		}
 		l.buckets[ip] = b
-	}
-	// If the bucket was previously created at a smaller scale (e.g. before the
-	// worker authenticated), top up tokens proportionally to the new burst floor
-	// on first scaled burst so an immediate claim storm is not clipped.
-	if rateScale > 1.0 && b.tokens < effBurst && !b.lastTime.IsZero() && effBurst > l.burst {
-		if dt := now.Sub(b.lastTime).Seconds(); dt >= 0 {
-			b.tokens += effBurst - l.burst
+	} else {
+		// Apply elapsed-time refill first and clamp tokens if the effective cap shrunk.
+		if dt := now.Sub(b.lastTime).Seconds(); dt > 0 {
+			b.tokens += dt * effRate
 			if b.tokens > effBurst {
 				b.tokens = effBurst
 			}
+			// Only lower peakBurst once enough idle time has elapsed to cover the
+			// prior peak naturally at the base rate, preventing rapid shrink/grow
+			// cycling from farming free tokens.
+			if b.peakBurst > effBurst && dt*l.rate >= b.peakBurst {
+				b.peakBurst = effBurst
+			}
+			b.lastTime = now
+		} else if b.tokens > effBurst {
+			b.tokens = effBurst
+		}
+		// Credit only the positive delta when the burst ceiling genuinely grows
+		// beyond the peak already granted for this bucket (handles both w=1
+		// 60->64 and w>=2 scaling without topping up on repeated calls).
+		if effBurst > b.peakBurst {
+			b.tokens += effBurst - b.peakBurst
+			if b.tokens > effBurst {
+				b.tokens = effBurst
+			}
+			b.peakBurst = effBurst
 		}
 	}
-	return b.allow(now, effRate, effBurst)
+	if b.tokens < 1.0 {
+		return false
+	}
+	b.tokens -= 1.0
+	return true
 }
 
 func (l *ipRateLimiter) evictLocked(now time.Time) {

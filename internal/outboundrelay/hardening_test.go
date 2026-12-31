@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -324,6 +325,24 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 		MaxDailyBytesPerWorkerPublic: 1000,
 	}); err == nil {
 		t.Fatal("expected error when public worker daily cap >= total worker daily cap")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                   relayCert,
+		AuthMode:                     AuthModeToken,
+		Token:                        tok,
+		MaxDailyBytesPerWorker:       -1,
+		MaxDailyBytesPerWorkerPublic: 1024,
+	}); err == nil {
+		t.Fatal("expected error when public worker daily cap is positive while total worker daily cap is disabled (-1)")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                relayCert,
+		AuthMode:                  AuthModeToken,
+		Token:                     tok,
+		MaxDailyBytesGlobal:       -1,
+		MaxDailyBytesGlobalPublic: 1024,
+	}); err == nil {
+		t.Fatal("expected error when public global daily cap is positive while total global daily cap is disabled (-1)")
 	}
 }
 
@@ -1800,4 +1819,213 @@ func TestIPv6Prefix64BucketingAndRejectionSummaryLog(t *testing.T) {
 	logs := logBuf.String()
 	logMu.Unlock()
 	t.Fatalf("missing startup warning or aggregated rejection summary:\n%s", logs)
+}
+
+func TestAllowScaledBurstTopUpBoundedAndNoCycleFarming(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	ip := netip.MustParseAddr("192.0.2.1")
+
+	// 1. Fresh IP calling allowScaled(ip, 2.0, 128) allows exactly 128 and rejects the 129th.
+	fresh := newIPRateLimiter(30, 60, clock)
+	for i := 0; i < 128; i++ {
+		if !fresh.allowScaled(ip, 2.0, 128) {
+			t.Fatalf("fresh allowScaled rejected call %d/128", i+1)
+		}
+	}
+	if fresh.allowScaled(ip, 2.0, 128) {
+		t.Fatal("fresh allowScaled allowed 129th instant call past burst 128")
+	}
+
+	// 2. Pre-existing bucket (1 token consumed at base burst 60) scaling to w=0,1,2,8
+	// must allow exactly intendedBurst - 1 across 20,000 instant attempts.
+	for _, tc := range []struct {
+		workers       int
+		scale         float64
+		minBurst      int
+		intendedBurst int
+	}{
+		{workers: 0, scale: 1.0, minBurst: 0, intendedBurst: 60},
+		{workers: 1, scale: 1.0, minBurst: 64, intendedBurst: 64},
+		{workers: 2, scale: 2.0, minBurst: 128, intendedBurst: 128},
+		{workers: 8, scale: 8.0, minBurst: 512, intendedBurst: 512},
+	} {
+		l := newIPRateLimiter(30, 60, clock)
+		if !l.allow(ip) {
+			t.Fatalf("w=%d initial allow failed", tc.workers)
+		}
+		allowed := 0
+		for i := 0; i < 20000; i++ {
+			if l.allowScaled(ip, tc.scale, tc.minBurst) {
+				allowed++
+			}
+		}
+		want := tc.intendedBurst - 1
+		if allowed != want {
+			t.Fatalf("w=%d: instant attempts allowed=%d, want %d (intended burst %d minus 1 initial)", tc.workers, allowed, want, tc.intendedBurst)
+		}
+	}
+
+	// 3. Register/unregister cycling attack (w=8 -> drain -> w=0 -> w=8 repeated) must farm 0 tokens.
+	cycle := newIPRateLimiter(30, 60, clock)
+	for i := 0; i < 512; i++ {
+		if !cycle.allowScaled(ip, 8.0, 512) {
+			t.Fatalf("cycle initial drain rejected at %d", i+1)
+		}
+	}
+	for round := 0; round < 50; round++ {
+		if cycle.allowScaled(ip, 1.0, 0) {
+			t.Fatalf("cycle round %d allowed token after shrink to w=0", round)
+		}
+		if cycle.allowScaled(ip, 8.0, 512) {
+			t.Fatalf("cycle round %d farmed token on w=0 -> w=8 bounce", round)
+		}
+	}
+
+	// 4. Shrinking cap clamps remaining tokens immediately down to the new cap.
+	shrink := newIPRateLimiter(30, 60, clock)
+	if !shrink.allowScaled(ip, 8.0, 512) { // 511 remaining
+		t.Fatal("shrink initial call failed")
+	}
+	allowedAfterShrink := 0
+	for i := 0; i < 200; i++ {
+		if shrink.allowScaled(ip, 1.0, 64) {
+			allowedAfterShrink++
+		}
+	}
+	if allowedAfterShrink != 64 {
+		t.Fatalf("shrink allowed %d instant calls, want 64", allowedAfterShrink)
+	}
+}
+
+func TestOneNATIPCannotExhaustGlobalControlSlots(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	_, _, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:           cert,
+		AuthMode:             AuthModeToken,
+		Token:                []byte(tok),
+		RelayDomain:          "relay.example.com",
+		ControlConnRatePerIP: -1, // isolate the 512 per-IP unauth concurrency cap from rate limiting
+		Logger:               quiet,
+	})
+	defer stop()
+
+	// Register 32 workers behind one NAT IP.
+	for i := 0; i < 32; i++ {
+		defer startPipeTokenWorker(t, ctl, pin, "192.0.2.1", fmt.Sprintf("trueopen1nat%d", i), fmt.Sprintf("w-%016x.relay.example.com", i+1), tok, func(c net.Conn) {
+			_ = c.Close()
+		})()
+	}
+
+	// Flood 2100 idle unauthenticated connections from the same NAT IP (exceeding MaxControlConns=2048).
+	// The per-IP hard cap (512) must reject connections past 512 so global
+	// MaxControlConns (2048) remains available for other operators.
+	var held []net.Conn
+	defer func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
+	for i := 0; i < 2100; i++ {
+		if c, err := ctl.dialFrom("192.0.2.1", 6000+i); err == nil {
+			held = append(held, c)
+		}
+	}
+	for len(ctl.ch) > 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(80 * time.Millisecond)
+
+	// Another honest operator from a different IP must still connect and complete TLS handshake.
+	raw, err := ctl.dialFrom("192.0.2.77", 7001)
+	if err != nil {
+		t.Fatalf("other node dial failed: %v", err)
+	}
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(2 * time.Second))
+	c := tls.Client(raw, pinnedControlTLS(pin))
+	if err := c.Handshake(); err != nil {
+		t.Fatalf("other node refused while 32-worker NAT IP flooded idle control conns: %v", err)
+	}
+}
+
+func TestRotatedKeyEvictsKnownPubKeyEvenOnStaleAuthNonce(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	chainID := "trueopen-testnet-2"
+	op := "trueopen1rotatenonce00000000000000000000000"
+	sni := DeterministicSNIPrefix(chainID, op) + ".relay.example.com"
+	pub1, sign1 := makeSecpSigner(t)
+	pub2, _ := makeSecpSigner(t)
+
+	var mu sync.Mutex
+	curRec := ServiceKeyRecord{PubKey: pub1, AuthNonce: 1, Active: true}
+
+	srv, _, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:           cert,
+		AuthMode:             AuthModeServiceKey,
+		ChainID:              chainID,
+		RelayDomain:          "relay.example.com",
+		ControlConnRatePerIP: -1,
+		LookupRatePerIP:      -1,
+		LookupRateGlobal:     -1,
+		Logger:               quiet,
+		LookupKey: func(_ context.Context, _ string) (ServiceKeyRecord, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return curRec, nil
+		},
+	})
+	defer stop()
+
+	reg := func(authNonce uint64) controlMsg {
+		raw, err := ctl.dialFrom("198.51.100.80", 1)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer raw.Close()
+		c := tls.Client(raw, pinnedControlTLS(pin))
+		br := newBufReader(c)
+		_ = writeControlMsg(c, controlMsg{Op: "register_init", AuthMode: AuthModeServiceKey, ChainID: chainID, Operator: op, SNIHost: sni})
+		ch, err := readControlMsg(br)
+		if err != nil || ch.Op != "challenge" {
+			t.Fatalf("challenge: %+v err=%v", ch, err)
+		}
+		var nonce [32]byte
+		nb, _ := hex.DecodeString(ch.Nonce)
+		copy(nonce[:], nb)
+		dg := ChallengeDigest(chainID, ch.RelayID, op, sni, nonce, ch.ExpiresUnix)
+		sig, err := sign1(context.Background(), dg)
+		if err != nil {
+			t.Fatalf("sign: %v", err)
+		}
+		_ = writeControlMsg(c, controlMsg{Op: "register_auth", Nonce: ch.Nonce, AuthNonce: authNonce, Signature: hex.EncodeToString(sig)})
+		m, err := readControlMsg(br)
+		if err != nil {
+			t.Fatalf("response: %v", err)
+		}
+		return m
+	}
+
+	// 1. Successful registration populates knownPubKeys[op] = pub1.
+	if resp := reg(1); resp.Op != "registered" {
+		t.Fatalf("initial register failed: resp=%+v", resp)
+	}
+	if _, ok := srv.knownPubKeys.get(op); !ok {
+		t.Fatal("expected knownPubKeys to cache pub1 after registration")
+	}
+
+	// 2. Rotate on-chain key to (pub2, AuthNonce=2). Stale client retries with (pub1, AuthNonce=1).
+	mu.Lock()
+	curRec = ServiceKeyRecord{PubKey: pub2, AuthNonce: 2, Active: true}
+	mu.Unlock()
+	if resp := reg(1); resp.Op != "error" {
+		t.Fatalf("expected stale AuthNonce error, got resp=%+v", resp)
+	}
+	// Stale cached pub1 must be evicted even though rejection happened at AuthNonce check.
+	if _, ok := srv.knownPubKeys.get(op); ok {
+		t.Fatal("stale knownPubKeys entry was not evicted when key rotated and client sent old AuthNonce")
+	}
 }
