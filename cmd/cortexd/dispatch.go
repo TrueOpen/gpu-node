@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TrueOpen/cortex/internal/auditduty"
+	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/config"
 	"github.com/TrueOpen/cortex/internal/daemon"
@@ -122,6 +123,13 @@ func newDispatchPlane(cfg config.Config, rt *daemon.Runtime, runner *daemon.Task
 			return nil, err
 		}
 	}
+	var warmer builderclient.ConnectionWarmer
+	if cfg.Diffusion.KeepUploadConnection && cfg.Diffusion.Enabled() {
+		// The client the inline delivery uploads with: they share its pool.
+		if warmer, ok = rt.Dependencies.TaskData.(builderclient.ConnectionWarmer); !ok {
+			return nil, fmt.Errorf("diffusion.keep_upload_connection needs a task-data client that can open a connection ahead")
+		}
+	}
 	return daemon.NewDispatchPlane(context.Background(), daemon.DispatchPlaneConfig{
 		Streams: rt.Dispatch, Runner: runner, Evidence: ev, Store: rt.Store, TrashGrace: cfg.Artifacts.SweepGracePeriod,
 		ChainID: cfg.ChainID, Operator: cfg.LocalIdentity.OperatorAddress, FeeDenom: cfg.Tx.FeeDenom,
@@ -132,7 +140,7 @@ func newDispatchPlane(cfg config.Config, rt *daemon.Runtime, runner *daemon.Task
 		MaterialRoom: rt.AuditMaterialRoom(), MaterialReservationGraceBlocks: cfg.AuditMaterial.WithDefaults().ReservationGraceBlocks,
 		Sign: rt.DispatchSigner(), Submitter: submitter, ConcurrentRescue: cfg.Tx.SharedSequences,
 		HandraiseChain: chain, DispatchChain: chain, VerifierChain: chain, OmissionChain: chain, DrawChain: draw,
-		Rosters: rt.DispatchRosters(),
+		Rosters: rt.DispatchRosters(), UploadWarmer: warmer, Endpoints: rt.BuilderEndpoints,
 	})
 }
 

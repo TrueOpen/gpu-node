@@ -220,6 +220,13 @@ type DiffusionConfig struct {
 	// InlineUploadStallMS is how long an inline upload past its first 5 s may
 	// go without the Builder's side receiving more of it; 0 is 2000.
 	InlineUploadStallMS uint64 `yaml:"inline_upload_stall_ms"`
+	// KeepUploadConnection keeps one connection to each of dispatch.builders
+	// open while this node takes orders, with one request without a body every
+	// 30 s to each (two a minute per Builder), so an inline upload after a
+	// quiet time finds a connection. It needs inline_output_max_bytes. On its
+	// own it saves little: with net.ipv4.tcp_slow_start_after_idle at 1 (the
+	// kernel's default) an idle connection sends as slowly at first as a new one.
+	KeepUploadConnection bool `yaml:"keep_upload_connection"`
 	// ReleaseSlotAtDelivery gives a dispatched order's slot back once its
 	// output has reached the dispatch Builder (the inline relay accepted it,
 	// or the upload to the dispatch Builder was confirmed) instead of when the
@@ -396,6 +403,9 @@ const maxInlineUploadMS = 60_000
 func (c DiffusionConfig) Validate() error {
 	if c.InlineOutputMaxBytes > dispatch.MaxInlineOutputBytes {
 		return fmt.Errorf("diffusion.inline_output_max_bytes must not exceed %d; 0 turns it off", dispatch.MaxInlineOutputBytes)
+	}
+	if c.KeepUploadConnection && c.InlineOutputMaxBytes == 0 {
+		return fmt.Errorf("diffusion.keep_upload_connection needs diffusion.inline_output_max_bytes: without it no output is uploaded inline")
 	}
 	if c.InlineUploadMaxMS > maxInlineUploadMS || c.InlineUploadStallMS > maxInlineUploadMS {
 		return fmt.Errorf("diffusion.inline_upload_max_ms and inline_upload_stall_ms must not exceed %d; 0 is the default", maxInlineUploadMS)

@@ -83,6 +83,10 @@ type DispatchPlaneConfig struct {
 	Diffusion      *DiffusionWorker
 	CapabilityGate *handraise.NodeCapabilityGate
 	ProfileSpecs   map[string]handraise.ProfileSpec
+	// UploadWarmer keeps a connection to each configured Builder, resolved by
+	// Endpoints, open between orders (nil: off); see uploadConnections.
+	UploadWarmer builderclient.ConnectionWarmer
+	Endpoints    BuilderEndpointResolver
 	// AuditMaterial is the V1 audit material plane switch (config
 	// audit_material.enabled): on, Profiles whose audit material this node
 	// cannot build are not offered and their offers are refused (C4 N3), and
@@ -214,6 +218,9 @@ func (p *DispatchPlane) Runners() []func(context.Context) error {
 	if p.cfg.Admission != nil {
 		out = append(out, p.cfg.Admission.Run)
 	}
+	if u := p.uploadConnections(); u != nil {
+		out = append(out, u.Run)
+	}
 	if p.omission != nil {
 		out = append(out, p.omission.Run)
 	}
@@ -224,6 +231,17 @@ func (p *DispatchPlane) Runners() []func(context.Context) error {
 		out = append(out, p.cfg.Panel.Run)
 	}
 	return out
+}
+
+// uploadConnections is nil when it is off and on an audit-only node, which
+// uploads no output. A retiring Builder gives this node no further orders.
+func (p *DispatchPlane) uploadConnections() *uploadConnections {
+	c := p.cfg
+	if c.UploadWarmer == nil || c.Endpoints == nil || c.AuditOnly || len(c.Dispatch.Builders) == 0 {
+		return nil
+	}
+	return &uploadConnections{warmer: c.UploadWarmer, endpoints: c.Endpoints, builders: c.Dispatch.Builders, local: c.Local, pause: c.ChainPause,
+		interval: uploadConnectionInterval, timeout: uploadConnectionTimeout, log: c.Logger.With("component", "upload-connections")}
 }
 
 // checkRootRetention refuses a dispatch_evidence_retention_blocks that ends

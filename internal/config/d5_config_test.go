@@ -41,6 +41,13 @@ func TestD5FeatureSwitchesDefaultOffAndValidateBounds(t *testing.T) {
 		t.Fatalf("expected valid 2 MiB inline_output_max_bytes when diffusion service_url is off: %v", err)
 	}
 
+	if err := yaml.Unmarshal([]byte("keep_upload_connection: true\n"), &dc); err != nil || !dc.KeepUploadConnection || dc.Validate() != nil {
+		t.Fatalf("keep_upload_connection with inline output: %v, %v", err, dc.Validate())
+	}
+	if err := (DiffusionConfig{KeepUploadConnection: true}).Validate(); err == nil {
+		t.Fatal("keep_upload_connection without inline output must be refused")
+	}
+
 	dc.InlineOutputMaxBytes = dispatch.MaxInlineOutputBytes + 1
 	if err := dc.Validate(); err == nil {
 		t.Fatalf("expected inline_output_max_bytes > %d to fail Validate()", dispatch.MaxInlineOutputBytes)
