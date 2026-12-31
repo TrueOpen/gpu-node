@@ -293,6 +293,9 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 	if srv.cfg.MaxDailyBytesPerPublicIP != 2<<30 {
 		t.Fatalf("MaxDailyBytesPerPublicIP = %d, want 2GiB", srv.cfg.MaxDailyBytesPerPublicIP)
 	}
+	if srv.cfg.MaxUnauthControlConnsGlobal != 1024 {
+		t.Fatalf("MaxUnauthControlConnsGlobal = %d, want 1024", srv.cfg.MaxUnauthControlConnsGlobal)
+	}
 
 	// Invalid reserved builder IP fails closed.
 	if _, err := NewServer(ServerConfig{
@@ -343,6 +346,23 @@ func TestHardeningConfigDefaultsAndValidation(t *testing.T) {
 		MaxDailyBytesGlobalPublic: 1024,
 	}); err == nil {
 		t.Fatal("expected error when public global daily cap is positive while total global daily cap is disabled (-1)")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                  relayCert,
+		AuthMode:                    AuthModeToken,
+		Token:                       tok,
+		MaxControlConns:             100,
+		MaxUnauthControlConnsGlobal: 101,
+	}); err == nil {
+		t.Fatal("expected error when max_unauth_control_conns_global > max_control_conns")
+	}
+	if _, err := NewServer(ServerConfig{
+		ControlTLS:                  relayCert,
+		AuthMode:                    AuthModeToken,
+		Token:                       tok,
+		MaxUnauthControlConnsGlobal: -1,
+	}); err != nil {
+		t.Fatalf("expected disabled global unauth control cap to validate cleanly, got %v", err)
 	}
 }
 
@@ -2028,4 +2048,573 @@ func TestRotatedKeyEvictsKnownPubKeyEvenOnStaleAuthNonce(t *testing.T) {
 	if _, ok := srv.knownPubKeys.get(op); ok {
 		t.Fatal("stale knownPubKeys entry was not evicted when key rotated and client sent old AuthNonce")
 	}
+}
+
+func waitUnauthZero(t *testing.T, srv *Server, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		tot, byIP, noIP := srv.unauthCtlTotal, len(srv.unauthCtlByIP), len(srv.unauthCtlNoIP)
+		srv.mu.Unlock()
+		if tot == 0 && byIP == 0 && noIP == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	t.Fatalf("unauth control counters did not return to zero: total=%d byIP=%d noIP=%d", srv.unauthCtlTotal, len(srv.unauthCtlByIP), len(srv.unauthCtlNoIP))
+}
+
+func TestFairShareUnauthEvictionAllFourAttackMatrices(t *testing.T) {
+	cases := []struct {
+		name          string
+		regIPs        int
+		workersPerIP  int
+		connsPerRegIP int
+		unregIPs      int
+		expectEvict   bool
+	}{
+		{name: "no_attack", regIPs: 0, workersPerIP: 0, connsPerRegIP: 0, unregIPs: 0, expectEvict: false},
+		{name: "2_reg_ips_x_8_nodes", regIPs: 2, workersPerIP: 8, connsPerRegIP: 512, unregIPs: 0, expectEvict: true},
+		{name: "1_reg_ip_x_4_nodes_plus_48_unreg_ips", regIPs: 1, workersPerIP: 4, connsPerRegIP: 256, unregIPs: 48, expectEvict: true},
+		{name: "48_unreg_ips", regIPs: 0, workersPerIP: 0, connsPerRegIP: 0, unregIPs: 48, expectEvict: false},
+		{name: "100_unreg_ips", regIPs: 0, workersPerIP: 0, connsPerRegIP: 0, unregIPs: 100, expectEvict: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cert, pin := makeSelfSignedCert(t, "relay.example.com")
+			tok := "super-secret-relay-token-0123456789"
+			srv, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+				ControlTLS:           cert,
+				AuthMode:             AuthModeToken,
+				Token:                []byte(tok),
+				RelayDomain:          "relay.example.com",
+				ControlConnRatePerIP: -1, // isolate fair-share unauth eviction from runner-speed token-bucket timing
+				Logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			defer stop()
+
+			for i := 0; i < tc.regIPs; i++ {
+				for w := 0; w < tc.workersPerIP; w++ {
+					id := i*8 + w + 1
+					defer startPipeTokenWorker(t, ctl, pin, fmt.Sprintf("192.0.2.%d", i+1), fmt.Sprintf("trueopen1atk%d", id),
+						fmt.Sprintf("w-%016x.relay.example.com", id), tok, func(c net.Conn) { _ = c.Close() })()
+				}
+			}
+
+			honestSNI := "w-00000000000000aa.relay.example.com"
+			hello := buildFakeClientHello(honestSNI)
+			defer startPipeTokenWorker(t, ctl, pin, "192.0.2.99", "trueopen1honest", honestSNI, tok, func(c net.Conn) {
+				defer c.Close()
+				b := make([]byte, len(hello))
+				if _, err := io.ReadFull(c, b); err == nil {
+					_, _ = c.Write([]byte("PONG"))
+				}
+			})()
+
+			var held []net.Conn
+			closeHeld := func() {
+				for _, c := range held {
+					_ = c.Close()
+				}
+				held = nil
+			}
+			defer closeHeld()
+
+			for i := 0; i < tc.unregIPs; i++ {
+				for k := 0; k < 16; k++ {
+					if c, err := ctl.dialFrom(fmt.Sprintf("198.51.%d.%d", i/200, i%200+1), 20000+k); err == nil {
+						held = append(held, c)
+					}
+				}
+			}
+			for i := 0; i < tc.regIPs; i++ {
+				for k := 0; k < tc.connsPerRegIP; k++ {
+					if c, err := ctl.dialFrom(fmt.Sprintf("192.0.2.%d", i+1), 10000+k); err == nil {
+						held = append(held, c)
+					}
+				}
+			}
+			for len(ctl.ch) > 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if tc.expectEvict {
+				satDeadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(satDeadline) {
+					srv.mu.Lock()
+					tot := srv.unauthCtlTotal
+					srv.mu.Unlock()
+					if tot >= srv.cfg.MaxUnauthControlConnsGlobal {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			} else {
+				time.Sleep(50 * time.Millisecond)
+			}
+
+			for r := 0; r < 5; r++ {
+				p, err := pub.dialFrom("203.0.113.55", 30000+r)
+				if err != nil {
+					t.Fatalf("public dial %d: %v", r, err)
+				}
+				_ = p.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+				if _, err := p.Write(hello); err != nil {
+					p.Close()
+					t.Fatalf("public write %d: %v", r, err)
+				}
+				b := make([]byte, 4)
+				if _, err := io.ReadFull(p, b); err != nil {
+					p.Close()
+					t.Fatalf("honest worker delivery %d/5 failed under %s: %v", r+1, tc.name, err)
+				}
+				p.Close()
+				if string(b) != "PONG" {
+					t.Fatalf("delivery %d got %q, want PONG", r, b)
+				}
+			}
+
+			// A brand-new unregistered worker on a fresh IP must also register cleanly.
+			newSNI := "w-00000000000000bb.relay.example.com"
+			stopNew := startPipeTokenWorker(t, ctl, pin, "203.0.113.200", "trueopen1new", newSNI, tok, func(c net.Conn) {
+				_ = c.Close()
+			})
+			defer stopNew()
+
+			counts, _ := srv.rejections.drain()
+			if tc.expectEvict && counts["control_unauth_evicted"] == 0 {
+				t.Fatalf("expected control_unauth_evicted under %s, got %v", tc.name, counts)
+			}
+
+			closeHeld()
+			waitUnauthZero(t, srv, 3*time.Second)
+		})
+	}
+}
+
+func TestFairShareEvictionSustainedReconnectFloodOver10s(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping >10s sustained flood test in short mode")
+	}
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	srv, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                  cert,
+		AuthMode:                    AuthModeToken,
+		Token:                       []byte(tok),
+		RelayDomain:                 "relay.example.com",
+		MaxControlConns:             2048,
+		MaxUnauthControlConnsGlobal: 1024,
+		ControlConnRatePerIP:        -1, // stress eviction continuously without rate-limiter assist
+		Logger:                      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer stop()
+
+	// Seed 2 attacker NAT IPs x 8 registered workers each + 1 honest worker.
+	for i := 0; i < 2; i++ {
+		for w := 0; w < 8; w++ {
+			id := i*8 + w + 1
+			defer startPipeTokenWorker(t, ctl, pin, fmt.Sprintf("192.0.2.%d", i+1), fmt.Sprintf("trueopen1sustain%d", id),
+				fmt.Sprintf("w-%016x.relay.example.com", id), tok, func(c net.Conn) { _ = c.Close() })()
+		}
+	}
+	honestSNI := "w-00000000000000cc.relay.example.com"
+	hello := buildFakeClientHello(honestSNI)
+	defer startPipeTokenWorker(t, ctl, pin, "192.0.2.99", "trueopen1honestcc", honestSNI, tok, func(c net.Conn) {
+		defer c.Close()
+		b := make([]byte, len(hello))
+		if _, err := io.ReadFull(c, b); err == nil {
+			_, _ = c.Write([]byte("PONG"))
+		}
+	})()
+
+	// Sustained attacker goroutines: immediately re-dial whenever an idle conn is closed/evicted.
+	floodCtx, stopFlood := context.WithCancel(context.Background())
+	var floodWG sync.WaitGroup
+	var atkMu sync.Mutex
+	atkConns := map[net.Conn]struct{}{}
+	launchAttacker := func(ip string, port int) {
+		floodWG.Add(1)
+		go func() {
+			defer floodWG.Done()
+			buf := make([]byte, 1)
+			for floodCtx.Err() == nil {
+				c, err := ctl.dialFrom(ip, port)
+				if err != nil {
+					return
+				}
+				atkMu.Lock()
+				if floodCtx.Err() != nil {
+					atkMu.Unlock()
+					_ = c.Close()
+					return
+				}
+				atkConns[c] = struct{}{}
+				atkMu.Unlock()
+				// Block until evicted or timed out, then immediately reconnect.
+				_, _ = c.Read(buf)
+				atkMu.Lock()
+				delete(atkConns, c)
+				atkMu.Unlock()
+				_ = c.Close()
+			}
+		}()
+	}
+	// 2 registered attacker IPs x 300 slots + 40 unregistered IPs x 16 slots = 1240 active attacker loops (> 1024 cap).
+	for i := 0; i < 2; i++ {
+		ip := fmt.Sprintf("192.0.2.%d", i+1)
+		for k := 0; k < 300; k++ {
+			launchAttacker(ip, 10000+k)
+		}
+	}
+	for i := 0; i < 40; i++ {
+		ip := fmt.Sprintf("198.51.100.%d", i+1)
+		for k := 0; k < 16; k++ {
+			launchAttacker(ip, 20000+k)
+		}
+	}
+	defer func() {
+		stopFlood()
+		atkMu.Lock()
+		for c := range atkConns {
+			_ = c.Close()
+		}
+		atkMu.Unlock()
+		floodWG.Wait()
+	}()
+
+	// Wait until global unauth pool reaches full saturation.
+	satDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(satDeadline) {
+		srv.mu.Lock()
+		tot := srv.unauthCtlTotal
+		srv.mu.Unlock()
+		if tot >= 1024 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Probe continuously for > 10 seconds (11 probes spaced 1s apart).
+	start := time.Now()
+	for round := 0; round < 11; round++ {
+		p, err := pub.dialFrom("203.0.113.55", 31000+round)
+		if err != nil {
+			t.Fatalf("round %d public dial: %v", round, err)
+		}
+		_ = p.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := p.Write(hello); err != nil {
+			p.Close()
+			t.Fatalf("round %d public write: %v", round, err)
+		}
+		b := make([]byte, 4)
+		if _, err := io.ReadFull(p, b); err != nil {
+			p.Close()
+			t.Fatalf("round %d honest delivery failed during sustained >10s flood: %v", round, err)
+		}
+		p.Close()
+		if string(b) != "PONG" {
+			t.Fatalf("round %d got %q, want PONG", round, b)
+		}
+
+		// Every 3rd second, also verify a brand-new unregistered node can register cleanly.
+		if round%3 == 0 {
+			newSNI := fmt.Sprintf("w-%016x.relay.example.com", 0x9000+round)
+			stopNew := startPipeTokenWorker(t, ctl, pin, fmt.Sprintf("203.0.113.%d", 100+round),
+				fmt.Sprintf("trueopen1fresh%d", round), newSNI, tok, func(c net.Conn) { _ = c.Close() })
+			stopNew()
+		}
+		if round < 10 {
+			time.Sleep(1 * time.Second)
+		}
+	}
+	if elapsed := time.Since(start); elapsed < 10*time.Second {
+		t.Fatalf("sustained flood test ran only %v, want >= 10s", elapsed)
+	}
+
+	stopFlood()
+	atkMu.Lock()
+	for c := range atkConns {
+		_ = c.Close()
+	}
+	atkMu.Unlock()
+	floodWG.Wait()
+	waitUnauthZero(t, srv, 3*time.Second)
+}
+
+func TestFairShareEvictionEightHonestWorkersSharedIPNoSelfEviction(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	srv, pub, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                  cert,
+		AuthMode:                    AuthModeToken,
+		Token:                       []byte(tok),
+		RelayDomain:                 "relay.example.com",
+		MaxControlConns:             2048,
+		MaxUnauthControlConnsGlobal: 1024,
+		Logger:                      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer stop()
+
+	// 8 honest workers sharing ONE NAT IP (192.0.2.88), each serving multiple concurrent streams.
+	const sharedWorkers = 8
+	const streamsPerWorker = 3
+	snis := make([]string, sharedWorkers)
+	hellos := make([][]byte, sharedWorkers)
+	for i := 0; i < sharedWorkers; i++ {
+		sni := fmt.Sprintf("w-%016x.relay.example.com", 0x8800+i)
+		snis[i] = sni
+		hellos[i] = buildFakeClientHello(sni)
+		hLen := len(hellos[i])
+		defer startPipeTokenWorker(t, ctl, pin, "192.0.2.88", fmt.Sprintf("trueopen1nat8w%d", i), sni, tok, func(c net.Conn) {
+			defer c.Close()
+			b := make([]byte, hLen)
+			if _, err := io.ReadFull(c, b); err != nil {
+				return
+			}
+			_, _ = c.Write([]byte("OK8W"))
+		})()
+	}
+
+	// Fill the 1024 global unauth pool with attackers (1 registered IP x 4 workers + 64 unregistered IPs).
+	for w := 0; w < 4; w++ {
+		defer startPipeTokenWorker(t, ctl, pin, "192.0.2.1", fmt.Sprintf("trueopen1atk8_%d", w),
+			fmt.Sprintf("w-%016x.relay.example.com", 0x100+w), tok, func(c net.Conn) { _ = c.Close() })()
+	}
+	var held []net.Conn
+	closeHeld := func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+		held = nil
+	}
+	defer closeHeld()
+	for i := 0; i < 64; i++ {
+		for k := 0; k < 16; k++ {
+			if c, err := ctl.dialFrom(fmt.Sprintf("198.51.100.%d", i+1), 20000+k); err == nil {
+				held = append(held, c)
+			}
+		}
+	}
+	for k := 0; k < 256; k++ {
+		if c, err := ctl.dialFrom("192.0.2.1", 10000+k); err == nil {
+			held = append(held, c)
+		}
+	}
+	for len(ctl.ch) > 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	// Concurrently fire 8 x 3 = 24 streams across all 8 shared-IP workers simultaneously.
+	var wg sync.WaitGroup
+	var failed atomic.Int64
+	for w := 0; w < sharedWorkers; w++ {
+		for s := 0; s < streamsPerWorker; s++ {
+			wg.Add(1)
+			go func(wi, si int) {
+				defer wg.Done()
+				p, err := pub.dialFrom(fmt.Sprintf("203.0.113.%d", 10+wi), 35000+wi*10+si)
+				if err != nil {
+					failed.Add(1)
+					return
+				}
+				defer p.Close()
+				_ = p.SetDeadline(time.Now().Add(3 * time.Second))
+				if _, err := p.Write(hellos[wi]); err != nil {
+					failed.Add(1)
+					return
+				}
+				b := make([]byte, 4)
+				if _, err := io.ReadFull(p, b); err != nil || string(b) != "OK8W" {
+					failed.Add(1)
+				}
+			}(w, s)
+		}
+	}
+	wg.Wait()
+	if got := failed.Load(); got != 0 {
+		t.Fatalf("8 honest workers sharing 1 IP had %d/%d stream failures under flood (possible self-eviction)", got, sharedWorkers*streamsPerWorker)
+	}
+
+	closeHeld()
+	waitUnauthZero(t, srv, 3*time.Second)
+}
+
+func TestFairShareEvictionRelayRestartUnderOngoingAttack(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// Phase 1: relay #1 starts, honest worker registers, then relay #1 stops (simulating restart).
+	_, _, ctl1, stop1 := startPipeRelay(t, ServerConfig{
+		ControlTLS:  cert,
+		AuthMode:    AuthModeToken,
+		Token:       []byte(tok),
+		RelayDomain: "relay.example.com",
+		Logger:      quiet,
+	})
+	honestSNI := "w-00000000000000dd.relay.example.com"
+	hello := buildFakeClientHello(honestSNI)
+	stopW1 := startPipeTokenWorker(t, ctl1, pin, "192.0.2.77", "trueopen1restart", honestSNI, tok, func(c net.Conn) {
+		_ = c.Close()
+	})
+	stopW1()
+	stop1()
+
+	// Phase 2: fresh relay #2 starts with ZERO registered workers and is IMMEDIATELY flooded
+	// by 80 unregistered attacker IPs x 16 = 1280 connections filling all 1024 global unauth slots.
+	srv2, pub2, ctl2, stop2 := startPipeRelay(t, ServerConfig{
+		ControlTLS:  cert,
+		AuthMode:    AuthModeToken,
+		Token:       []byte(tok),
+		RelayDomain: "relay.example.com",
+		Logger:      quiet,
+	})
+	defer stop2()
+
+	var held []net.Conn
+	closeHeld := func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+		held = nil
+	}
+	defer closeHeld()
+	for i := 0; i < 80; i++ {
+		for k := 0; k < 16; k++ {
+			if c, err := ctl2.dialFrom(fmt.Sprintf("198.51.100.%d", i+1), 22000+k); err == nil {
+				held = append(held, c)
+			}
+		}
+	}
+	for len(ctl2.ch) > 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	// Honest worker (currently unregistered after restart, regWorkers=0) MUST evict a heavy attacker
+	// and re-register cleanly, then serve 5/5 data requests!
+	stopW2 := startPipeTokenWorker(t, ctl2, pin, "192.0.2.77", "trueopen1restart", honestSNI, tok, func(c net.Conn) {
+		defer c.Close()
+		b := make([]byte, len(hello))
+		if _, err := io.ReadFull(c, b); err == nil {
+			_, _ = c.Write([]byte("BACK"))
+		}
+	})
+	defer stopW2()
+
+	for r := 0; r < 5; r++ {
+		p, err := pub2.dialFrom("203.0.113.55", 36000+r)
+		if err != nil {
+			t.Fatalf("post-restart public dial %d: %v", r, err)
+		}
+		_ = p.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+		if _, err := p.Write(hello); err != nil {
+			p.Close()
+			t.Fatalf("post-restart write %d: %v", r, err)
+		}
+		b := make([]byte, 4)
+		if _, err := io.ReadFull(p, b); err != nil || string(b) != "BACK" {
+			p.Close()
+			t.Fatalf("post-restart delivery %d/5 failed: resp=%q err=%v", r+1, b, err)
+		}
+		p.Close()
+	}
+
+	closeHeld()
+	waitUnauthZero(t, srv2, 3*time.Second)
+}
+
+func TestFairShareEvictionSelfHeaviestRejectedAndExactZeroAccounting(t *testing.T) {
+	cert, pin := makeSelfSignedCert(t, "relay.example.com")
+	tok := "super-secret-relay-token-0123456789"
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv, _, ctl, stop := startPipeRelay(t, ServerConfig{
+		ControlTLS:                  cert,
+		AuthMode:                    AuthModeToken,
+		Token:                       []byte(tok),
+		RelayDomain:                 "relay.example.com",
+		MaxControlConns:             32,
+		MaxUnauthControlConnsPerIP:  16,
+		MaxUnauthControlConnsGlobal: 8,
+		ControlConnRatePerIP:        -1,
+		Logger:                      quiet,
+	})
+	defer stop()
+
+	// Honest IP holds 1 idle unauth conn; heavy IP holds 7 idle unauth conns (total=8=cap).
+	honestConn, err := ctl.dialFrom("192.0.2.90", 40001)
+	if err != nil {
+		t.Fatalf("honest dial: %v", err)
+	}
+	var heavy []net.Conn
+	for i := 0; i < 7; i++ {
+		c, err := ctl.dialFrom("198.51.100.1", 40100+i)
+		if err != nil {
+			t.Fatalf("heavy dial %d: %v", i, err)
+		}
+		heavy = append(heavy, c)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		tot := srv.unauthCtlTotal
+		srv.mu.Unlock()
+		if tot == 8 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// An 8th connection from the ALREADY heaviest IP (198.51.100.1) MUST be rejected
+	// with control_unauth_global_cap and MUST NOT evict honest IP's single connection!
+	extra, err := ctl.dialFrom("198.51.100.1", 40200)
+	if err == nil {
+		_ = extra.SetDeadline(time.Now().Add(500 * time.Millisecond))
+		if herr := tls.Client(extra, pinnedControlTLS(pin)).Handshake(); herr == nil {
+			extra.Close()
+			t.Fatal("expected heaviest IP to be rejected instead of evicting lighter honest IP")
+		}
+		extra.Close()
+	}
+	counts, _ := srv.rejections.drain()
+	if counts["control_unauth_global_cap"] == 0 {
+		t.Fatalf("expected control_unauth_global_cap rejection, got %v", counts)
+	}
+	if counts["control_unauth_evicted"] != 0 {
+		t.Fatalf("heaviest IP must not trigger eviction, got %v", counts)
+	}
+
+	// Honest IP's connection must still be intact and able to complete TLS handshake!
+	_ = honestConn.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := tls.Client(honestConn, pinnedControlTLS(pin)).Handshake(); err != nil {
+		t.Fatalf("honest IP connection was unexpectedly closed: %v", err)
+	}
+
+	// Now a fresh lighter IP (0 conns) arrives: it MUST evict and immediately close
+	// the oldest connection (heavy[0]) from the heaviest IP (198.51.100.1).
+	fresh, err := ctl.dialFrom("192.0.2.91", 40300)
+	if err != nil {
+		t.Fatalf("fresh dial: %v", err)
+	}
+	defer fresh.Close()
+	_ = heavy[0].SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	var one [1]byte
+	if _, rerr := heavy[0].Read(one[:]); rerr == nil {
+		t.Fatal("expected evicted oldest connection heavy[0] to be closed immediately")
+	} else if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
+		t.Fatalf("evicted oldest connection heavy[0] timed out instead of being closed immediately: %v", rerr)
+	}
+	_ = fresh.Close()
+
+	// Tear down and verify exact zero accounting (including evicted + normal closes).
+	_ = honestConn.Close()
+	for _, c := range heavy {
+		_ = c.Close()
+	}
+	waitUnauthZero(t, srv, 2*time.Second)
 }

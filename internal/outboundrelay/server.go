@@ -86,10 +86,16 @@ type ServerConfig struct {
 	// Control (:18465) pre-handshake DoS controls. Applied ONLY while
 	// unauthenticated and scaled by the number of already-registered workers on
 	// the same source IP so multi-worker NAT bursts are never throttled.
+	// MaxUnauthControlConnsGlobal caps total concurrent unauthenticated control
+	// connections across all IPs; when full, the server evicts the oldest
+	// unauthenticated connection from the source IP with the highest
+	// unauth_count / max(1, registered_workers) share so floods cannot starve
+	// honest worker claims, new registrations, or post-restart reconnects.
 	// Negative disables.
-	MaxUnauthControlConnsPerIP int
-	ControlConnRatePerIP       float64
-	ControlConnBurstPerIP      int
+	MaxUnauthControlConnsPerIP  int
+	MaxUnauthControlConnsGlobal int
+	ControlConnRatePerIP        float64
+	ControlConnBurstPerIP       int
 
 	// Service-key ABCI LookupKey protections. Negative disables.
 	LookupRatePerIP             float64
@@ -172,6 +178,13 @@ func (c ServerConfig) withDefaults() ServerConfig {
 	}
 	if c.MaxUnauthControlConnsPerIP == 0 {
 		c.MaxUnauthControlConnsPerIP = defaultMaxUnauthControlPerIP
+	}
+	if c.MaxUnauthControlConnsGlobal == 0 {
+		if c.MaxControlConns < 4 {
+			c.MaxUnauthControlConnsGlobal = c.MaxControlConns
+		} else {
+			c.MaxUnauthControlConnsGlobal = min(defaultMaxUnauthControlGlobal, c.MaxControlConns/2)
+		}
 	}
 	if c.ControlConnRatePerIP == 0 {
 		c.ControlConnRatePerIP = defaultControlConnRatePerIP
@@ -314,6 +327,10 @@ func (c ServerConfig) Validate() error {
 		return fmt.Errorf("max_daily_bytes_global_public (%d) must be less than max_daily_bytes_global (%d)",
 			c.MaxDailyBytesGlobalPublic, c.MaxDailyBytesGlobal)
 	}
+	if c.MaxUnauthControlConnsGlobal > 0 && c.MaxUnauthControlConnsGlobal > c.MaxControlConns {
+		return fmt.Errorf("max_unauth_control_conns_global (%d) must not exceed max_control_conns (%d)",
+			c.MaxUnauthControlConnsGlobal, c.MaxControlConns)
+	}
 	return nil
 }
 
@@ -398,6 +415,15 @@ type ipWorkerKey struct {
 	sniHost string
 }
 
+type unauthControlEntry struct {
+	seq     uint64
+	ipKey   netip.Addr
+	hasIP   bool
+	conn    net.Conn
+	cancel  context.CancelFunc
+	removed bool // guarded by Server.mu
+}
+
 // Server is the stateless L4 TLS-SNI passthrough relay. It never terminates the
 // outer verifier/builder <-> worker TLS session.
 type Server struct {
@@ -432,7 +458,10 @@ type Server struct {
 	pubConnsByIP              map[netip.Addr]int
 	pubPreHandshakeByIP       map[netip.Addr]int
 	pubIPWorkerConns          map[ipWorkerKey]int
-	unauthCtlByIP             map[netip.Addr]int
+	unauthCtlByIP             map[netip.Addr][]*unauthControlEntry
+	unauthCtlNoIP             []*unauthControlEntry
+	unauthCtlTotal            int
+	unauthCtlSeq              uint64
 
 	pubAddrMu sync.Mutex
 	pubAddr   string
@@ -521,7 +550,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		pubConnsByIP:              map[netip.Addr]int{},
 		pubPreHandshakeByIP:       map[netip.Addr]int{},
 		pubIPWorkerConns:          map[ipWorkerKey]int{},
-		unauthCtlByIP:             map[netip.Addr]int{},
+		unauthCtlByIP:             map[netip.Addr][]*unauthControlEntry{},
 	}, nil
 }
 
@@ -709,7 +738,8 @@ func (s *Server) ServeListeners(ctx context.Context, pubLn, ctlLn net.Listener) 
 		"max_daily_bytes_per_worker_public", s.cfg.MaxDailyBytesPerWorkerPublic,
 		"max_daily_bytes_global", s.cfg.MaxDailyBytesGlobal,
 		"max_daily_bytes_global_public", s.cfg.MaxDailyBytesGlobalPublic,
-		"max_daily_bytes_per_public_ip", s.cfg.MaxDailyBytesPerPublicIP)
+		"max_daily_bytes_per_public_ip", s.cfg.MaxDailyBytesPerPublicIP,
+		"max_unauth_control_conns_global", s.cfg.MaxUnauthControlConnsGlobal)
 
 	if len(s.reservedIPs) == 0 {
 		s.cfg.Logger.Warn("outbound relay started without reserved_builder_ips; public traffic is not isolated from Builders")
@@ -843,60 +873,237 @@ func (s *Server) acceptControlLoop(ctx context.Context, ln net.Listener) {
 			}
 		}
 
-		if hasIP && s.cfg.MaxUnauthControlConnsPerIP > 0 {
-			unauthCap := s.cfg.MaxUnauthControlConnsPerIP
-			if regWorkers > 0 {
-				scaled := regWorkers * s.cfg.MaxConnsPerWorker
-				if scaled > maxScaledUnauth {
-					scaled = maxScaledUnauth
-				}
-				if scaled > unauthCap {
-					unauthCap = scaled
-				}
+		connCtx, connCancel := context.WithCancel(ctx)
+		var entry *unauthControlEntry
+		var evicted *unauthControlEntry
+		if s.cfg.MaxUnauthControlConnsPerIP > 0 || s.cfg.MaxUnauthControlConnsGlobal > 0 {
+			entry = &unauthControlEntry{
+				ipKey:  ipKey,
+				hasIP:  hasIP,
+				conn:   c,
+				cancel: connCancel,
 			}
-			s.mu.Lock()
-			if s.unauthCtlByIP[ipKey] >= unauthCap {
-				s.mu.Unlock()
-				s.rejections.inc("control_unauth_ip_cap")
+			var rejReason string
+			evicted, rejReason = s.acquireUnauthControl(entry, maxScaledUnauth)
+			if rejReason != "" {
+				connCancel()
+				s.rejections.inc(rejReason)
 				_ = c.Close()
 				continue
 			}
-			s.unauthCtlByIP[ipKey]++
-			s.mu.Unlock()
 		}
+		if evicted != nil {
+			s.rejections.inc("control_unauth_evicted")
+			evicted.cancel()
+			forceCloseConn(evicted.conn)
+		}
+		semAcquired := false
 		select {
 		case s.ctlSem <- struct{}{}:
+			semAcquired = true
 		default:
-			if hasIP && s.cfg.MaxUnauthControlConnsPerIP > 0 {
-				s.releaseUnauthControl(ipKey)
+			if evicted != nil {
+				timer := time.NewTimer(50 * time.Millisecond)
+				select {
+				case s.ctlSem <- struct{}{}:
+					semAcquired = true
+				case <-timer.C:
+				case <-ctx.Done():
+				}
+				timer.Stop()
 			}
+		}
+		if !semAcquired {
+			s.releaseUnauthControl(entry)
+			connCancel()
 			s.rejections.inc("control_global_cap")
 			_ = c.Close()
 			continue
 		}
-		go func(conn net.Conn, ipB netip.Addr, ipValid bool) {
+		go func(conn net.Conn, cCtx context.Context, cCancel context.CancelFunc, ipB netip.Addr, ent *unauthControlEntry) {
 			releaseUnauth := sync.OnceFunc(func() {
-				if ipValid && s.cfg.MaxUnauthControlConnsPerIP > 0 {
-					s.releaseUnauthControl(ipB)
-				}
+				s.releaseUnauthControl(ent)
 			})
 			defer func() {
 				releaseUnauth()
+				cCancel()
 				<-s.ctlSem
 			}()
-			s.handleControlOrClaim(ctx, conn, ipB, releaseUnauth)
-		}(c, ipKey, hasIP)
+			s.handleControlOrClaim(cCtx, conn, ipB, releaseUnauth)
+		}(c, connCtx, connCancel, ipKey, entry)
 	}
 }
 
-func (s *Server) releaseUnauthControl(ipKey netip.Addr) {
-	s.mu.Lock()
-	if cur := s.unauthCtlByIP[ipKey]; cur <= 1 {
-		delete(s.unauthCtlByIP, ipKey)
-	} else {
-		s.unauthCtlByIP[ipKey] = cur - 1
+func (s *Server) acquireUnauthControl(entry *unauthControlEntry, maxScaledUnauth int) (evicted *unauthControlEntry, rejectReason string) {
+	checkPerIP := entry.hasIP && s.cfg.MaxUnauthControlConnsPerIP > 0
+	checkGlobal := s.cfg.MaxUnauthControlConnsGlobal > 0
+	if !checkPerIP && !checkGlobal {
+		return nil, ""
 	}
-	s.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	regWorkers := 0
+	if entry.hasIP {
+		regWorkers = s.registeredWorkersByIP[entry.ipKey]
+	}
+	var curList []*unauthControlEntry
+	if entry.hasIP {
+		curList = s.unauthCtlByIP[entry.ipKey]
+	} else {
+		curList = s.unauthCtlNoIP
+	}
+	inCount := len(curList)
+	if checkPerIP {
+		unauthCap := s.cfg.MaxUnauthControlConnsPerIP
+		if regWorkers > 0 {
+			scaled := regWorkers * s.cfg.MaxConnsPerWorker
+			if scaled > maxScaledUnauth {
+				scaled = maxScaledUnauth
+			}
+			if scaled > unauthCap {
+				unauthCap = scaled
+			}
+		}
+		if inCount >= unauthCap {
+			return nil, "control_unauth_ip_cap"
+		}
+	}
+	if checkGlobal && s.unauthCtlTotal >= s.cfg.MaxUnauthControlConnsGlobal {
+		// Weighted fair-share eviction: find the bucket with the highest
+		// unauth_count / max(1, registered_workers) ratio (breaking ties by
+		// oldest arrival seq). Evict its oldest unauthenticated connection iff
+		// that victim is a different bucket with a strictly higher share than
+		// the incoming IP's current share.
+		inWeight := uint64(max(1, regWorkers))
+		var (
+			foundVictim bool
+			victimHasIP bool
+			victimIP    netip.Addr
+			victimCount uint64
+			victimW     uint64
+			victimSeq   uint64
+		)
+		consider := func(hasIP bool, ip netip.Addr, list []*unauthControlEntry) {
+			if len(list) == 0 {
+				return
+			}
+			cnt := uint64(len(list))
+			w := uint64(1)
+			if hasIP {
+				if rw := s.registeredWorkersByIP[ip]; rw > 1 {
+					w = uint64(rw)
+				}
+			}
+			oldestSeq := list[0].seq
+			if !foundVictim {
+				foundVictim = true
+				victimHasIP = hasIP
+				victimIP = ip
+				victimCount = cnt
+				victimW = w
+				victimSeq = oldestSeq
+				return
+			}
+			lhs := cnt * victimW
+			rhs := victimCount * w
+			if lhs > rhs || (lhs == rhs && oldestSeq < victimSeq) {
+				victimHasIP = hasIP
+				victimIP = ip
+				victimCount = cnt
+				victimW = w
+				victimSeq = oldestSeq
+			}
+		}
+		for ip, list := range s.unauthCtlByIP {
+			consider(true, ip, list)
+		}
+		if len(s.unauthCtlNoIP) > 0 {
+			consider(false, netip.Addr{}, s.unauthCtlNoIP)
+		}
+		sameBucket := foundVictim && (victimHasIP == entry.hasIP) && (!victimHasIP || victimIP == entry.ipKey)
+		// Reject if no victim exists, if the incoming IP is itself the heaviest
+		// occupant, or if the heaviest victim does not strictly exceed the
+		// incoming IP's current weighted share.
+		if !foundVictim || sameBucket || victimCount*inWeight <= uint64(inCount)*victimW {
+			return nil, "control_unauth_global_cap"
+		}
+		if victimHasIP {
+			vlist := s.unauthCtlByIP[victimIP]
+			evicted = vlist[0]
+			vlist[0] = nil
+			if len(vlist) == 1 {
+				delete(s.unauthCtlByIP, victimIP)
+			} else {
+				s.unauthCtlByIP[victimIP] = vlist[1:]
+			}
+		} else {
+			evicted = s.unauthCtlNoIP[0]
+			s.unauthCtlNoIP[0] = nil
+			if len(s.unauthCtlNoIP) == 1 {
+				s.unauthCtlNoIP = nil
+			} else {
+				s.unauthCtlNoIP = s.unauthCtlNoIP[1:]
+			}
+		}
+		evicted.removed = true
+		if s.unauthCtlTotal > 0 {
+			s.unauthCtlTotal--
+		}
+	}
+
+	s.unauthCtlSeq++
+	entry.seq = s.unauthCtlSeq
+	if entry.hasIP {
+		s.unauthCtlByIP[entry.ipKey] = append(s.unauthCtlByIP[entry.ipKey], entry)
+	} else {
+		s.unauthCtlNoIP = append(s.unauthCtlNoIP, entry)
+	}
+	s.unauthCtlTotal++
+	return evicted, ""
+}
+
+func (s *Server) releaseUnauthControl(entry *unauthControlEntry) {
+	if entry == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry.removed {
+		return
+	}
+	entry.removed = true
+	if entry.hasIP {
+		list := s.unauthCtlByIP[entry.ipKey]
+		for i, cur := range list {
+			if cur == entry {
+				if len(list) == 1 {
+					delete(s.unauthCtlByIP, entry.ipKey)
+				} else {
+					copy(list[i:], list[i+1:])
+					list[len(list)-1] = nil
+					s.unauthCtlByIP[entry.ipKey] = list[:len(list)-1]
+				}
+				break
+			}
+		}
+	} else {
+		for i, cur := range s.unauthCtlNoIP {
+			if cur == entry {
+				if len(s.unauthCtlNoIP) == 1 {
+					s.unauthCtlNoIP = nil
+				} else {
+					copy(s.unauthCtlNoIP[i:], s.unauthCtlNoIP[i+1:])
+					s.unauthCtlNoIP[len(s.unauthCtlNoIP)-1] = nil
+					s.unauthCtlNoIP = s.unauthCtlNoIP[:len(s.unauthCtlNoIP)-1]
+				}
+				break
+			}
+		}
+	}
+	if s.unauthCtlTotal > 0 {
+		s.unauthCtlTotal--
+	}
 }
 
 func (s *Server) handleControlOrClaim(ctx context.Context, c net.Conn, ipBucket netip.Addr, releaseUnauth func()) {
