@@ -2088,11 +2088,12 @@ func TestFairShareUnauthEvictionAllFourAttackMatrices(t *testing.T) {
 			cert, pin := makeSelfSignedCert(t, "relay.example.com")
 			tok := "super-secret-relay-token-0123456789"
 			srv, pub, ctl, stop := startPipeRelay(t, ServerConfig{
-				ControlTLS:  cert,
-				AuthMode:    AuthModeToken,
-				Token:       []byte(tok),
-				RelayDomain: "relay.example.com",
-				Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+				ControlTLS:           cert,
+				AuthMode:             AuthModeToken,
+				Token:                []byte(tok),
+				RelayDomain:          "relay.example.com",
+				ControlConnRatePerIP: -1, // isolate fair-share unauth eviction from runner-speed token-bucket timing
+				Logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
 			})
 			defer stop()
 
@@ -2140,7 +2141,20 @@ func TestFairShareUnauthEvictionAllFourAttackMatrices(t *testing.T) {
 			for len(ctl.ch) > 0 {
 				time.Sleep(5 * time.Millisecond)
 			}
-			time.Sleep(100 * time.Millisecond)
+			if tc.expectEvict {
+				satDeadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(satDeadline) {
+					srv.mu.Lock()
+					tot := srv.unauthCtlTotal
+					srv.mu.Unlock()
+					if tot >= srv.cfg.MaxUnauthControlConnsGlobal {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			} else {
+				time.Sleep(50 * time.Millisecond)
+			}
 
 			for r := 0; r < 5; r++ {
 				p, err := pub.dialFrom("203.0.113.55", 30000+r)
