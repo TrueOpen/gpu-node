@@ -476,6 +476,13 @@ const (
 	// UNSTAKED_INFLIGHT_FULL means a winner with no bond is already at the
 	// in-flight duty cap and cannot take another duty.
 	DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL DispatchWinnerIneligibleReasonV1 = 5
+	// PAUSED means the chain has stopped new orders for the winner, for example because
+	// its audit material was late. The ticket carries no compensation. It is not a fault
+	// and not a performance count.
+	DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED DispatchWinnerIneligibleReasonV1 = 6
+	// FREEZE_LIMIT means the winner had freeze_inflight_cap open orders of a freeze or a
+	// review. No fault of anybody.
+	DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT DispatchWinnerIneligibleReasonV1 = 7
 )
 
 // Enum value maps for DispatchWinnerIneligibleReasonV1.
@@ -487,6 +494,8 @@ var (
 		3: "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING",
 		4: "DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED",
 		5: "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL",
+		6: "DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED",
+		7: "DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT",
 	}
 	DispatchWinnerIneligibleReasonV1_value = map[string]int32{
 		"DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED":            0,
@@ -495,6 +504,8 @@ var (
 		"DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING":              3,
 		"DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED":             4,
 		"DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL": 5,
+		"DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED":                 6,
+		"DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT":           7,
 	}
 )
 
@@ -636,6 +647,10 @@ const (
 	// the last worker_claim_window_blocks. The claim may be sent again later within
 	// its claim window.
 	DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT DispatchRejectCodeV1 = 48
+	// The winner has freeze_inflight_cap open orders that were dispatched during a freeze
+	// or a review of it. No fault of anybody: the ticket carries no compensation, and the
+	// order can be dispatched again.
+	DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT DispatchRejectCodeV1 = 49
 )
 
 // Enum value maps for DispatchRejectCodeV1.
@@ -688,6 +703,7 @@ var (
 		46: "DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED",
 		47: "DISPATCH_REJECT_CODE_V1_GATEWAY_STOPPED",
 		48: "DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT",
+		49: "DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT",
 	}
 	DispatchRejectCodeV1_value = map[string]int32{
 		"DISPATCH_REJECT_CODE_V1_UNSPECIFIED":                         0,
@@ -737,6 +753,7 @@ var (
 		"DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED":          46,
 		"DISPATCH_REJECT_CODE_V1_GATEWAY_STOPPED":                     47,
 		"DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT":            48,
+		"DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT":                 49,
 	}
 )
 
@@ -2770,14 +2787,16 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"1DISPATCH_COMPENSATION_CLAIM_STATUS_V1_UNSPECIFIED\x10\x00\x12:\n" +
 	"6DISPATCH_COMPENSATION_CLAIM_STATUS_V1_PENDING_REBUTTAL\x10\x01\x12.\n" +
 	"*DISPATCH_COMPENSATION_CLAIM_STATUS_V1_PAID\x10\x02\x123\n" +
-	"/DISPATCH_COMPENSATION_CLAIM_STATUS_V1_DISMISSED\x10\x03*\xff\x02\n" +
+	"/DISPATCH_COMPENSATION_CLAIM_STATUS_V1_DISMISSED\x10\x03*\xe7\x03\n" +
 	" DispatchWinnerIneligibleReasonV1\x124\n" +
 	"0DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED\x10\x00\x12:\n" +
 	"6DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT\x10\x01\x12?\n" +
 	";DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT\x10\x02\x122\n" +
 	".DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING\x10\x03\x123\n" +
 	"/DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED\x10\x04\x12?\n" +
-	";DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL\x10\x05*\xb6\x13\n" +
+	";DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL\x10\x05\x12/\n" +
+	"+DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED\x10\x06\x125\n" +
+	"1DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT\x10\a*\xe7\x13\n" +
 	"\x14DispatchRejectCodeV1\x12'\n" +
 	"#DISPATCH_REJECT_CODE_V1_UNSPECIFIED\x10\x00\x12-\n" +
 	")DISPATCH_REJECT_CODE_V1_BUILDER_NOT_BOUND\x10\x01\x123\n" +
@@ -2826,7 +2845,8 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"-DISPATCH_REJECT_CODE_V1_ENV_CLASS_NOT_ALLOWED\x10-\x126\n" +
 	"2DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED\x10.\x12+\n" +
 	"'DISPATCH_REJECT_CODE_V1_GATEWAY_STOPPED\x10/\x124\n" +
-	"0DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT\x100\"\x04\b%\x10%*4DISPATCH_REJECT_CODE_V1_SERVICE_KEY_ROTATION_PENDINGB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"0DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT\x100\x12/\n" +
+	"+DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT\x101\"\x04\b%\x10%*4DISPATCH_REJECT_CODE_V1_SERVICE_KEY_ROTATION_PENDINGB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_dispatch_proto_rawDescOnce sync.Once

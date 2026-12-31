@@ -20,16 +20,17 @@ import (
 // descriptorSHA256 pins the exact bytes the bindings were generated from.
 //
 // It is `buf build` (buf v1.71.0, the version wire's contract workflow pins)
-// of TrueOpen/wire release/v0.7-usdc at 0e00282a9ee0, the commit
+// of TrueOpen/wire release/v0.7-usdc at f194603efdad, the commit
 // go.mod pins. It is not a release tag; see proto/CHAIN_BINDINGS.md.
 //
 // Predecessors built with the same toolchain, which is how a digest change can
-// be told from a builder change: pin/recheck a6ccffc09026 built to
+// be told from a builder change: 0e00282a9ee0 built to
+// 775ded1c5b0f49567ebf34bc07537cc704332d9461cdb5b0517f347ecf104b4c, pin/recheck a6ccffc09026 built to
 // 1df12e3b97b7c2001c7fff5f8a03790519607bf5f524aa5783a7ad29963b7a72, feat/v1-PC-verifier d1216e4 built to
 // a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c, and the
 // v0.6.3 release 603bb7e86042 to
 // 5b46a8a041992811e6cf2be799d41bddf12856c03f268382bc72b14dddab18be.
-const descriptorSHA256 = "775ded1c5b0f49567ebf34bc07537cc704332d9461cdb5b0517f347ecf104b4c"
+const descriptorSHA256 = "e39a00815d0053c8ce08517671a34c03bf73bbc3738a355913fa847ef9d691cb"
 
 // nexusFiles are the nexus/v1 contracts Cortex is a client of: the ingress
 // (connect-go) and the audit material plane (C4, connect-go). Their imports

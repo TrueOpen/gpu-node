@@ -270,8 +270,26 @@ type WorkerBatchState struct {
 	// Rechecks that still pick orders of this batch; while non-zero the batch is
 	// not paid.
 	RecheckSelectingCount uint32 `protobuf:"varint,22,opt,name=recheck_selecting_count,json=recheckSelectingCount,proto3" json:"recheck_selecting_count,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Fields 23-30 are written only under freeze_rule 1 (v1_freeze.proto). What is paid
+	// apart from the batch, what a review case holds, what was refunded other than by a
+	// recheck, and what was paid apart from the batch.
+	LateDueAmount       *v1.Amount `protobuf:"bytes,23,opt,name=late_due_amount,json=lateDueAmount,proto3" json:"late_due_amount,omitempty"`
+	ReviewHeldAmount    *v1.Amount `protobuf:"bytes,24,opt,name=review_held_amount,json=reviewHeldAmount,proto3" json:"review_held_amount,omitempty"`
+	OtherRefundedAmount *v1.Amount `protobuf:"bytes,25,opt,name=other_refunded_amount,json=otherRefundedAmount,proto3" json:"other_refunded_amount,omitempty"`
+	DirectPaidAmount    *v1.Amount `protobuf:"bytes,26,opt,name=direct_paid_amount,json=directPaidAmount,proto3" json:"direct_paid_amount,omitempty"`
+	// worker_net of all settled members. worker_due (paid_amount once paid), the four
+	// amounts above, recheck_held_amount, recheck_refunded_amount and forfeited_amount
+	// add up to it.
+	MemberNetTotal *v1.Amount `protobuf:"bytes,27,opt,name=member_net_total,json=memberNetTotal,proto3" json:"member_net_total,omitempty"`
+	// The last freeze that sorted its orders at its limit, or zero. A later freeze sorts
+	// them again: more orders can have been settled since.
+	SortedFreezeId uint64 `protobuf:"varint,28,opt,name=sorted_freeze_id,json=sortedFreezeId,proto3" json:"sorted_freeze_id,omitempty"`
+	// The freeze clock when the batch was created.
+	Created *FreezeClockReadingV1 `protobuf:"bytes,29,opt,name=created,proto3" json:"created,omitempty"`
+	// batch_publication_window_blocks when the batch was created.
+	PublicationWindowBlocks uint64 `protobuf:"varint,30,opt,name=publication_window_blocks,json=publicationWindowBlocks,proto3" json:"publication_window_blocks,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *WorkerBatchState) Reset() {
@@ -451,6 +469,62 @@ func (x *WorkerBatchState) GetRecheckSelectingCount() uint32 {
 	return 0
 }
 
+func (x *WorkerBatchState) GetLateDueAmount() *v1.Amount {
+	if x != nil {
+		return x.LateDueAmount
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetReviewHeldAmount() *v1.Amount {
+	if x != nil {
+		return x.ReviewHeldAmount
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetOtherRefundedAmount() *v1.Amount {
+	if x != nil {
+		return x.OtherRefundedAmount
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetDirectPaidAmount() *v1.Amount {
+	if x != nil {
+		return x.DirectPaidAmount
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetMemberNetTotal() *v1.Amount {
+	if x != nil {
+		return x.MemberNetTotal
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetSortedFreezeId() uint64 {
+	if x != nil {
+		return x.SortedFreezeId
+	}
+	return 0
+}
+
+func (x *WorkerBatchState) GetCreated() *FreezeClockReadingV1 {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
+func (x *WorkerBatchState) GetPublicationWindowBlocks() uint64 {
+	if x != nil {
+		return x.PublicationWindowBlocks
+	}
+	return 0
+}
+
 // WorkerBatchTaskState records that one task belongs to one Worker batch and
 // what it contributes (key (operator_address, period, task_id)).
 type WorkerBatchTaskState struct {
@@ -461,7 +535,14 @@ type WorkerBatchTaskState struct {
 	// Whether the task has a final verdict.
 	Final bool `protobuf:"varint,4,opt,name=final,proto3" json:"final,omitempty"`
 	// The Worker net credited for the task once final PASS.
-	WorkerNet     *v1.Amount `protobuf:"bytes,5,opt,name=worker_net,json=workerNet,proto3" json:"worker_net,omitempty"`
+	WorkerNet *v1.Amount `protobuf:"bytes,5,opt,name=worker_net,json=workerNet,proto3" json:"worker_net,omitempty"`
+	// Written only under freeze_rule 1 (v1_freeze.proto). An order that a review case
+	// took before it was settled has left the batch: it stays OPEN_IN_REVIEW here, with
+	// worker_net zero, and no sum of the batch counts it. What became of it is in its
+	// SettlementReviewOrderState and HeldOrderPayState.
+	PayStatus OrderPayStatusV1 `protobuf:"varint,6,opt,name=pay_status,json=payStatus,proto3,enum=task.v1.OrderPayStatusV1" json:"pay_status,omitempty"`
+	// A review decided that it is paid. It is not reviewed again.
+	ReviewPaid    bool `protobuf:"varint,7,opt,name=review_paid,json=reviewPaid,proto3" json:"review_paid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -529,6 +610,20 @@ func (x *WorkerBatchTaskState) GetWorkerNet() *v1.Amount {
 		return x.WorkerNet
 	}
 	return nil
+}
+
+func (x *WorkerBatchTaskState) GetPayStatus() OrderPayStatusV1 {
+	if x != nil {
+		return x.PayStatus
+	}
+	return OrderPayStatusV1_ORDER_PAY_STATUS_V1_UNSPECIFIED
+}
+
+func (x *WorkerBatchTaskState) GetReviewPaid() bool {
+	if x != nil {
+		return x.ReviewPaid
+	}
+	return false
 }
 
 // WorkerTimeoutLedgerState records the settlement periods in which a Worker
@@ -3047,7 +3142,7 @@ var File_task_v1_anchor_panel_proto protoreflect.FileDescriptor
 
 const file_task_v1_anchor_panel_proto_rawDesc = "" +
 	"\n" +
-	"\x1atask/v1/anchor_panel.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x17cosmos/msg/v1/msg.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x14task/v1/anchor.proto\"\xa1\x03\n" +
+	"\x1atask/v1/anchor_panel.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x17cosmos/msg/v1/msg.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x14task/v1/anchor.proto\x1a\x17task/v1/v1_freeze.proto\"\xa1\x03\n" +
 	"\x17AnchorPanelAssignmentV1\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12\x1f\n" +
 	"\vpanel_round\x18\x02 \x01(\rR\n" +
@@ -3058,7 +3153,7 @@ const file_task_v1_anchor_panel_proto_rawDesc = "" +
 	"\x05audit\x18\x06 \x01(\v2\x19.task.v1.AnchorAuditStateB\x04\xc8\xde\x1f\x00R\x05audit\x12\x1f\n" +
 	"\bmodel_id\x18\a \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12'\n" +
 	"\x0fprofile_version\x18\b \x01(\rR\x0eprofileVersion\x121\n" +
-	"\x11registration_hash\x18\t \x01(\fB\x04\xc8\xf3\x18\x02R\x10registrationHash\"\xb3\b\n" +
+	"\x11registration_hash\x18\t \x01(\fB\x04\xc8\xf3\x18\x02R\x10registrationHash\"\x93\f\n" +
 	"\x10WorkerBatchState\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1d\n" +
@@ -3084,14 +3179,26 @@ const file_task_v1_anchor_panel_proto_rawDesc = "" +
 	"\x13recheck_held_amount\x18\x13 \x01(\v2\x11.shared.v1.AmountR\x11recheckHeldAmount\x12,\n" +
 	"\x12recheck_held_count\x18\x14 \x01(\rR\x10recheckHeldCount\x12I\n" +
 	"\x17recheck_refunded_amount\x18\x15 \x01(\v2\x11.shared.v1.AmountR\x15recheckRefundedAmount\x126\n" +
-	"\x17recheck_selecting_count\x18\x16 \x01(\rR\x15recheckSelectingCount\"\xe0\x01\n" +
+	"\x17recheck_selecting_count\x18\x16 \x01(\rR\x15recheckSelectingCount\x129\n" +
+	"\x0flate_due_amount\x18\x17 \x01(\v2\x11.shared.v1.AmountR\rlateDueAmount\x12?\n" +
+	"\x12review_held_amount\x18\x18 \x01(\v2\x11.shared.v1.AmountR\x10reviewHeldAmount\x12E\n" +
+	"\x15other_refunded_amount\x18\x19 \x01(\v2\x11.shared.v1.AmountR\x13otherRefundedAmount\x12?\n" +
+	"\x12direct_paid_amount\x18\x1a \x01(\v2\x11.shared.v1.AmountR\x10directPaidAmount\x12;\n" +
+	"\x10member_net_total\x18\x1b \x01(\v2\x11.shared.v1.AmountR\x0ememberNetTotal\x12(\n" +
+	"\x10sorted_freeze_id\x18\x1c \x01(\x04R\x0esortedFreezeId\x127\n" +
+	"\acreated\x18\x1d \x01(\v2\x1d.task.v1.FreezeClockReadingV1R\acreated\x12:\n" +
+	"\x19publication_window_blocks\x18\x1e \x01(\x04R\x17publicationWindowBlocks\"\xbb\x02\n" +
 	"\x14WorkerBatchTaskState\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1d\n" +
 	"\atask_id\x18\x03 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12\x14\n" +
 	"\x05final\x18\x04 \x01(\bR\x05final\x126\n" +
 	"\n" +
-	"worker_net\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\tworkerNet\"\xbc\x01\n" +
+	"worker_net\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\tworkerNet\x128\n" +
+	"\n" +
+	"pay_status\x18\x06 \x01(\x0e2\x19.task.v1.OrderPayStatusV1R\tpayStatus\x12\x1f\n" +
+	"\vreview_paid\x18\a \x01(\bR\n" +
+	"reviewPaid\"\xbc\x01\n" +
 	"\x18WorkerTimeoutLedgerState\x12C\n" +
 	"\x10operator_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0foperatorAddress\x12\x18\n" +
 	"\aperiods\x18\x02 \x03(\x04R\aperiods\x12\x18\n" +
@@ -3346,11 +3453,13 @@ var file_task_v1_anchor_panel_proto_goTypes = []any{
 	(AnchorPanelRoundKindV1)(0),                  // 42: task.v1.AnchorPanelRoundKindV1
 	(*AnchorAuditState)(nil),                     // 43: task.v1.AnchorAuditState
 	(*v1.Amount)(nil),                            // 44: shared.v1.Amount
-	(v1.MutationStatusV1)(0),                     // 45: shared.v1.MutationStatusV1
-	(AnchorTimeoutReasonV1)(0),                   // 46: task.v1.AnchorTimeoutReasonV1
-	(AnchorLateStateV1)(0),                       // 47: task.v1.AnchorLateStateV1
-	(AnchorVerdictV1)(0),                         // 48: task.v1.AnchorVerdictV1
-	(AnchorAbstainReasonV1)(0),                   // 49: task.v1.AnchorAbstainReasonV1
+	(*FreezeClockReadingV1)(nil),                 // 45: task.v1.FreezeClockReadingV1
+	(OrderPayStatusV1)(0),                        // 46: task.v1.OrderPayStatusV1
+	(v1.MutationStatusV1)(0),                     // 47: shared.v1.MutationStatusV1
+	(AnchorTimeoutReasonV1)(0),                   // 48: task.v1.AnchorTimeoutReasonV1
+	(AnchorLateStateV1)(0),                       // 49: task.v1.AnchorLateStateV1
+	(AnchorVerdictV1)(0),                         // 50: task.v1.AnchorVerdictV1
+	(AnchorAbstainReasonV1)(0),                   // 51: task.v1.AnchorAbstainReasonV1
 }
 var file_task_v1_anchor_panel_proto_depIdxs = []int32{
 	42, // 0: task.v1.AnchorPanelAssignmentV1.kind:type_name -> task.v1.AnchorPanelRoundKindV1
@@ -3362,34 +3471,41 @@ var file_task_v1_anchor_panel_proto_depIdxs = []int32{
 	44, // 6: task.v1.WorkerBatchState.clawback_amount:type_name -> shared.v1.Amount
 	44, // 7: task.v1.WorkerBatchState.recheck_held_amount:type_name -> shared.v1.Amount
 	44, // 8: task.v1.WorkerBatchState.recheck_refunded_amount:type_name -> shared.v1.Amount
-	44, // 9: task.v1.WorkerBatchTaskState.worker_net:type_name -> shared.v1.Amount
-	44, // 10: task.v1.VerifierAuditStandingState.audited_value:type_name -> shared.v1.Amount
-	45, // 11: task.v1.MsgReleaseAnchorBrakeResponse.status:type_name -> shared.v1.MutationStatusV1
-	1,  // 12: task.v1.QueryAnchorPanelAssignmentsResponse.assignments:type_name -> task.v1.AnchorPanelAssignmentV1
-	43, // 13: task.v1.QueryAnchorAuditsUnderReviewResponse.audits:type_name -> task.v1.AnchorAuditState
-	46, // 14: task.v1.WorkerLateSubmissionV1.timeout_reason:type_name -> task.v1.AnchorTimeoutReasonV1
-	47, // 15: task.v1.WorkerLateSubmissionV1.late_state:type_name -> task.v1.AnchorLateStateV1
-	14, // 16: task.v1.QueryWorkerLateSubmissionsResponse.submissions:type_name -> task.v1.WorkerLateSubmissionV1
-	2,  // 17: task.v1.QueryWorkerBatchResponse.batch:type_name -> task.v1.WorkerBatchState
-	2,  // 18: task.v1.QueryWorkerBatchesResponse.batches:type_name -> task.v1.WorkerBatchState
-	3,  // 19: task.v1.QueryWorkerBatchTasksResponse.tasks:type_name -> task.v1.WorkerBatchTaskState
-	5,  // 20: task.v1.QueryVerifierAuditStandingResponse.standing:type_name -> task.v1.VerifierAuditStandingState
-	44, // 21: task.v1.QueryVerifierAuditStandingResponse.allowance_limit:type_name -> shared.v1.Amount
-	6,  // 22: task.v1.QueryAnchorBrakeResponse.brake:type_name -> task.v1.AnchorBrakeState
-	42, // 23: task.v1.EventAnchorPanelRoundOpened.kind:type_name -> task.v1.AnchorPanelRoundKindV1
-	48, // 24: task.v1.EventAnchorPanelVote.verdict:type_name -> task.v1.AnchorVerdictV1
-	49, // 25: task.v1.EventAnchorPanelVote.abstain_reason:type_name -> task.v1.AnchorAbstainReasonV1
-	48, // 26: task.v1.EventAnchorPanelRoundClosed.result:type_name -> task.v1.AnchorVerdictV1
-	48, // 27: task.v1.EventAnchorProvisionalVerdict.verdict:type_name -> task.v1.AnchorVerdictV1
-	46, // 28: task.v1.EventAnchorWorkerTimeout.reason:type_name -> task.v1.AnchorTimeoutReasonV1
-	44, // 29: task.v1.EventWorkerBatchQueued.worker_due:type_name -> shared.v1.Amount
-	44, // 30: task.v1.EventWorkerBatchSettled.paid:type_name -> shared.v1.Amount
-	0,  // 31: task.v1.EventWorkerBatchForfeited.status:type_name -> task.v1.WorkerBatchStatusV1
-	32, // [32:32] is the sub-list for method output_type
-	32, // [32:32] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	44, // 9: task.v1.WorkerBatchState.late_due_amount:type_name -> shared.v1.Amount
+	44, // 10: task.v1.WorkerBatchState.review_held_amount:type_name -> shared.v1.Amount
+	44, // 11: task.v1.WorkerBatchState.other_refunded_amount:type_name -> shared.v1.Amount
+	44, // 12: task.v1.WorkerBatchState.direct_paid_amount:type_name -> shared.v1.Amount
+	44, // 13: task.v1.WorkerBatchState.member_net_total:type_name -> shared.v1.Amount
+	45, // 14: task.v1.WorkerBatchState.created:type_name -> task.v1.FreezeClockReadingV1
+	44, // 15: task.v1.WorkerBatchTaskState.worker_net:type_name -> shared.v1.Amount
+	46, // 16: task.v1.WorkerBatchTaskState.pay_status:type_name -> task.v1.OrderPayStatusV1
+	44, // 17: task.v1.VerifierAuditStandingState.audited_value:type_name -> shared.v1.Amount
+	47, // 18: task.v1.MsgReleaseAnchorBrakeResponse.status:type_name -> shared.v1.MutationStatusV1
+	1,  // 19: task.v1.QueryAnchorPanelAssignmentsResponse.assignments:type_name -> task.v1.AnchorPanelAssignmentV1
+	43, // 20: task.v1.QueryAnchorAuditsUnderReviewResponse.audits:type_name -> task.v1.AnchorAuditState
+	48, // 21: task.v1.WorkerLateSubmissionV1.timeout_reason:type_name -> task.v1.AnchorTimeoutReasonV1
+	49, // 22: task.v1.WorkerLateSubmissionV1.late_state:type_name -> task.v1.AnchorLateStateV1
+	14, // 23: task.v1.QueryWorkerLateSubmissionsResponse.submissions:type_name -> task.v1.WorkerLateSubmissionV1
+	2,  // 24: task.v1.QueryWorkerBatchResponse.batch:type_name -> task.v1.WorkerBatchState
+	2,  // 25: task.v1.QueryWorkerBatchesResponse.batches:type_name -> task.v1.WorkerBatchState
+	3,  // 26: task.v1.QueryWorkerBatchTasksResponse.tasks:type_name -> task.v1.WorkerBatchTaskState
+	5,  // 27: task.v1.QueryVerifierAuditStandingResponse.standing:type_name -> task.v1.VerifierAuditStandingState
+	44, // 28: task.v1.QueryVerifierAuditStandingResponse.allowance_limit:type_name -> shared.v1.Amount
+	6,  // 29: task.v1.QueryAnchorBrakeResponse.brake:type_name -> task.v1.AnchorBrakeState
+	42, // 30: task.v1.EventAnchorPanelRoundOpened.kind:type_name -> task.v1.AnchorPanelRoundKindV1
+	50, // 31: task.v1.EventAnchorPanelVote.verdict:type_name -> task.v1.AnchorVerdictV1
+	51, // 32: task.v1.EventAnchorPanelVote.abstain_reason:type_name -> task.v1.AnchorAbstainReasonV1
+	50, // 33: task.v1.EventAnchorPanelRoundClosed.result:type_name -> task.v1.AnchorVerdictV1
+	50, // 34: task.v1.EventAnchorProvisionalVerdict.verdict:type_name -> task.v1.AnchorVerdictV1
+	48, // 35: task.v1.EventAnchorWorkerTimeout.reason:type_name -> task.v1.AnchorTimeoutReasonV1
+	44, // 36: task.v1.EventWorkerBatchQueued.worker_due:type_name -> shared.v1.Amount
+	44, // 37: task.v1.EventWorkerBatchSettled.paid:type_name -> shared.v1.Amount
+	0,  // 38: task.v1.EventWorkerBatchForfeited.status:type_name -> task.v1.WorkerBatchStatusV1
+	39, // [39:39] is the sub-list for method output_type
+	39, // [39:39] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_anchor_panel_proto_init() }
@@ -3398,6 +3514,7 @@ func file_task_v1_anchor_panel_proto_init() {
 		return
 	}
 	file_task_v1_anchor_proto_init()
+	file_task_v1_v1_freeze_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

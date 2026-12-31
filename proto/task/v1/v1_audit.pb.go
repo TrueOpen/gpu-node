@@ -596,6 +596,56 @@ func (V1QueueKindV1) EnumDescriptor() ([]byte, []int) {
 	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{8}
 }
 
+// ArrearsKindV1 is what an arrears row is owed for.
+type ArrearsKindV1 int32
+
+const (
+	// A verification fee owed to a Verifier, as in every row written before the
+	// field existed.
+	ArrearsKindV1_ARREARS_KIND_V1_UNSPECIFIED ArrearsKindV1 = 0
+	// The verification fee of a rechecked order, owed back to the user.
+	ArrearsKindV1_ARREARS_KIND_V1_USER_REFUND ArrearsKindV1 = 1
+)
+
+// Enum value maps for ArrearsKindV1.
+var (
+	ArrearsKindV1_name = map[int32]string{
+		0: "ARREARS_KIND_V1_UNSPECIFIED",
+		1: "ARREARS_KIND_V1_USER_REFUND",
+	}
+	ArrearsKindV1_value = map[string]int32{
+		"ARREARS_KIND_V1_UNSPECIFIED": 0,
+		"ARREARS_KIND_V1_USER_REFUND": 1,
+	}
+)
+
+func (x ArrearsKindV1) Enum() *ArrearsKindV1 {
+	p := new(ArrearsKindV1)
+	*p = x
+	return p
+}
+
+func (x ArrearsKindV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ArrearsKindV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_v1_audit_proto_enumTypes[9].Descriptor()
+}
+
+func (ArrearsKindV1) Type() protoreflect.EnumType {
+	return &file_task_v1_v1_audit_proto_enumTypes[9]
+}
+
+func (x ArrearsKindV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ArrearsKindV1.Descriptor instead.
+func (ArrearsKindV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{9}
+}
+
 // GatewayLapseReasonV1 is why a gateway lost its standing. When several apply
 // at once the lowest number is recorded.
 type GatewayLapseReasonV1 int32
@@ -646,11 +696,11 @@ func (x GatewayLapseReasonV1) String() string {
 }
 
 func (GatewayLapseReasonV1) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_v1_v1_audit_proto_enumTypes[9].Descriptor()
+	return file_task_v1_v1_audit_proto_enumTypes[10].Descriptor()
 }
 
 func (GatewayLapseReasonV1) Type() protoreflect.EnumType {
-	return &file_task_v1_v1_audit_proto_enumTypes[9]
+	return &file_task_v1_v1_audit_proto_enumTypes[10]
 }
 
 func (x GatewayLapseReasonV1) Number() protoreflect.EnumNumber {
@@ -659,7 +709,7 @@ func (x GatewayLapseReasonV1) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use GatewayLapseReasonV1.Descriptor instead.
 func (GatewayLapseReasonV1) EnumDescriptor() ([]byte, []int) {
-	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{9}
+	return file_task_v1_v1_audit_proto_rawDescGZIP(), []int{10}
 }
 
 // SettlementPeriodEpochV1 is one segment of the settlement period schedule:
@@ -1026,8 +1076,11 @@ func (x *AuditPoolLedgerState) GetQuarantinedTotal() *v1.Amount {
 	return nil
 }
 
-// VerifierArrearsState is one verification fee the pool could not pay when it
-// fell due. net_due goes to the beneficiary, maint_due to the Treasury.
+// VerifierArrearsState is one amount the pool could not pay when it fell due. For
+// a verification fee net_due goes to the beneficiary and maint_due to the
+// Treasury. For a user refund verifier and beneficiary are empty, maint_due is zero
+// and net_due goes to the balance of session_id while that session is open, and to
+// refund_target otherwise. Rows of both kinds share one queue.
 type VerifierArrearsState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
@@ -1045,9 +1098,15 @@ type VerifierArrearsState struct {
 	// as the one before (up to a day of blocks) before the row is retried.
 	QuarantineCount uint32 `protobuf:"varint,10,opt,name=quarantine_count,json=quarantineCount,proto3" json:"quarantine_count,omitempty"`
 	// Height the quarantined row is next retried at; zero while it is queued.
-	QuarantineRetryHeight uint64 `protobuf:"varint,11,opt,name=quarantine_retry_height,json=quarantineRetryHeight,proto3" json:"quarantine_retry_height,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	QuarantineRetryHeight uint64        `protobuf:"varint,11,opt,name=quarantine_retry_height,json=quarantineRetryHeight,proto3" json:"quarantine_retry_height,omitempty"`
+	Kind                  ArrearsKindV1 `protobuf:"varint,12,opt,name=kind,proto3,enum=task.v1.ArrearsKindV1" json:"kind,omitempty"`
+	// Set exactly for a user refund: where the session refunds once it is closed,
+	// copied when the row is recorded, so that the row can be paid after the task and
+	// the session are cleaned up. A session without a target of its own refunds to
+	// its owner's account.
+	RefundTarget  *SessionRefundTargetV1 `protobuf:"bytes,13,opt,name=refund_target,json=refundTarget,proto3" json:"refund_target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *VerifierArrearsState) Reset() {
@@ -1157,6 +1216,20 @@ func (x *VerifierArrearsState) GetQuarantineRetryHeight() uint64 {
 	return 0
 }
 
+func (x *VerifierArrearsState) GetKind() ArrearsKindV1 {
+	if x != nil {
+		return x.Kind
+	}
+	return ArrearsKindV1_ARREARS_KIND_V1_UNSPECIFIED
+}
+
+func (x *VerifierArrearsState) GetRefundTarget() *SessionRefundTargetV1 {
+	if x != nil {
+		return x.RefundTarget
+	}
+	return nil
+}
+
 // TaskAuditMetaState is the per-task audit record. window_start_paused_clock
 // and outage_ext_used are the only authoritative copy of the task's outage
 // extension use; C3 does not keep a second one.
@@ -1251,9 +1324,20 @@ type TaskAuditMetaState struct {
 	OutputConfirmedByGateway bool `protobuf:"varint,45,opt,name=output_confirmed_by_gateway,json=outputConfirmedByGateway,proto3" json:"output_confirmed_by_gateway,omitempty"`
 	// The order was settled as not drawn and a recheck audits it now. conclusion is
 	// unset meanwhile; the settlement does not run again.
-	RecheckOpen   bool `protobuf:"varint,46,opt,name=recheck_open,json=recheckOpen,proto3" json:"recheck_open,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RecheckOpen bool `protobuf:"varint,46,opt,name=recheck_open,json=recheckOpen,proto3" json:"recheck_open,omitempty"`
+	// Fields 48-51 are written only under freeze_rule 1 (v1_freeze.proto).
+	// Dispatched during a freeze or a review of the Worker: audited in any case, also
+	// when that has ended before the draw.
+	FreezeAuditRequired bool `protobuf:"varint,48,opt,name=freeze_audit_required,json=freezeAuditRequired,proto3" json:"freeze_audit_required,omitempty"`
+	// It counts in WorkerWatchedOrdersState.open_orders.
+	Watched bool `protobuf:"varint,49,opt,name=watched,proto3" json:"watched,omitempty"`
+	// The review case that takes the conclusion, or zero.
+	ReviewCaseId uint64 `protobuf:"varint,50,opt,name=review_case_id,json=reviewCaseId,proto3" json:"review_case_id,omitempty"`
+	// Set when nothing uses the evidence of the order any more (EvidenceUseV1): it is
+	// kept up to this height. Zero before, and again when a new use comes.
+	EvidenceKeptUntilHeight uint64 `protobuf:"varint,51,opt,name=evidence_kept_until_height,json=evidenceKeptUntilHeight,proto3" json:"evidence_kept_until_height,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *TaskAuditMetaState) Reset() {
@@ -1606,6 +1690,34 @@ func (x *TaskAuditMetaState) GetRecheckOpen() bool {
 		return x.RecheckOpen
 	}
 	return false
+}
+
+func (x *TaskAuditMetaState) GetFreezeAuditRequired() bool {
+	if x != nil {
+		return x.FreezeAuditRequired
+	}
+	return false
+}
+
+func (x *TaskAuditMetaState) GetWatched() bool {
+	if x != nil {
+		return x.Watched
+	}
+	return false
+}
+
+func (x *TaskAuditMetaState) GetReviewCaseId() uint64 {
+	if x != nil {
+		return x.ReviewCaseId
+	}
+	return 0
+}
+
+func (x *TaskAuditMetaState) GetEvidenceKeptUntilHeight() uint64 {
+	if x != nil {
+		return x.EvidenceKeptUntilHeight
+	}
+	return 0
 }
 
 // GatewayReceiptCountState counts, for one gateway and settlement period, the
@@ -2605,7 +2717,7 @@ var File_task_v1_v1_audit_proto protoreflect.FileDescriptor
 
 const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\n" +
-	"\x16task/v1/v1_audit.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/rest_encoding.proto\"\x86\x01\n" +
+	"\x16task/v1/v1_audit.proto\x12\atask.v1\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x15task/v1/session.proto\"\x86\x01\n" +
 	"\x17SettlementPeriodEpochV1\x12\x1f\n" +
 	"\vbase_height\x18\x01 \x01(\x04R\n" +
 	"baseHeight\x12\x1f\n" +
@@ -2632,7 +2744,7 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\rarrears_total\x18\x02 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\farrearsTotal\x12\x19\n" +
 	"\bnext_seq\x18\x03 \x01(\x04R\anextSeq\x12\x19\n" +
 	"\bhead_seq\x18\x04 \x01(\x04R\aheadSeq\x12D\n" +
-	"\x11quarantined_total\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10quarantinedTotal\"\xec\x03\n" +
+	"\x11quarantined_total\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x10quarantinedTotal\"\xdd\x04\n" +
 	"\x14VerifierArrearsState\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1d\n" +
 	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x124\n" +
@@ -2646,7 +2758,9 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\bfailures\x18\t \x01(\rR\bfailures\x12)\n" +
 	"\x10quarantine_count\x18\n" +
 	" \x01(\rR\x0fquarantineCount\x126\n" +
-	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\"\xad\x12\n" +
+	"\x17quarantine_retry_height\x18\v \x01(\x04R\x15quarantineRetryHeight\x12*\n" +
+	"\x04kind\x18\f \x01(\x0e2\x16.task.v1.ArrearsKindV1R\x04kind\x12C\n" +
+	"\rrefund_target\x18\r \x01(\v2\x1e.task.v1.SessionRefundTargetV1R\frefundTarget\"\xde\x13\n" +
 	"\x12TaskAuditMetaState\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12'\n" +
 	"\x0fdispatch_period\x18\x02 \x01(\x04R\x0edispatchPeriod\x12!\n" +
@@ -2697,7 +2811,11 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x1bdispatch_recorded_by_worker\x18+ \x01(\bR\x18dispatchRecordedByWorker\x12Q\n" +
 	"\x14receipt_confirmation\x18, \x01(\x0e2\x1e.task.v1.ReceiptConfirmationV1R\x13receiptConfirmation\x12=\n" +
 	"\x1boutput_confirmed_by_gateway\x18- \x01(\bR\x18outputConfirmedByGateway\x12!\n" +
-	"\frecheck_open\x18. \x01(\bR\vrecheckOpen\"\x95\x02\n" +
+	"\frecheck_open\x18. \x01(\bR\vrecheckOpen\x122\n" +
+	"\x15freeze_audit_required\x180 \x01(\bR\x13freezeAuditRequired\x12\x18\n" +
+	"\awatched\x181 \x01(\bR\awatched\x12$\n" +
+	"\x0ereview_case_id\x182 \x01(\x04R\freviewCaseId\x12;\n" +
+	"\x1aevidence_kept_until_height\x183 \x01(\x04R\x17evidenceKeptUntilHeight\"\x95\x02\n" +
 	"\x18GatewayReceiptCountState\x12A\n" +
 	"\x0fbuilder_address\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x0ebuilderAddress\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\x04R\x06period\x12\x1a\n" +
@@ -2827,7 +2945,10 @@ const file_task_v1_v1_audit_proto_rawDesc = "" +
 	"\x15V1_QUEUE_KIND_V1_DRAW\x10\x01\x12!\n" +
 	"\x1dV1_QUEUE_KIND_V1_BILLING_HOLD\x10\x02\x12\x1c\n" +
 	"\x18V1_QUEUE_KIND_V1_ARREARS\x10\x03\x12!\n" +
-	"\x1dV1_QUEUE_KIND_V1_SLOW_RECEIPT\x10\x04*\x8a\x02\n" +
+	"\x1dV1_QUEUE_KIND_V1_SLOW_RECEIPT\x10\x04*Q\n" +
+	"\rArrearsKindV1\x12\x1f\n" +
+	"\x1bARREARS_KIND_V1_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bARREARS_KIND_V1_USER_REFUND\x10\x01*\x8a\x02\n" +
 	"\x14GatewayLapseReasonV1\x12'\n" +
 	"#GATEWAY_LAPSE_REASON_V1_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"GATEWAY_LAPSE_REASON_V1_NOT_IN_SET\x10\x01\x12'\n" +
@@ -2848,7 +2969,7 @@ func file_task_v1_v1_audit_proto_rawDescGZIP() []byte {
 	return file_task_v1_v1_audit_proto_rawDescData
 }
 
-var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
+var file_task_v1_v1_audit_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
 var file_task_v1_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_task_v1_v1_audit_proto_goTypes = []any{
 	(BillingCheckStatusV1)(0),                   // 0: task.v1.BillingCheckStatusV1
@@ -2860,57 +2981,61 @@ var file_task_v1_v1_audit_proto_goTypes = []any{
 	(V1MaterialUnavailableReasonV1)(0),          // 6: task.v1.V1MaterialUnavailableReasonV1
 	(DrawSeedStatusV1)(0),                       // 7: task.v1.DrawSeedStatusV1
 	(V1QueueKindV1)(0),                          // 8: task.v1.V1QueueKindV1
-	(GatewayLapseReasonV1)(0),                   // 9: task.v1.GatewayLapseReasonV1
-	(*SettlementPeriodEpochV1)(nil),             // 10: task.v1.SettlementPeriodEpochV1
-	(*SettlementPeriodBaseState)(nil),           // 11: task.v1.SettlementPeriodBaseState
-	(*OutagePauseClockState)(nil),               // 12: task.v1.OutagePauseClockState
-	(*BuilderHeartbeatState)(nil),               // 13: task.v1.BuilderHeartbeatState
-	(*AuditPoolLedgerState)(nil),                // 14: task.v1.AuditPoolLedgerState
-	(*VerifierArrearsState)(nil),                // 15: task.v1.VerifierArrearsState
-	(*TaskAuditMetaState)(nil),                  // 16: task.v1.TaskAuditMetaState
-	(*GatewayReceiptCountState)(nil),            // 17: task.v1.GatewayReceiptCountState
-	(*WorkerRefusedReceiptCountState)(nil),      // 18: task.v1.WorkerRefusedReceiptCountState
-	(*GatewayLapseV1)(nil),                      // 19: task.v1.GatewayLapseV1
-	(*GatewayStandingState)(nil),                // 20: task.v1.GatewayStandingState
-	(*DrawHeightSeedState)(nil),                 // 21: task.v1.DrawHeightSeedState
-	(*WorkerPeriodDispatchSeqState)(nil),        // 22: task.v1.WorkerPeriodDispatchSeqState
-	(*WorkerPeriodFloorState)(nil),              // 23: task.v1.WorkerPeriodFloorState
-	(*WorkerPeriodSlowUncheckedState)(nil),      // 24: task.v1.WorkerPeriodSlowUncheckedState
-	(*BuilderPeriodOpsForceState)(nil),          // 25: task.v1.BuilderPeriodOpsForceState
-	(*WorkerPeriodFenwickNodeState)(nil),        // 26: task.v1.WorkerPeriodFenwickNodeState
-	(*WorkerPeriodPruneDueState)(nil),           // 27: task.v1.WorkerPeriodPruneDueState
-	(*QueryTaskBillingAttestationRequest)(nil),  // 28: task.v1.QueryTaskBillingAttestationRequest
-	(*QueryTaskBillingAttestationResponse)(nil), // 29: task.v1.QueryTaskBillingAttestationResponse
-	(*v1.Amount)(nil),                           // 30: shared.v1.Amount
+	(ArrearsKindV1)(0),                          // 9: task.v1.ArrearsKindV1
+	(GatewayLapseReasonV1)(0),                   // 10: task.v1.GatewayLapseReasonV1
+	(*SettlementPeriodEpochV1)(nil),             // 11: task.v1.SettlementPeriodEpochV1
+	(*SettlementPeriodBaseState)(nil),           // 12: task.v1.SettlementPeriodBaseState
+	(*OutagePauseClockState)(nil),               // 13: task.v1.OutagePauseClockState
+	(*BuilderHeartbeatState)(nil),               // 14: task.v1.BuilderHeartbeatState
+	(*AuditPoolLedgerState)(nil),                // 15: task.v1.AuditPoolLedgerState
+	(*VerifierArrearsState)(nil),                // 16: task.v1.VerifierArrearsState
+	(*TaskAuditMetaState)(nil),                  // 17: task.v1.TaskAuditMetaState
+	(*GatewayReceiptCountState)(nil),            // 18: task.v1.GatewayReceiptCountState
+	(*WorkerRefusedReceiptCountState)(nil),      // 19: task.v1.WorkerRefusedReceiptCountState
+	(*GatewayLapseV1)(nil),                      // 20: task.v1.GatewayLapseV1
+	(*GatewayStandingState)(nil),                // 21: task.v1.GatewayStandingState
+	(*DrawHeightSeedState)(nil),                 // 22: task.v1.DrawHeightSeedState
+	(*WorkerPeriodDispatchSeqState)(nil),        // 23: task.v1.WorkerPeriodDispatchSeqState
+	(*WorkerPeriodFloorState)(nil),              // 24: task.v1.WorkerPeriodFloorState
+	(*WorkerPeriodSlowUncheckedState)(nil),      // 25: task.v1.WorkerPeriodSlowUncheckedState
+	(*BuilderPeriodOpsForceState)(nil),          // 26: task.v1.BuilderPeriodOpsForceState
+	(*WorkerPeriodFenwickNodeState)(nil),        // 27: task.v1.WorkerPeriodFenwickNodeState
+	(*WorkerPeriodPruneDueState)(nil),           // 28: task.v1.WorkerPeriodPruneDueState
+	(*QueryTaskBillingAttestationRequest)(nil),  // 29: task.v1.QueryTaskBillingAttestationRequest
+	(*QueryTaskBillingAttestationResponse)(nil), // 30: task.v1.QueryTaskBillingAttestationResponse
+	(*v1.Amount)(nil),                           // 31: shared.v1.Amount
+	(*SessionRefundTargetV1)(nil),               // 32: task.v1.SessionRefundTargetV1
 }
 var file_task_v1_v1_audit_proto_depIdxs = []int32{
-	10, // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
-	30, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
-	30, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
-	30, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
-	30, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
-	30, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
-	30, // 6: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
-	0,  // 7: task.v1.TaskAuditMetaState.billing_status:type_name -> task.v1.BillingCheckStatusV1
-	2,  // 8: task.v1.TaskAuditMetaState.trigger_kind:type_name -> task.v1.AuditTriggerKindV1
-	3,  // 9: task.v1.TaskAuditMetaState.conclusion:type_name -> task.v1.AuditConclusionV1
-	30, // 10: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
-	8,  // 11: task.v1.TaskAuditMetaState.quarantined_queue:type_name -> task.v1.V1QueueKindV1
-	1,  // 12: task.v1.TaskAuditMetaState.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
-	6,  // 13: task.v1.TaskAuditMetaState.unavailable_reason:type_name -> task.v1.V1MaterialUnavailableReasonV1
-	4,  // 14: task.v1.TaskAuditMetaState.receipt_confirmation:type_name -> task.v1.ReceiptConfirmationV1
-	9,  // 15: task.v1.GatewayLapseV1.reason:type_name -> task.v1.GatewayLapseReasonV1
-	19, // 16: task.v1.GatewayStandingState.lapses:type_name -> task.v1.GatewayLapseV1
-	7,  // 17: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
-	30, // 18: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
-	0,  // 19: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
-	1,  // 20: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
-	4,  // 21: task.v1.QueryTaskBillingAttestationResponse.receipt_confirmation:type_name -> task.v1.ReceiptConfirmationV1
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	11, // 0: task.v1.SettlementPeriodBaseState.epochs:type_name -> task.v1.SettlementPeriodEpochV1
+	31, // 1: task.v1.AuditPoolLedgerState.balance_total:type_name -> shared.v1.Amount
+	31, // 2: task.v1.AuditPoolLedgerState.arrears_total:type_name -> shared.v1.Amount
+	31, // 3: task.v1.AuditPoolLedgerState.quarantined_total:type_name -> shared.v1.Amount
+	31, // 4: task.v1.VerifierArrearsState.net_due:type_name -> shared.v1.Amount
+	31, // 5: task.v1.VerifierArrearsState.maint_due:type_name -> shared.v1.Amount
+	9,  // 6: task.v1.VerifierArrearsState.kind:type_name -> task.v1.ArrearsKindV1
+	32, // 7: task.v1.VerifierArrearsState.refund_target:type_name -> task.v1.SessionRefundTargetV1
+	31, // 8: task.v1.TaskAuditMetaState.receipt_gross_amount:type_name -> shared.v1.Amount
+	0,  // 9: task.v1.TaskAuditMetaState.billing_status:type_name -> task.v1.BillingCheckStatusV1
+	2,  // 10: task.v1.TaskAuditMetaState.trigger_kind:type_name -> task.v1.AuditTriggerKindV1
+	3,  // 11: task.v1.TaskAuditMetaState.conclusion:type_name -> task.v1.AuditConclusionV1
+	31, // 12: task.v1.TaskAuditMetaState.fenwick_revenue:type_name -> shared.v1.Amount
+	8,  // 13: task.v1.TaskAuditMetaState.quarantined_queue:type_name -> task.v1.V1QueueKindV1
+	1,  // 14: task.v1.TaskAuditMetaState.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
+	6,  // 15: task.v1.TaskAuditMetaState.unavailable_reason:type_name -> task.v1.V1MaterialUnavailableReasonV1
+	4,  // 16: task.v1.TaskAuditMetaState.receipt_confirmation:type_name -> task.v1.ReceiptConfirmationV1
+	10, // 17: task.v1.GatewayLapseV1.reason:type_name -> task.v1.GatewayLapseReasonV1
+	20, // 18: task.v1.GatewayStandingState.lapses:type_name -> task.v1.GatewayLapseV1
+	7,  // 19: task.v1.DrawHeightSeedState.status:type_name -> task.v1.DrawSeedStatusV1
+	31, // 20: task.v1.WorkerPeriodFloorState.floor_amount:type_name -> shared.v1.Amount
+	0,  // 21: task.v1.QueryTaskBillingAttestationResponse.billing_check_status:type_name -> task.v1.BillingCheckStatusV1
+	1,  // 22: task.v1.QueryTaskBillingAttestationResponse.billing_anomaly_class:type_name -> task.v1.BillingAnomalyClassV1
+	4,  // 23: task.v1.QueryTaskBillingAttestationResponse.receipt_confirmation:type_name -> task.v1.ReceiptConfirmationV1
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_v1_audit_proto_init() }
@@ -2918,12 +3043,13 @@ func file_task_v1_v1_audit_proto_init() {
 	if File_task_v1_v1_audit_proto != nil {
 		return
 	}
+	file_task_v1_session_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_v1_audit_proto_rawDesc), len(file_task_v1_v1_audit_proto_rawDesc)),
-			NumEnums:      10,
+			NumEnums:      11,
 			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
