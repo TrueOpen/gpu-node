@@ -20,7 +20,11 @@ from onboard import chain as chainmod, doctor, hostinfo, install, journal as jou
 
 PRO = {"index": 0, "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition", "vram_mib": 97887, "free_mib": 97000, "driver": "595.112.07", "cuda": "13.0"}
 TESTNET2_SPKI = "69a5f408c1a03ce2f79deb428dc5fd19fdd836a5fb5257d56f31fc7b9be3ea5b"
-RELEASE_BASE = "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.1/"
+RELEASE_BASE = "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.2/"
+RELEASE_SHA256 = {
+    "cortexd": "47e9bfd9edbd85fe1669410b2f3ef3acdeeca9442a676fd338edbd4cb237e51f",
+    "cortexctl": "7e3ffe18ddb47d4972f6f77473656a52e957ecb04ac248f4c6292f8cc2dfe379",
+}
 
 
 def _frame(domain: bytes, raw: bytes) -> str:
@@ -41,7 +45,8 @@ class Testnet2Test(unittest.TestCase):
         for name in ("cortexd", "cortexctl"):
             src = install.source_of(net, "programs", name)
             self.assertEqual(src["url"], f"{RELEASE_BASE}{name}-linux-amd64")
-            self.assertRegex(src["sha256"], r"^[0-9a-f]{64}$")
+            self.assertEqual(src["sha256"], RELEASE_SHA256[name])
+        self.assertNotIn("outbound_relay", net)
 
     def test_no_bond_waived_bond_terms_plan_and_doctor(self):
         model_hex = "e5" * 32

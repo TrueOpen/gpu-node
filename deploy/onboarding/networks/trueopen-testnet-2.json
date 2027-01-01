@@ -9,12 +9,12 @@
  "second_rpc_endpoint": "",
  "programs": {
   "cortexd": {
-   "url": "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.1/cortexd-linux-amd64",
-   "sha256": "007ed0df67043a268c021f6b112d78952b507fa3a72a9419c3100c7f34a28b03"
+   "url": "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.2/cortexd-linux-amd64",
+   "sha256": "47e9bfd9edbd85fe1669410b2f3ef3acdeeca9442a676fd338edbd4cb237e51f"
   },
   "cortexctl": {
-   "url": "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.1/cortexctl-linux-amd64",
-   "sha256": "f765b6a1243b1fd1524ca79bd338c2a08ecae148e3130de190d85ddb8c600ccd"
+   "url": "https://github.com/TrueOpen/gpu-node/releases/download/v0.1.0-testnet.2/cortexctl-linux-amd64",
+   "sha256": "7e3ffe18ddb47d4972f6f77473656a52e957ecb04ac248f4c6292f8cc2dfe379"
   }
  },
  "packages": []
