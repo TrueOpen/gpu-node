@@ -1115,13 +1115,15 @@ type DispatchOfferV1 struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Ticket      *v1.DispatchTicketV1   `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
 	SignedOrder *v1.SignedOrderV2      `protobuf:"bytes,2,opt,name=signed_order,json=signedOrder,proto3" json:"signed_order,omitempty"`
-	// Optional order input, sent with the offer so that a text order starts
-	// without a separate input read. Empty unless the receiving Cortex declared
-	// the capability on this stream (request header
-	// Trueopen-Dispatch-Inline-Input-Max-Bytes, see PHASE1_CONTRACT "Inline
-	// offer input"): a strict decoder built before this field refuses the whole
-	// offer. At most 524288 bytes and never above the declared count; only for
-	// TEXT_GENERATION and CHAT orders. The Worker checks the length against
+	// Optional order input, sent with the offer so that the order starts without
+	// a separate input read. Empty unless the receiving Cortex declared the
+	// capability for the order's type on this stream, see PHASE1_CONTRACT "Inline
+	// offer input": request header Trueopen-Dispatch-Inline-Input-Max-Bytes for
+	// TEXT_GENERATION and CHAT orders, Trueopen-Dispatch-Inline-Media-Input-Max-Bytes
+	// for IMAGE_GENERATION, VIDEO_GENERATION and SPEECH_GENERATION orders; no
+	// other order carries it. A strict decoder built before this field refuses
+	// the whole offer. The whole input as it is, at most 524288 bytes and never
+	// above the declared count. The Worker checks the length against
 	// signed_order.order.input_size_bytes and SHA-256 against ticket.input_hash
 	// before it answers. Not part of any signing preimage.
 	InlineInput   []byte `protobuf:"bytes,3,opt,name=inline_input,json=inlineInput,proto3" json:"inline_input,omitempty"`
@@ -1471,6 +1473,59 @@ func (x *DispatchInputPendingV1) GetDispatchTicketHash() []byte {
 	return nil
 }
 
+// DispatchSessionNoticeV1 names the Sessions a Task Builder may soon send
+// orders of, so that a Worker reads their state ahead of the first order. It is
+// a hint: it carries no signature, enters no digest, proves nothing and is never
+// recorded, and a Worker checks every order as it would without it. Each notice
+// is the Builder's whole list and replaces its last one on the stream's Cortex;
+// an empty list clears it. See PHASE1_CONTRACT "Session notice".
+type DispatchSessionNoticeV1 struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At most 32 session ids of 32 bytes each, in strictly ascending byte order,
+	// so none twice. A Cortex drops a whole notice that is not, keeps the list it
+	// had and keeps the stream.
+	SessionIds    [][]byte `protobuf:"bytes,1,rep,name=session_ids,json=sessionIds,proto3" json:"session_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DispatchSessionNoticeV1) Reset() {
+	*x = DispatchSessionNoticeV1{}
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DispatchSessionNoticeV1) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DispatchSessionNoticeV1) ProtoMessage() {}
+
+func (x *DispatchSessionNoticeV1) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DispatchSessionNoticeV1.ProtoReflect.Descriptor instead.
+func (*DispatchSessionNoticeV1) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *DispatchSessionNoticeV1) GetSessionIds() [][]byte {
+	if x != nil {
+		return x.SessionIds
+	}
+	return nil
+}
+
 // DispatchStreamFrameV1 carries typed messages on one authenticated stream.
 // Cursor is scoped to stream_nonce; reconnect never changes signed business bytes.
 // Each direction starts business cursors at 1 and increments without gaps.
@@ -1511,6 +1566,7 @@ type DispatchStreamFrameV1 struct {
 	//	*DispatchStreamFrameV1_Keepalive
 	//	*DispatchStreamFrameV1_DispatchRecord
 	//	*DispatchStreamFrameV1_InputPending
+	//	*DispatchStreamFrameV1_SessionNotice
 	Message       isDispatchStreamFrameV1_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1518,7 +1574,7 @@ type DispatchStreamFrameV1 struct {
 
 func (x *DispatchStreamFrameV1) Reset() {
 	*x = DispatchStreamFrameV1{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[16]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1530,7 +1586,7 @@ func (x *DispatchStreamFrameV1) String() string {
 func (*DispatchStreamFrameV1) ProtoMessage() {}
 
 func (x *DispatchStreamFrameV1) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[16]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1543,7 +1599,7 @@ func (x *DispatchStreamFrameV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchStreamFrameV1.ProtoReflect.Descriptor instead.
 func (*DispatchStreamFrameV1) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{16}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DispatchStreamFrameV1) GetStreamNonce() []byte {
@@ -1729,6 +1785,15 @@ func (x *DispatchStreamFrameV1) GetInputPending() *DispatchInputPendingV1 {
 	return nil
 }
 
+func (x *DispatchStreamFrameV1) GetSessionNotice() *DispatchSessionNoticeV1 {
+	if x != nil {
+		if x, ok := x.Message.(*DispatchStreamFrameV1_SessionNotice); ok {
+			return x.SessionNotice
+		}
+	}
+	return nil
+}
+
 type isDispatchStreamFrameV1_Message interface {
 	isDispatchStreamFrameV1_Message()
 }
@@ -1810,6 +1875,12 @@ type DispatchStreamFrameV1_InputPending struct {
 	InputPending *DispatchInputPendingV1 `protobuf:"bytes,24,opt,name=input_pending,json=inputPending,proto3,oneof"`
 }
 
+type DispatchStreamFrameV1_SessionNotice struct {
+	// Builder to Cortex, only on a stream whose request declared it, see
+	// PHASE1_CONTRACT "Session notice". A business frame: cursor > 0.
+	SessionNotice *DispatchSessionNoticeV1 `protobuf:"bytes,25,opt,name=session_notice,json=sessionNotice,proto3,oneof"`
+}
+
 func (*DispatchStreamFrameV1_Binding) isDispatchStreamFrameV1_Message() {}
 
 func (*DispatchStreamFrameV1_Handraise) isDispatchStreamFrameV1_Message() {}
@@ -1846,6 +1917,8 @@ func (*DispatchStreamFrameV1_DispatchRecord) isDispatchStreamFrameV1_Message() {
 
 func (*DispatchStreamFrameV1_InputPending) isDispatchStreamFrameV1_Message() {}
 
+func (*DispatchStreamFrameV1_SessionNotice) isDispatchStreamFrameV1_Message() {}
+
 // DispatchStreamRequest reuses the common signed frame on the uplink.
 type DispatchStreamRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1856,7 +1929,7 @@ type DispatchStreamRequest struct {
 
 func (x *DispatchStreamRequest) Reset() {
 	*x = DispatchStreamRequest{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[17]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1868,7 +1941,7 @@ func (x *DispatchStreamRequest) String() string {
 func (*DispatchStreamRequest) ProtoMessage() {}
 
 func (x *DispatchStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[17]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1881,7 +1954,7 @@ func (x *DispatchStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchStreamRequest.ProtoReflect.Descriptor instead.
 func (*DispatchStreamRequest) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{17}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DispatchStreamRequest) GetFrame() *DispatchStreamFrameV1 {
@@ -1901,7 +1974,7 @@ type DispatchStreamResponse struct {
 
 func (x *DispatchStreamResponse) Reset() {
 	*x = DispatchStreamResponse{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[18]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1913,7 +1986,7 @@ func (x *DispatchStreamResponse) String() string {
 func (*DispatchStreamResponse) ProtoMessage() {}
 
 func (x *DispatchStreamResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[18]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1926,7 +1999,7 @@ func (x *DispatchStreamResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchStreamResponse.ProtoReflect.Descriptor instead.
 func (*DispatchStreamResponse) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{18}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DispatchStreamResponse) GetFrame() *DispatchStreamFrameV1 {
@@ -1948,7 +2021,7 @@ type DispatchRosterRoundV1 struct {
 
 func (x *DispatchRosterRoundV1) Reset() {
 	*x = DispatchRosterRoundV1{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[19]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1960,7 +2033,7 @@ func (x *DispatchRosterRoundV1) String() string {
 func (*DispatchRosterRoundV1) ProtoMessage() {}
 
 func (x *DispatchRosterRoundV1) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[19]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1973,7 +2046,7 @@ func (x *DispatchRosterRoundV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchRosterRoundV1.ProtoReflect.Descriptor instead.
 func (*DispatchRosterRoundV1) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{19}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DispatchRosterRoundV1) GetDispatchRound() uint32 {
@@ -2014,7 +2087,7 @@ type DispatchRosterRequestV1 struct {
 
 func (x *DispatchRosterRequestV1) Reset() {
 	*x = DispatchRosterRequestV1{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[20]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2026,7 +2099,7 @@ func (x *DispatchRosterRequestV1) String() string {
 func (*DispatchRosterRequestV1) ProtoMessage() {}
 
 func (x *DispatchRosterRequestV1) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[20]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2039,7 +2112,7 @@ func (x *DispatchRosterRequestV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DispatchRosterRequestV1.ProtoReflect.Descriptor instead.
 func (*DispatchRosterRequestV1) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{20}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *DispatchRosterRequestV1) GetTaskId() []byte {
@@ -2109,7 +2182,7 @@ type GetDispatchRosterRequest struct {
 
 func (x *GetDispatchRosterRequest) Reset() {
 	*x = GetDispatchRosterRequest{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[21]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2121,7 +2194,7 @@ func (x *GetDispatchRosterRequest) String() string {
 func (*GetDispatchRosterRequest) ProtoMessage() {}
 
 func (x *GetDispatchRosterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[21]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2134,7 +2207,7 @@ func (x *GetDispatchRosterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDispatchRosterRequest.ProtoReflect.Descriptor instead.
 func (*GetDispatchRosterRequest) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{21}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetDispatchRosterRequest) GetSessionId() string {
@@ -2203,7 +2276,7 @@ type GetDispatchRosterResponse struct {
 
 func (x *GetDispatchRosterResponse) Reset() {
 	*x = GetDispatchRosterResponse{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[22]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2215,7 +2288,7 @@ func (x *GetDispatchRosterResponse) String() string {
 func (*GetDispatchRosterResponse) ProtoMessage() {}
 
 func (x *GetDispatchRosterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[22]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2228,7 +2301,7 @@ func (x *GetDispatchRosterResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDispatchRosterResponse.ProtoReflect.Descriptor instead.
 func (*GetDispatchRosterResponse) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{22}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetDispatchRosterResponse) GetRounds() []*DispatchRosterRoundV1 {
@@ -2258,7 +2331,7 @@ type BuilderMessageBindingV1 struct {
 
 func (x *BuilderMessageBindingV1) Reset() {
 	*x = BuilderMessageBindingV1{}
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[23]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2270,7 +2343,7 @@ func (x *BuilderMessageBindingV1) String() string {
 func (*BuilderMessageBindingV1) ProtoMessage() {}
 
 func (x *BuilderMessageBindingV1) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_dispatch_proto_msgTypes[23]
+	mi := &file_nexus_v1_dispatch_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2283,7 +2356,7 @@ func (x *BuilderMessageBindingV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuilderMessageBindingV1.ProtoReflect.Descriptor instead.
 func (*BuilderMessageBindingV1) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{23}
+	return file_nexus_v1_dispatch_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *BuilderMessageBindingV1) GetChainId() string {
@@ -2427,7 +2500,10 @@ const file_nexus_v1_dispatch_proto_rawDesc = "" +
 	"\x19_input_tokens_attestation\"o\n" +
 	"\x16DispatchInputPendingV1\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x126\n" +
-	"\x14dispatch_ticket_hash\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\"\x9d\n" +
+	"\x14dispatch_ticket_hash\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x12dispatchTicketHash\"@\n" +
+	"\x17DispatchSessionNoticeV1\x12%\n" +
+	"\vsession_ids\x18\x01 \x03(\fB\x04\xc8\xf3\x18\x02R\n" +
+	"sessionIds\"\xe9\n" +
 	"\n" +
 	"\x15DispatchStreamFrameV1\x12'\n" +
 	"\fstream_nonce\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x01R\vstreamNonce\x12\x16\n" +
@@ -2451,7 +2527,8 @@ const file_nexus_v1_dispatch_proto_rawDesc = "" +
 	"\x03ack\x18\x11 \x01(\v2\x15.nexus.v1.StreamAckV1H\x00R\x03ack\x12;\n" +
 	"\tkeepalive\x18\x12 \x01(\v2\x1b.nexus.v1.StreamKeepaliveV1H\x00R\tkeepalive\x12K\n" +
 	"\x0fdispatch_record\x18\x17 \x01(\v2 .nexus.v1.DispatchRecordNoticeV1H\x00R\x0edispatchRecord\x12G\n" +
-	"\rinput_pending\x18\x18 \x01(\v2 .nexus.v1.DispatchInputPendingV1H\x00R\finputPendingB\t\n" +
+	"\rinput_pending\x18\x18 \x01(\v2 .nexus.v1.DispatchInputPendingV1H\x00R\finputPending\x12J\n" +
+	"\x0esession_notice\x18\x19 \x01(\v2!.nexus.v1.DispatchSessionNoticeV1H\x00R\rsessionNoticeB\t\n" +
 	"\amessage\"N\n" +
 	"\x15DispatchStreamRequest\x125\n" +
 	"\x05frame\x18\x01 \x01(\v2\x1f.nexus.v1.DispatchStreamFrameV1R\x05frame\"O\n" +
@@ -2507,7 +2584,7 @@ func file_nexus_v1_dispatch_proto_rawDescGZIP() []byte {
 }
 
 var file_nexus_v1_dispatch_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_nexus_v1_dispatch_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_nexus_v1_dispatch_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_nexus_v1_dispatch_proto_goTypes = []any{
 	(OpenTaskStatusV1)(0),                    // 0: nexus.v1.OpenTaskStatusV1
 	(DispatchRevokeReasonV1)(0),              // 1: nexus.v1.DispatchRevokeReasonV1
@@ -2527,81 +2604,83 @@ var file_nexus_v1_dispatch_proto_goTypes = []any{
 	(*ResumeOutputRequest)(nil),              // 15: nexus.v1.ResumeOutputRequest
 	(*DispatchRecordNoticeV1)(nil),           // 16: nexus.v1.DispatchRecordNoticeV1
 	(*DispatchInputPendingV1)(nil),           // 17: nexus.v1.DispatchInputPendingV1
-	(*DispatchStreamFrameV1)(nil),            // 18: nexus.v1.DispatchStreamFrameV1
-	(*DispatchStreamRequest)(nil),            // 19: nexus.v1.DispatchStreamRequest
-	(*DispatchStreamResponse)(nil),           // 20: nexus.v1.DispatchStreamResponse
-	(*DispatchRosterRoundV1)(nil),            // 21: nexus.v1.DispatchRosterRoundV1
-	(*DispatchRosterRequestV1)(nil),          // 22: nexus.v1.DispatchRosterRequestV1
-	(*GetDispatchRosterRequest)(nil),         // 23: nexus.v1.GetDispatchRosterRequest
-	(*GetDispatchRosterResponse)(nil),        // 24: nexus.v1.GetDispatchRosterResponse
-	(*BuilderMessageBindingV1)(nil),          // 25: nexus.v1.BuilderMessageBindingV1
-	(*v1.CandidateMemberRefV1)(nil),          // 26: task.v1.CandidateMemberRefV1
-	(v1.DispatchRecordStatusV1)(0),           // 27: task.v1.DispatchRecordStatusV1
-	(v1.DispatchRejectCodeV1)(0),             // 28: task.v1.DispatchRejectCodeV1
-	(*v1.SelectedVerifierV1)(nil),            // 29: task.v1.SelectedVerifierV1
-	(*v1.SignedHandraiseRootV1)(nil),         // 30: task.v1.SignedHandraiseRootV1
-	(*v1.HandraiseInclusionProofV1)(nil),     // 31: task.v1.HandraiseInclusionProofV1
-	(*v1.DispatchTicketV1)(nil),              // 32: task.v1.DispatchTicketV1
-	(*v1.SignedOrderV2)(nil),                 // 33: task.v1.SignedOrderV2
-	(*v1.DispatchAcceptV1)(nil),              // 34: task.v1.DispatchAcceptV1
-	(*SDKRequestEnvelopeV2)(nil),             // 35: nexus.v1.SDKRequestEnvelopeV2
-	(*v1.DispatchRecordV1)(nil),              // 36: task.v1.DispatchRecordV1
-	(*v1.DispatchBasisV1)(nil),               // 37: task.v1.DispatchBasisV1
-	(*v1.OrderInputTokensAttestationV1)(nil), // 38: task.v1.OrderInputTokensAttestationV1
-	(*v1.StandingHandraiseV1)(nil),           // 39: task.v1.StandingHandraiseV1
-	(*v1.DispatchRejectV1)(nil),              // 40: task.v1.DispatchRejectV1
-	(*v1.VerifierHandraiseV1)(nil),           // 41: task.v1.VerifierHandraiseV1
-	(*v1.DispatchRosterV1)(nil),              // 42: task.v1.DispatchRosterV1
+	(*DispatchSessionNoticeV1)(nil),          // 18: nexus.v1.DispatchSessionNoticeV1
+	(*DispatchStreamFrameV1)(nil),            // 19: nexus.v1.DispatchStreamFrameV1
+	(*DispatchStreamRequest)(nil),            // 20: nexus.v1.DispatchStreamRequest
+	(*DispatchStreamResponse)(nil),           // 21: nexus.v1.DispatchStreamResponse
+	(*DispatchRosterRoundV1)(nil),            // 22: nexus.v1.DispatchRosterRoundV1
+	(*DispatchRosterRequestV1)(nil),          // 23: nexus.v1.DispatchRosterRequestV1
+	(*GetDispatchRosterRequest)(nil),         // 24: nexus.v1.GetDispatchRosterRequest
+	(*GetDispatchRosterResponse)(nil),        // 25: nexus.v1.GetDispatchRosterResponse
+	(*BuilderMessageBindingV1)(nil),          // 26: nexus.v1.BuilderMessageBindingV1
+	(*v1.CandidateMemberRefV1)(nil),          // 27: task.v1.CandidateMemberRefV1
+	(v1.DispatchRecordStatusV1)(0),           // 28: task.v1.DispatchRecordStatusV1
+	(v1.DispatchRejectCodeV1)(0),             // 29: task.v1.DispatchRejectCodeV1
+	(*v1.SelectedVerifierV1)(nil),            // 30: task.v1.SelectedVerifierV1
+	(*v1.SignedHandraiseRootV1)(nil),         // 31: task.v1.SignedHandraiseRootV1
+	(*v1.HandraiseInclusionProofV1)(nil),     // 32: task.v1.HandraiseInclusionProofV1
+	(*v1.DispatchTicketV1)(nil),              // 33: task.v1.DispatchTicketV1
+	(*v1.SignedOrderV2)(nil),                 // 34: task.v1.SignedOrderV2
+	(*v1.DispatchAcceptV1)(nil),              // 35: task.v1.DispatchAcceptV1
+	(*SDKRequestEnvelopeV2)(nil),             // 36: nexus.v1.SDKRequestEnvelopeV2
+	(*v1.DispatchRecordV1)(nil),              // 37: task.v1.DispatchRecordV1
+	(*v1.DispatchBasisV1)(nil),               // 38: task.v1.DispatchBasisV1
+	(*v1.OrderInputTokensAttestationV1)(nil), // 39: task.v1.OrderInputTokensAttestationV1
+	(*v1.StandingHandraiseV1)(nil),           // 40: task.v1.StandingHandraiseV1
+	(*v1.DispatchRejectV1)(nil),              // 41: task.v1.DispatchRejectV1
+	(*v1.VerifierHandraiseV1)(nil),           // 42: task.v1.VerifierHandraiseV1
+	(*v1.DispatchRosterV1)(nil),              // 43: task.v1.DispatchRosterV1
 }
 var file_nexus_v1_dispatch_proto_depIdxs = []int32{
-	26, // 0: nexus.v1.DispatchInputRequestV1.member:type_name -> task.v1.CandidateMemberRefV1
+	27, // 0: nexus.v1.DispatchInputRequestV1.member:type_name -> task.v1.CandidateMemberRefV1
 	1,  // 1: nexus.v1.DispatchRevokeV1.reason:type_name -> nexus.v1.DispatchRevokeReasonV1
-	27, // 2: nexus.v1.RecordResultNoticeV1.status:type_name -> task.v1.DispatchRecordStatusV1
-	28, // 3: nexus.v1.RecordResultNoticeV1.reject_code:type_name -> task.v1.DispatchRejectCodeV1
-	25, // 4: nexus.v1.OpenVerifyV1.binding:type_name -> nexus.v1.BuilderMessageBindingV1
-	29, // 5: nexus.v1.VerifierAssignmentNotifyV1.verifiers:type_name -> task.v1.SelectedVerifierV1
-	25, // 6: nexus.v1.VerifierAssignmentNotifyV1.binding:type_name -> nexus.v1.BuilderMessageBindingV1
-	30, // 7: nexus.v1.HandraiseRootNoticeV1.root:type_name -> task.v1.SignedHandraiseRootV1
-	31, // 8: nexus.v1.HandraiseRootNoticeV1.proof:type_name -> task.v1.HandraiseInclusionProofV1
-	32, // 9: nexus.v1.DispatchOfferV1.ticket:type_name -> task.v1.DispatchTicketV1
-	33, // 10: nexus.v1.DispatchOfferV1.signed_order:type_name -> task.v1.SignedOrderV2
-	32, // 11: nexus.v1.DispatchResultHeaderV1.winner_ticket:type_name -> task.v1.DispatchTicketV1
-	34, // 12: nexus.v1.DispatchResultHeaderV1.accept:type_name -> task.v1.DispatchAcceptV1
-	27, // 13: nexus.v1.DispatchResultHeaderV1.record_status:type_name -> task.v1.DispatchRecordStatusV1
-	35, // 14: nexus.v1.ResumeOutputRequest.request_envelope:type_name -> nexus.v1.SDKRequestEnvelopeV2
-	36, // 15: nexus.v1.DispatchRecordNoticeV1.record:type_name -> task.v1.DispatchRecordV1
-	37, // 16: nexus.v1.DispatchRecordNoticeV1.dispatch_basis:type_name -> task.v1.DispatchBasisV1
-	38, // 17: nexus.v1.DispatchRecordNoticeV1.input_tokens_attestation:type_name -> task.v1.OrderInputTokensAttestationV1
+	28, // 2: nexus.v1.RecordResultNoticeV1.status:type_name -> task.v1.DispatchRecordStatusV1
+	29, // 3: nexus.v1.RecordResultNoticeV1.reject_code:type_name -> task.v1.DispatchRejectCodeV1
+	26, // 4: nexus.v1.OpenVerifyV1.binding:type_name -> nexus.v1.BuilderMessageBindingV1
+	30, // 5: nexus.v1.VerifierAssignmentNotifyV1.verifiers:type_name -> task.v1.SelectedVerifierV1
+	26, // 6: nexus.v1.VerifierAssignmentNotifyV1.binding:type_name -> nexus.v1.BuilderMessageBindingV1
+	31, // 7: nexus.v1.HandraiseRootNoticeV1.root:type_name -> task.v1.SignedHandraiseRootV1
+	32, // 8: nexus.v1.HandraiseRootNoticeV1.proof:type_name -> task.v1.HandraiseInclusionProofV1
+	33, // 9: nexus.v1.DispatchOfferV1.ticket:type_name -> task.v1.DispatchTicketV1
+	34, // 10: nexus.v1.DispatchOfferV1.signed_order:type_name -> task.v1.SignedOrderV2
+	33, // 11: nexus.v1.DispatchResultHeaderV1.winner_ticket:type_name -> task.v1.DispatchTicketV1
+	35, // 12: nexus.v1.DispatchResultHeaderV1.accept:type_name -> task.v1.DispatchAcceptV1
+	28, // 13: nexus.v1.DispatchResultHeaderV1.record_status:type_name -> task.v1.DispatchRecordStatusV1
+	36, // 14: nexus.v1.ResumeOutputRequest.request_envelope:type_name -> nexus.v1.SDKRequestEnvelopeV2
+	37, // 15: nexus.v1.DispatchRecordNoticeV1.record:type_name -> task.v1.DispatchRecordV1
+	38, // 16: nexus.v1.DispatchRecordNoticeV1.dispatch_basis:type_name -> task.v1.DispatchBasisV1
+	39, // 17: nexus.v1.DispatchRecordNoticeV1.input_tokens_attestation:type_name -> task.v1.OrderInputTokensAttestationV1
 	2,  // 18: nexus.v1.DispatchStreamFrameV1.binding:type_name -> nexus.v1.DispatchStreamBindingV1
-	39, // 19: nexus.v1.DispatchStreamFrameV1.handraise:type_name -> task.v1.StandingHandraiseV1
+	40, // 19: nexus.v1.DispatchStreamFrameV1.handraise:type_name -> task.v1.StandingHandraiseV1
 	12, // 20: nexus.v1.DispatchStreamFrameV1.handraise_root:type_name -> nexus.v1.HandraiseRootNoticeV1
 	13, // 21: nexus.v1.DispatchStreamFrameV1.offer:type_name -> nexus.v1.DispatchOfferV1
-	34, // 22: nexus.v1.DispatchStreamFrameV1.accept:type_name -> task.v1.DispatchAcceptV1
-	40, // 23: nexus.v1.DispatchStreamFrameV1.reject:type_name -> task.v1.DispatchRejectV1
+	35, // 22: nexus.v1.DispatchStreamFrameV1.accept:type_name -> task.v1.DispatchAcceptV1
+	41, // 23: nexus.v1.DispatchStreamFrameV1.reject:type_name -> task.v1.DispatchRejectV1
 	5,  // 24: nexus.v1.DispatchStreamFrameV1.input_request:type_name -> nexus.v1.DispatchInputRequestV1
 	6,  // 25: nexus.v1.DispatchStreamFrameV1.input_response:type_name -> nexus.v1.DispatchInputResponseV1
 	7,  // 26: nexus.v1.DispatchStreamFrameV1.revoke:type_name -> nexus.v1.DispatchRevokeV1
 	8,  // 27: nexus.v1.DispatchStreamFrameV1.record_result:type_name -> nexus.v1.RecordResultNoticeV1
 	10, // 28: nexus.v1.DispatchStreamFrameV1.open_verify:type_name -> nexus.v1.OpenVerifyV1
-	41, // 29: nexus.v1.DispatchStreamFrameV1.verifier_handraise:type_name -> task.v1.VerifierHandraiseV1
+	42, // 29: nexus.v1.DispatchStreamFrameV1.verifier_handraise:type_name -> task.v1.VerifierHandraiseV1
 	11, // 30: nexus.v1.DispatchStreamFrameV1.verifier_assignment:type_name -> nexus.v1.VerifierAssignmentNotifyV1
 	9,  // 31: nexus.v1.DispatchStreamFrameV1.verify_result_submitted:type_name -> nexus.v1.VerifyResultSubmittedNoticeV1
 	3,  // 32: nexus.v1.DispatchStreamFrameV1.ack:type_name -> nexus.v1.StreamAckV1
 	4,  // 33: nexus.v1.DispatchStreamFrameV1.keepalive:type_name -> nexus.v1.StreamKeepaliveV1
 	16, // 34: nexus.v1.DispatchStreamFrameV1.dispatch_record:type_name -> nexus.v1.DispatchRecordNoticeV1
 	17, // 35: nexus.v1.DispatchStreamFrameV1.input_pending:type_name -> nexus.v1.DispatchInputPendingV1
-	18, // 36: nexus.v1.DispatchStreamRequest.frame:type_name -> nexus.v1.DispatchStreamFrameV1
-	18, // 37: nexus.v1.DispatchStreamResponse.frame:type_name -> nexus.v1.DispatchStreamFrameV1
-	42, // 38: nexus.v1.DispatchRosterRoundV1.roster:type_name -> task.v1.DispatchRosterV1
-	30, // 39: nexus.v1.DispatchRosterRoundV1.handraise_root:type_name -> task.v1.SignedHandraiseRootV1
-	35, // 40: nexus.v1.GetDispatchRosterRequest.request_envelope:type_name -> nexus.v1.SDKRequestEnvelopeV2
-	22, // 41: nexus.v1.GetDispatchRosterRequest.roster_request:type_name -> nexus.v1.DispatchRosterRequestV1
-	21, // 42: nexus.v1.GetDispatchRosterResponse.rounds:type_name -> nexus.v1.DispatchRosterRoundV1
-	43, // [43:43] is the sub-list for method output_type
-	43, // [43:43] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	18, // 36: nexus.v1.DispatchStreamFrameV1.session_notice:type_name -> nexus.v1.DispatchSessionNoticeV1
+	19, // 37: nexus.v1.DispatchStreamRequest.frame:type_name -> nexus.v1.DispatchStreamFrameV1
+	19, // 38: nexus.v1.DispatchStreamResponse.frame:type_name -> nexus.v1.DispatchStreamFrameV1
+	43, // 39: nexus.v1.DispatchRosterRoundV1.roster:type_name -> task.v1.DispatchRosterV1
+	31, // 40: nexus.v1.DispatchRosterRoundV1.handraise_root:type_name -> task.v1.SignedHandraiseRootV1
+	36, // 41: nexus.v1.GetDispatchRosterRequest.request_envelope:type_name -> nexus.v1.SDKRequestEnvelopeV2
+	23, // 42: nexus.v1.GetDispatchRosterRequest.roster_request:type_name -> nexus.v1.DispatchRosterRequestV1
+	22, // 43: nexus.v1.GetDispatchRosterResponse.rounds:type_name -> nexus.v1.DispatchRosterRoundV1
+	44, // [44:44] is the sub-list for method output_type
+	44, // [44:44] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_nexus_v1_dispatch_proto_init() }
@@ -2612,7 +2691,7 @@ func file_nexus_v1_dispatch_proto_init() {
 	file_nexus_v1_sdk_auth_proto_init()
 	file_nexus_v1_dispatch_proto_msgTypes[13].OneofWrappers = []any{}
 	file_nexus_v1_dispatch_proto_msgTypes[14].OneofWrappers = []any{}
-	file_nexus_v1_dispatch_proto_msgTypes[16].OneofWrappers = []any{
+	file_nexus_v1_dispatch_proto_msgTypes[17].OneofWrappers = []any{
 		(*DispatchStreamFrameV1_Binding)(nil),
 		(*DispatchStreamFrameV1_Handraise)(nil),
 		(*DispatchStreamFrameV1_HandraiseRoot)(nil),
@@ -2631,8 +2710,9 @@ func file_nexus_v1_dispatch_proto_init() {
 		(*DispatchStreamFrameV1_Keepalive)(nil),
 		(*DispatchStreamFrameV1_DispatchRecord)(nil),
 		(*DispatchStreamFrameV1_InputPending)(nil),
+		(*DispatchStreamFrameV1_SessionNotice)(nil),
 	}
-	file_nexus_v1_dispatch_proto_msgTypes[21].OneofWrappers = []any{
+	file_nexus_v1_dispatch_proto_msgTypes[22].OneofWrappers = []any{
 		(*GetDispatchRosterRequest_RequestEnvelope)(nil),
 		(*GetDispatchRosterRequest_RosterRequest)(nil),
 	}
@@ -2642,7 +2722,7 @@ func file_nexus_v1_dispatch_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexus_v1_dispatch_proto_rawDesc), len(file_nexus_v1_dispatch_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   24,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
