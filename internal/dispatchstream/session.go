@@ -92,7 +92,11 @@ type Config struct {
 	// It does not change what a frame may weigh: an inline offer fits the
 	// one frame bound (dispatch.MaxMessageBytes) every frame has.
 	InlineInputMaxBytes uint64
-	Logger              *slog.Logger
+	// InlineMediaInputMaxBytes is the same for image, video and speech orders
+	// (dispatch.inline_media_input_max_bytes), declared in its own header
+	// (dispatch.InlineMediaInputCapabilityHeader). The two are independent.
+	InlineMediaInputMaxBytes uint64
+	Logger                   *slog.Logger
 }
 
 // ErrInvalidOutgoing marks an Enqueue refusal of the message itself (wrong
@@ -209,6 +213,9 @@ func New(cfg Config) (*Session, error) {
 	}
 	if cfg.InlineInputMaxBytes > dispatch.MaxInlineInputBytes {
 		return nil, fmt.Errorf("dispatchstream: InlineInputMaxBytes %d is above the protocol ceiling %d", cfg.InlineInputMaxBytes, dispatch.MaxInlineInputBytes)
+	}
+	if cfg.InlineMediaInputMaxBytes > dispatch.MaxInlineInputBytes {
+		return nil, fmt.Errorf("dispatchstream: InlineMediaInputMaxBytes %d is above the protocol ceiling %d", cfg.InlineMediaInputMaxBytes, dispatch.MaxInlineInputBytes)
 	}
 	if cfg.HandlerTimeout >= window {
 		return nil, fmt.Errorf("dispatchstream: HandlerTimeout %v must be below KeepaliveEvery*MaxMissed %v", cfg.HandlerTimeout, window)
@@ -378,6 +385,9 @@ func (s *Session) serve(ctx context.Context) (progressed bool, err error) {
 		// nothing strictly decoded changes, so the declaration is safe towards
 		// every Builder release.
 		c.stream.RequestHeader().Set(dispatch.InlineInputCapabilityHeader, declared)
+	}
+	if declared := dispatch.FormatInlineMediaInputCapability(s.cfg.InlineMediaInputMaxBytes); declared != "" {
+		c.stream.RequestHeader().Set(dispatch.InlineMediaInputCapabilityHeader, declared)
 	}
 	s.attests.Store(false)
 	c.stream.RequestHeader().Set(dispatch.InputAttestationCapabilityHeader, dispatch.InputAttestationCapabilityValue)

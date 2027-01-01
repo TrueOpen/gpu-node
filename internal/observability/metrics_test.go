@@ -102,6 +102,20 @@ func TestMetricsReportDispatchAnswers(t *testing.T) {
 	}
 }
 
+func TestMetricsReportInlineOfferInputs(t *testing.T) {
+	state := NodeState{InlineOfferInputs: []InlineOfferInputRow{{Kind: "media", Used: true, Count: 4}, {Kind: "media", Count: 1}}}
+	_, body := scrape(t, func(context.Context) (NodeState, error) { return state, nil })
+	for _, want := range []string{
+		`cortex_dispatch_inline_inputs_total{kind="media",result="used"} 4`,
+		`cortex_dispatch_inline_inputs_total{kind="media",result="unused"} 1`,
+		"# TYPE cortex_dispatch_inline_inputs_total counter",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestMetricsReportAnchorAdmissionOnlyWhenConfigured(t *testing.T) {
 	_, body := scrape(t, func(context.Context) (NodeState, error) { return NodeState{}, nil })
 	if strings.Contains(body, "cortex_anchor_admission") {

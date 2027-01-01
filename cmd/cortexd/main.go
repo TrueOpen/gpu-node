@@ -610,6 +610,13 @@ func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *da
 				}
 			}
 		}
+		if rt.Dispatch != nil {
+			c := rt.Dispatch.Plane().InlineOfferCounts()
+			state.InlineOfferInputs = []observability.InlineOfferInputRow{
+				{Kind: "text", Used: true, Count: c.TextUsed}, {Kind: "text", Count: c.TextUnused},
+				{Kind: "media", Used: true, Count: c.MediaUsed}, {Kind: "media", Count: c.MediaUnused},
+			}
+		}
 		if rt.Store != nil && rt.Dispatch != nil {
 			answers, err := layout.DispatchAnswerCounts(ctx, rt.Store)
 			if err != nil {
