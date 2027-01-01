@@ -395,6 +395,10 @@ func (s *Service) park(ctx context.Context, task TaskRef, heightNow func(context
 	if !keys.CanPark() {
 		return ErrNoDiskCopy
 	}
+	defer keys.lockParked(task.TaskID)()
+	if _, ok := keys.ParkedTask(task.TaskID); ok {
+		return nil
+	}
 	height, err := heightNow(ctx)
 	if err != nil {
 		return err
@@ -407,10 +411,6 @@ func (s *Service) park(ctx context.Context, task TaskRef, heightNow func(context
 	defer auditmaterial.ZeroBytes(packed)
 	if uint64(len(packed)) > MaxBundlePlainBytes {
 		return fmt.Errorf("%w: the bundle exceeds %d bytes", ErrUnsupportedProfile, MaxBundlePlainBytes)
-	}
-	defer keys.lockParked(task.TaskID)()
-	if _, ok := keys.ParkedTask(task.TaskID); ok {
-		return nil
 	}
 	if err := keys.disk.parkTimed(Parked{TaskID: task.TaskID, Builder: task.Builder, Height: height}, packed, &t); err != nil {
 		return fmt.Errorf("%w: task %s: %w", ErrNotParked, hex.EncodeToString(task.TaskID[:]), err)

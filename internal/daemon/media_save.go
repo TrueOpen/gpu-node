@@ -143,8 +143,10 @@ func (d *DiffusionWorker) saveMaterial(taskID string) (*materialSave, error) {
 	if running := s.under(taskID); running != nil {
 		return running, nil
 	}
-	// The disk is read without the lock, which the check before an order takes.
-	if vk.hasParked(id) {
+	// The disk and the key directory are read without the lock, which the check
+	// before an order takes. An order already sampled has its envelope sealed in
+	// the key directory, so a second copy in parked/ is not needed.
+	if vk.hasParked(id) || vk.hasRetainedMaterial(id) {
 		s.settled(taskID)
 		return nil, nil
 	}
@@ -203,7 +205,18 @@ func (d *DiffusionWorker) runMaterialSave(vk videoMaterialKeeper, id [32]byte, t
 	if err != nil {
 		lost, err = try()
 	}
-	if lost {
+	sampled := vk.hasRetainedMaterial(id)
+	if sampled {
+		lost, err = false, nil
+	} else if lost && d.holdsV1SealedMaterial(taskID) {
+		// A key is in the key directory while its envelope is not written yet:
+		// wait for the next try instead of calling the material lost.
+		lost = false
+		if err == nil {
+			err = errors.New("sampled order envelope is not sealed yet")
+		}
+		err = fmt.Errorf("%w: %w", worker.ErrMaterialNotSaved, err)
+	} else if lost {
 		d.markMaterialLost(taskID)
 		err = worker.ErrMaterialLost
 	} else if err != nil {
@@ -224,6 +237,9 @@ func (d *DiffusionWorker) runMaterialSave(vk videoMaterialKeeper, id [32]byte, t
 	if err != nil {
 		d.log.Error("ALARM: the audit material of an order is not saved: its file and receipt are held back",
 			"task_id", taskID, "lost", lost, "took_ms", took.Milliseconds(), "error", err)
+		return
+	}
+	if sampled && !vk.hasParked(id) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), materialSaveLimit)
@@ -260,8 +276,12 @@ func (d *DiffusionWorker) startMaterialSave(ctx context.Context, record diffusio
 // saveEarly writes the material of an order beside its delivery, once.
 func (d *DiffusionWorker) saveEarly(record diffusionTaskRecord) {
 	vk := d.videoMaterialKeeper()
-	id, err := decodeHexHash32(normalTaskID(record.TaskID))
+	taskID := normalTaskID(record.TaskID)
+	id, err := decodeHexHash32(taskID)
 	if err != nil || vk == nil || !vk.diskConfigured() || !d.savesMaterial(record) {
+		return
+	}
+	if vk.hasParked(id) || vk.hasRetainedMaterial(id) {
 		return
 	}
 	failed := func(err error) {
@@ -278,10 +298,16 @@ func (d *DiffusionWorker) saveEarly(record diffusionTaskRecord) {
 	go func() {
 		defer d.saves.saving.Done()
 		defer func() { <-d.saves.early }()
+		if vk.hasParked(id) || vk.hasRetainedMaterial(id) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), materialSaveLimit)
 		defer cancel()
 		began := time.Now()
 		if err := vk.saveEarly(ctx, id); err != nil {
+			if vk.hasParked(id) || vk.hasRetainedMaterial(id) || d.holdsV1SealedMaterial(taskID) {
+				return
+			}
 			failed(err)
 			return
 		}
@@ -300,9 +326,11 @@ func (d *DiffusionWorker) retryMaterialSave(record diffusionTaskRecord) {
 	if !staged && !d.saves.isOwed(record.TaskID) {
 		return
 	}
-	if d.holdsV1SealedMaterial(record.TaskID) {
-		d.saves.settled(record.TaskID) // sampled: the key directory has it
-		return
+	if vk := d.videoMaterialKeeper(); vk != nil {
+		if id, err := decodeHexHash32(normalTaskID(record.TaskID)); err == nil && vk.hasRetainedMaterial(id) {
+			d.saves.settled(record.TaskID) // sampled: the key directory holds its sealed envelope
+			return
+		}
 	}
 	_, _ = d.saveMaterial(record.TaskID)
 }

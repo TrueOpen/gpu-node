@@ -618,6 +618,52 @@ func (s *KeyStore) RetainedMaterial(chainID string, taskID [32]byte) ([32]byte, 
 	return s.phaseMaterial(chainID, taskID, func(string) bool { return true })
 }
 
+// HasRetainedMaterial reports whether any phase of taskID has its key and
+// sealed envelope retained in the key directory (PreparePhase), without reading
+// the envelope bytes into memory.
+func (s *KeyStore) HasRetainedMaterial(chainID string, taskID [32]byte) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.taskDir(taskID)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".phase")
+		if !ok {
+			continue
+		}
+		fpRaw, err := hex.DecodeString(name)
+		if err != nil || len(fpRaw) != 32 {
+			continue
+		}
+		var fp [32]byte
+		copy(fp[:], fpRaw)
+		keyRaw, err := os.ReadFile(filepath.Join(dir, name+".key"))
+		if err != nil {
+			continue
+		}
+		key, err := auditmaterial.KeyFromBytes(keyRaw)
+		auditmaterial.ZeroBytes(keyRaw)
+		if err != nil {
+			continue
+		}
+		match := auditmaterial.Fingerprint(chainID, taskID, key) == fp
+		key.Zero()
+		if !match {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(dir, name+".enc")); err == nil && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *KeyStore) phaseMaterial(chainID string, taskID [32]byte, match func(string) bool) ([32]byte, auditmaterial.Key, []byte, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

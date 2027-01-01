@@ -83,6 +83,7 @@ func (*AuditMaterialPlane) materialNotKept(at int64) bool {
 type videoMaterialKeeper interface {
 	diskConfigured() bool
 	hasParked(id [32]byte) bool
+	hasRetainedMaterial(id [32]byte) bool
 	parkVideo(ctx context.Context, id [32]byte, minHeight uint64) (parked, lost bool, err error)
 	saveEarly(ctx context.Context, id [32]byte) error
 	noteHeight(ctx context.Context, id [32]byte) error
@@ -124,6 +125,13 @@ func (p *AuditMaterialPlane) hasParked(id [32]byte) bool {
 	}
 	_, ok := p.keys.ParkedTask(id)
 	return ok
+}
+
+func (p *AuditMaterialPlane) hasRetainedMaterial(id [32]byte) bool {
+	if p == nil || p.keys == nil {
+		return false
+	}
+	return p.keys.HasRetainedMaterial(p.cfg.ChainID, id)
 }
 
 // HoldsTask reports whether this plane currently retains any sampled audit key,

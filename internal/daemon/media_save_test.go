@@ -1,16 +1,21 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/TrueOpen/cortex/internal/worker"
+	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 	"github.com/TrueOpen/wire/auditmaterial"
 )
 
@@ -108,8 +113,8 @@ func TestLostMaterialIsNeverDelivered(t *testing.T) {
 }
 
 // An order that was sampled before it was saved has its material in the key
-// directory: that is saved, and the engine, which has dropped its copy, is not
-// needed.
+// directory: that counts as saved without writing a second copy to parked/,
+// even if parked/ cannot be written.
 func TestSampledMaterialIsNotLostWithTheEnginesCopy(t *testing.T) {
 	h := savingHarness(t)
 	t.Cleanup(h.worker.saves.saving.Wait)
@@ -118,7 +123,11 @@ func TestSampledMaterialIsNotLostWithTheEnginesCopy(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("no bundle to begin with: %v, %v", ok, err)
 	}
-	if err := os.RemoveAll(filepath.Join(h.plane.cfg.DiskDir, "parked")); err != nil {
+	parked := filepath.Join(h.plane.cfg.DiskDir, "parked")
+	if err := os.RemoveAll(parked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(parked, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h.mu.Lock()
@@ -139,9 +148,61 @@ func TestSampledMaterialIsNotLostWithTheEnginesCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.worker.saves.saving.Wait()
-	if record, err := h.worker.tasks.get(h.taskID); err != nil || record.MaterialLost || !h.plane.hasParked(h.taskIDBytes) {
-		t.Fatalf("lost %v, saved %v, %v", record.MaterialLost, h.plane.hasParked(h.taskIDBytes), err)
+	if record, err := h.worker.tasks.get(h.taskID); err != nil || record.MaterialLost || h.plane.hasParked(h.taskIDBytes) || h.plane.AdmissionBrake().AdmissionBrakeActive() {
+		t.Fatalf("lost %v, parked %v, brake %v, %v", record.MaterialLost, h.plane.hasParked(h.taskIDBytes), h.plane.AdmissionBrake().AdmissionBrakeActive(), err)
 	}
+}
+
+// An order that gets sealed in the key directory while saveMaterial is reading
+// a stage the engine just dropped is treated as saved, never marked lost.
+func TestOrderSealedMidSaveIsTreatedAsSaved(t *testing.T) {
+	h := savingHarness(t)
+	t.Cleanup(h.worker.saves.saving.Wait)
+	h.generate(t)
+	packed, ok, err := h.plane.keys.ParkedBundle(h.taskIDBytes)
+	if err != nil || !ok {
+		t.Fatalf("no bundle to begin with: %v, %v", ok, err)
+	}
+	if err := os.RemoveAll(filepath.Join(h.plane.cfg.DiskDir, "parked")); err != nil {
+		t.Fatal(err)
+	}
+	sealing := &sealMidSaveKeeper{
+		videoMaterialKeeper: *h.worker.videoKeeper.Load(),
+		seal: func() {
+			key, kErr := auditmaterial.NewKey()
+			if kErr != nil {
+				t.Error(kErr)
+				return
+			}
+			env, sErr := auditmaterial.Seal(h.plane.cfg.ChainID, h.taskIDBytes, key, packed)
+			if sErr != nil {
+				t.Error(sErr)
+				return
+			}
+			if _, pErr := h.plane.keys.PreparePhase(h.plane.cfg.ChainID, h.taskIDBytes, "upload", key, env); pErr != nil {
+				t.Error(pErr)
+			}
+		},
+	}
+	h.worker.setVideoMaterialKeeper(sealing)
+	if err := h.await(t, 5*time.Second); err != nil {
+		t.Fatalf("got %v, want nil", err)
+	}
+	h.worker.saves.saving.Wait()
+	if record, err := h.worker.tasks.get(h.taskID); err != nil || record.MaterialLost || h.worker.saves.stopsOrders() {
+		t.Fatalf("lost %v, stopsOrders %v, %v", record.MaterialLost, h.worker.saves.stopsOrders(), err)
+	}
+}
+
+type sealMidSaveKeeper struct {
+	videoMaterialKeeper
+	once sync.Once
+	seal func()
+}
+
+func (k *sealMidSaveKeeper) parkVideo(context.Context, [32]byte, uint64) (bool, bool, error) {
+	k.once.Do(k.seal)
+	return false, true, errors.New("stage dropped after sealing")
 }
 
 // Sealed while a save reads from an engine that has just dropped its copy: the
@@ -323,4 +384,138 @@ func (k *hungKeeper) saveEarly(context.Context, [32]byte) error {
 	k.calls.Add(1)
 	<-k.release
 	return nil
+}
+
+// An order sampled and sealed in the key directory while saveEarly runs emits
+// no alarm when the engine has already deleted its staged copy.
+func TestEarlySaveOfSampledOrderEmitsNoAlarm(t *testing.T) {
+	h := newVideoHarness(t, true, true)
+	var logBuf bytes.Buffer
+	h.worker.log = slog.New(slog.NewTextHandler(&logBuf, nil))
+	record := earlyRecord(t, h)
+	key, err := auditmaterial.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := auditmaterial.Seal(h.plane.cfg.ChainID, h.taskIDBytes, key, []byte("sealed-sampled-bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealing := &earlySealRaceKeeper{
+		videoMaterialKeeper: *h.worker.videoKeeper.Load(),
+		seal: func() {
+			if _, pErr := h.plane.keys.PreparePhase(h.plane.cfg.ChainID, h.taskIDBytes, "upload", key, env); pErr != nil {
+				t.Error(pErr)
+			}
+		},
+	}
+	h.worker.setVideoMaterialKeeper(sealing)
+	h.worker.startMaterialSave(t.Context(), record)
+	h.worker.saves.saving.Wait()
+	if strings.Contains(logBuf.String(), "ALARM") {
+		t.Fatalf("unexpected alarm logged for sampled order: %s", logBuf.String())
+	}
+}
+
+type earlySealRaceKeeper struct {
+	videoMaterialKeeper
+	seal func()
+}
+
+func (k *earlySealRaceKeeper) saveEarly(context.Context, [32]byte) error {
+	k.seal()
+	return errors.New("stage removed after OnMaterialSealed")
+}
+
+// Concurrent early save and post-draw keepUnsampled serialize on the task's
+// parked lock so the engine's bundle is read and packed only once.
+func TestConcurrentEarlySaveAndKeepUnsampledReadBundleOnce(t *testing.T) {
+	h := newVideoHarness(t, true, true)
+	record := earlyRecord(t, h)
+	readsBefore := h.readHits.Load()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		h.worker.startMaterialSave(t.Context(), record)
+		h.worker.saves.saving.Wait()
+	}()
+	go func() {
+		defer wg.Done()
+		if err := h.plane.keepUnsampled(t.Context(), h.taskIDBytes); err != nil {
+			t.Error(err)
+		}
+	}()
+	wg.Wait()
+	// Each bundle build reads file, opening, and input once (3 hits).
+	if got := h.readHits.Load() - readsBefore; got != 3 {
+		t.Fatalf("expected single bundle read (3 file reads), got %d", got)
+	}
+	if !h.plane.hasParked(h.taskIDBytes) {
+		t.Fatal("bundle not parked")
+	}
+}
+
+// An early-saved bundle with Height 0 is kept before the draw by the task
+// record, then raised to the draw height and dropped only after two unknown
+// passes at or above that height (or when recheck_possible flips to false).
+func TestEarlySavedZeroHeightBundleRetentionAndSweep(t *testing.T) {
+	h := newVideoHarness(t, true, true)
+	_ = earlyRecord(t, h)
+	if err := h.plane.saveEarly(t.Context(), h.taskIDBytes); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := h.plane.keys.ParkedTask(h.taskIDBytes); !ok || got.Height != 0 {
+		t.Fatalf("expected Height 0 right after ParkNow, got ok=%v %+v", ok, got)
+	}
+	// Chain does not know the task yet (absent in views -> ErrNotFound), and
+	// Height is still 0, but holdsPreDrawTask keeps it across any number of sweeps.
+	h.keeper.mu.Lock()
+	delete(h.keeper.views, h.taskIDBytes)
+	h.keeper.height = 120
+	h.keeper.mu.Unlock()
+	now := time.Now()
+	for i := range 3 {
+		h.plane.sweepParked(t.Context(), now.Add(time.Duration(i)*time.Hour))
+		if !h.plane.hasParked(h.taskIDBytes) {
+			t.Fatalf("bundle dropped before draw on sweep %d", i)
+		}
+	}
+	// At the draw (height 150), unsampled keepUnsampled raises Height to 150
+	// before the diffusion task record is removed.
+	view := &taskv1.V1AuditMaterialViewV1{AuditKnown: true, DrawHeight: 150, Sampled: false, RecheckPossible: true}
+	h.keeper.mu.Lock()
+	h.keeper.views[h.taskIDBytes] = view
+	h.keeper.mu.Unlock()
+	if err := h.worker.keepUnsampled(t.Context(), h.taskIDBytes, view); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.worker.tasks.remove(h.taskID); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := h.plane.keys.ParkedTask(h.taskIDBytes); !ok || got.Height != 150 {
+		t.Fatalf("expected Height 150 after draw, got ok=%v %+v", ok, got)
+	}
+	// A lagging chain node behind 150 returning NotFound must not count.
+	h.keeper.mu.Lock()
+	delete(h.keeper.views, h.taskIDBytes)
+	h.keeper.height = 149
+	h.keeper.mu.Unlock()
+	h.plane.sweepParked(t.Context(), now.Add(4*time.Hour))
+	h.plane.sweepParked(t.Context(), now.Add(5*time.Hour))
+	if !h.plane.hasParked(h.taskIDBytes) {
+		t.Fatal("bundle dropped by lagging chain node below draw height")
+	}
+	// Once chain height >= 150, first unknown pass marks absent; second removes it.
+	h.keeper.mu.Lock()
+	h.keeper.height = 150
+	h.keeper.mu.Unlock()
+	h.plane.sweepParked(t.Context(), now.Add(6*time.Hour))
+	if !h.plane.hasParked(h.taskIDBytes) {
+		t.Fatal("bundle dropped on first unknown pass")
+	}
+	h.plane.sweepParked(t.Context(), now.Add(7*time.Hour))
+	if h.plane.hasParked(h.taskIDBytes) {
+		t.Fatal("bundle still parked after second unknown pass at >= draw height")
+	}
 }
