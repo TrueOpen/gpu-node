@@ -519,3 +519,129 @@ func TestEarlySavedZeroHeightBundleRetentionAndSweep(t *testing.T) {
 		t.Fatal("bundle still parked after second unknown pass at >= draw height")
 	}
 }
+
+// failingKeeper's writes fail, once they are let go on.
+type failingKeeper struct {
+	videoMaterialKeeper
+	release chan struct{}
+}
+
+func (k *failingKeeper) parkVideo(context.Context, [32]byte, uint64) (bool, bool, error) {
+	<-k.release
+	return false, false, errors.New("the disk takes no write")
+}
+
+// An order whose record is dropped while its save runs is owed nothing once the
+// save has failed: after a test write orders are taken again, whether the
+// record went before the save counted as slow or after.
+func TestSaveOfADroppedRecordLeavesNothingOwed(t *testing.T) {
+	for _, c := range []struct {
+		dropped string
+		slow    time.Duration
+	}{
+		{"before the save is slow", 500 * time.Millisecond},
+		{"after the save is slow", 20 * time.Millisecond},
+	} {
+		t.Run(c.dropped, func(t *testing.T) {
+			old := slowMaterialSave
+			slowMaterialSave = c.slow
+			t.Cleanup(func() { slowMaterialSave = old })
+			h := savingHarness(t)
+			t.Cleanup(h.worker.saves.saving.Wait)
+			h.generateAnyway(t)
+			keeper := *h.worker.videoKeeper.Load()
+			failing := &failingKeeper{videoMaterialKeeper: keeper, release: make(chan struct{})}
+			h.worker.setVideoMaterialKeeper(failing)
+			if save, err := h.worker.saveMaterial(h.taskID); err != nil || save == nil {
+				t.Fatalf("no save under way: %v", err)
+			}
+			if c.slow < 100*time.Millisecond {
+				untilTrue(t, h.worker.saves.stopsOrders)
+			} else if h.worker.saves.stopsOrders() {
+				t.Log("the save counted as slow before the record was dropped")
+			}
+			record, err := h.worker.tasks.get(h.taskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.worker.forgetWithContext(t.Context(), record, "test"); err != nil {
+				t.Fatal(err)
+			}
+			// The save is still under way and slow: orders stop for the disk's sake.
+			untilTrue(t, h.worker.saves.stopsOrders)
+			close(failing.release)
+			h.worker.saves.saving.Wait()
+			h.worker.setVideoMaterialKeeper(keeper)
+			if h.worker.saves.isOwed(h.taskID) {
+				t.Fatal("a save is owed for an order that has no record")
+			}
+			if err := h.await(t, time.Second); !errors.Is(err, worker.ErrMaterialLost) {
+				t.Fatalf("got %v, want ErrMaterialLost: the order is not delivered", err)
+			}
+			if !h.worker.saves.stopsOrders() {
+				t.Fatal("orders are taken before a test write")
+			}
+			if h.plane.probeDisk(); h.plane.AdmissionBrake().AdmissionBrakeActive() {
+				t.Fatal("orders stay stopped for an order that has no record")
+			}
+		})
+	}
+}
+
+// A save that keeps failing keeps orders stopped, through passes over the
+// records and test writes, for as long as the order needs its material; once
+// the material is on disk by another way, or is gone for good, the next pass
+// settles it and a test write lets orders in.
+func TestOwedSaveIsSettledOnceTheOrderNeedsNone(t *testing.T) {
+	for _, why := range []string{"kept after the draw", "lost"} {
+		t.Run(why, func(t *testing.T) {
+			h := savingHarness(t)
+			t.Cleanup(h.worker.saves.saving.Wait)
+			h.generateAnyway(t)
+			keeper := *h.worker.videoKeeper.Load()
+			failing := &failingKeeper{videoMaterialKeeper: keeper, release: make(chan struct{})}
+			close(failing.release)
+			h.worker.setVideoMaterialKeeper(failing)
+			if save, err := h.worker.saveMaterial(h.taskID); err != nil || save == nil {
+				t.Fatalf("no save under way: %v", err)
+			}
+			h.worker.saves.saving.Wait()
+			record, err := h.worker.tasks.get(h.taskID)
+			if err != nil || record.MaterialLost {
+				t.Fatalf("lost %v, %v", record.MaterialLost, err)
+			}
+			brake := h.plane.AdmissionBrake()
+			for range 3 {
+				h.worker.retryMaterialSave(record)
+				h.worker.saves.saving.Wait()
+				h.plane.probeDisk()
+				if !h.worker.saves.isOwed(h.taskID) || !brake.AdmissionBrakeActive() {
+					t.Fatal("orders are taken while a save is owed")
+				}
+			}
+			if err := h.await(t, 50*time.Millisecond); !errors.Is(err, worker.ErrMaterialNotSaved) || errors.Is(err, worker.ErrMaterialLost) {
+				t.Fatalf("got %v, want ErrMaterialNotSaved", err)
+			}
+			h.worker.saves.saving.Wait()
+			if why == "lost" {
+				h.worker.markMaterialLost(h.taskID)
+			} else if err := h.plane.keepUnsampled(t.Context(), h.taskIDBytes); err != nil || !h.plane.hasParked(h.taskIDBytes) {
+				t.Fatalf("not kept: %v", err)
+			}
+			if record, err = h.worker.tasks.get(h.taskID); err != nil || record.MaterialLost != (why == "lost") {
+				t.Fatalf("lost %v, %v", record.MaterialLost, err)
+			}
+			h.worker.retryMaterialSave(record)
+			h.worker.saves.saving.Wait()
+			if h.worker.saves.isOwed(h.taskID) {
+				t.Fatal("still owed")
+			}
+			if !h.worker.saves.stopsOrders() {
+				t.Fatal("orders are taken before a test write")
+			}
+			if h.plane.probeDisk(); brake.AdmissionBrakeActive() {
+				t.Fatal("orders stay stopped after the test write")
+			}
+		})
+	}
+}

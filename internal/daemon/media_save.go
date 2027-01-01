@@ -46,7 +46,8 @@ type materialSave struct {
 type materialSaves struct {
 	mu      sync.Mutex
 	running map[string]*materialSave
-	// owed are the orders whose save failed or is slow, until it succeeds.
+	// owed are the orders whose save failed or is slow, until it succeeds or the
+	// order needs none any more (materialSettled, settleClosed).
 	owed map[string]struct{}
 	// doubt is set by a failed or slow save or probe, and cleared by the next
 	// probe that succeeds while nothing is owed.
@@ -104,6 +105,34 @@ func (s *materialSaves) isOwed(taskID string) bool {
 	return owed
 }
 
+// settleClosed drops what is owed for an order whose record is gone: the order
+// is closed, and no pass over the records would take its save up again. It is
+// asked after the order is noted as owed, so that a record dropped at that
+// moment (forgetWithContext removes the record first and settles after) leaves
+// nothing behind either way.
+func (d *DiffusionWorker) settleClosed(taskID string) bool {
+	if _, err := d.tasks.get(taskID); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	d.saves.settled(taskID)
+	return true
+}
+
+// materialSettled reports an order that no save is owed for any more: its
+// material is on disk or sealed for its audit, is gone for good, or is of a kind
+// this node keeps none of.
+func (d *DiffusionWorker) materialSettled(record diffusionTaskRecord) bool {
+	if record.MaterialLost || !d.savesMaterial(record) {
+		return true
+	}
+	vk := d.videoMaterialKeeper()
+	if vk == nil || !vk.diskConfigured() {
+		return true
+	}
+	id, err := decodeHexHash32(normalTaskID(record.TaskID))
+	return err == nil && (vk.hasParked(id) || vk.hasRetainedMaterial(id))
+}
+
 // under returns the save of a task that is under way, or nil.
 func (s *materialSaves) under(taskID string) *materialSave {
 	s.mu.Lock()
@@ -153,10 +182,12 @@ func (d *DiffusionWorker) saveMaterial(taskID string) (*materialSave, error) {
 	record, err := d.tasks.get(taskID)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		s.settled(taskID)
 		return nil, fmt.Errorf("%w: the task has no record", worker.ErrMaterialLost)
 	case err != nil:
 		return nil, fmt.Errorf("%w: %w", worker.ErrMaterialNotSaved, err)
 	case record.MaterialLost:
+		s.settled(taskID)
 		return nil, worker.ErrMaterialLost
 	case !d.savesMaterial(record):
 		return nil, nil
@@ -189,7 +220,7 @@ func (d *DiffusionWorker) runMaterialSave(vk videoMaterialKeeper, id [32]byte, t
 			s.owe(taskID)
 		}
 		s.mu.Unlock()
-		if running {
+		if running && !d.settleClosed(taskID) {
 			d.log.Error("ALARM: no new orders are taken: the audit material of an order is slow to reach the disk, and its file is not delivered before",
 				"task_id", taskID, "waited", slowMaterialSave)
 		}
@@ -223,17 +254,19 @@ func (d *DiffusionWorker) runMaterialSave(vk videoMaterialKeeper, id [32]byte, t
 		err = fmt.Errorf("%w: %w", worker.ErrMaterialNotSaved, err)
 	}
 	took := time.Since(began)
-	_, recordErr := d.tasks.get(taskID)
 	s.mu.Lock()
 	delete(s.running, taskID)
 	if err == nil || lost {
 		delete(s.owed, taskID)
-	} else if !errors.Is(recordErr, os.ErrNotExist) {
+	} else {
 		s.owe(taskID)
 	}
 	save.err = err
 	close(save.done)
 	s.mu.Unlock()
+	if err != nil && !lost {
+		d.settleClosed(taskID)
+	}
 	if err != nil {
 		d.log.Error("ALARM: the audit material of an order is not saved: its file and receipt are held back",
 			"task_id", taskID, "lost", lost, "took_ms", took.Milliseconds(), "error", err)
@@ -317,13 +350,22 @@ func (d *DiffusionWorker) saveEarly(record diffusionTaskRecord) {
 
 // retryMaterialSave takes up again, on a pass over the records, what is owed,
 // and what an earlier process left unsaved of an order staged in the engine's
-// memory. Video has its own retry (retryVideoPark).
+// memory. Video has its own retry (retryVideoPark). What is owed for an order
+// that needs no save any more is dropped here, for video too.
 func (d *DiffusionWorker) retryMaterialSave(record diffusionTaskRecord) {
-	if !d.savesFirst() || record.MaterialLost || d.keepsVideo(record) {
+	if !d.savesFirst() {
+		return
+	}
+	owed := d.saves.isOwed(record.TaskID)
+	if owed && d.materialSettled(record) {
+		d.saves.settled(record.TaskID)
+		return
+	}
+	if record.MaterialLost || d.keepsVideo(record) {
 		return
 	}
 	staged := record.MM7Loopback || d.isMM7Loopback()
-	if !staged && !d.saves.isOwed(record.TaskID) {
+	if !staged && !owed {
 		return
 	}
 	if vk := d.videoMaterialKeeper(); vk != nil {
