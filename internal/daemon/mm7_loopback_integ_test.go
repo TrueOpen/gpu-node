@@ -1023,6 +1023,7 @@ func TestMM7R37RestartTTLBoundaryDroppedGetContainerAlarmR38Retry409AndR311R312(
 	chain.mu.Lock()
 	chain.v1ProtocolEnabled = false
 	chain.mu.Unlock()
+	dw1.v1Flag.refresh = time.Nanosecond // the held flag is not used
 	if err := dw1.ServesProfile(makeSnap(m16Hash)); err == nil {
 		t.Fatal("M-6: expected ServesProfile to refuse profile when chain v1_protocol_enabled is false")
 	}

@@ -421,6 +421,7 @@ func (f *fakeDispatchChain) CurrentServiceKey(_ context.Context, participant, op
 	if participant == chainclient.ParticipantTypeCortexNode {
 		return f.cortexKey, nil
 	}
+	f.calls["CurrentServiceKey:"+operator]++
 	k, ok := f.builderKeys[operator]
 	if !ok {
 		return chainclient.ServiceKeySnapshot{}, chainclient.ErrNotFound

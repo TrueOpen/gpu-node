@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -58,6 +59,19 @@ type heldVrfKey struct {
 // back to reading the VRF keys at every height: orders of the next epoch
 // arrive then, and only a read at their own height answers them.
 const vrfRereadBlocks = 20
+
+// outsideHeldSet reports whether the held read-ahead set knows the BuilderSet
+// and builder is not in it. Such a Builder dispatches nothing, so its keys are
+// not read ahead; an offer it sends anyway is evaluated with reads of its own.
+func (f *dispatchFacts) outsideHeldSet(builder string) bool {
+	w := f.warm.Load()
+	if w == nil {
+		return false
+	}
+	w.facts.mu.Lock()
+	defer w.facts.mu.Unlock()
+	return w.facts.set != nil && !slices.Contains(w.facts.set.Builders, builder)
+}
 
 // servingEpoch is the epoch whose VRF keys are active in the state committed
 // at height. The chain activates the keys of an epoch in the EndBlock of the

@@ -36,7 +36,7 @@ const (
 //
 // An audit-only node never takes an order: its configuration, not its load,
 // makes it refuse every offer. Nothing would use the held set there, so it
-// reads nothing ahead.
+// reads nothing ahead. Neither does a node whose intake is closed (warmOnce).
 func (d *Dispatcher) RunWarm(ctx context.Context) error {
 	if d.cfg.AuditOnly {
 		<-ctx.Done()
@@ -55,6 +55,13 @@ func (d *Dispatcher) RunWarm(ctx context.Context) error {
 }
 
 func (d *Dispatcher) warmOnce(ctx context.Context) {
+	// While the node takes no orders nothing would use the held set. It is
+	// dropped, not kept: its age is judged by the heights this loop reads, so
+	// once intake opens again a set kept from before would pass for a fresh one.
+	if draining, _ := d.cfg.Local.Draining(); draining {
+		d.chain.warm.Store(nil)
+		return
+	}
 	height, err := d.cfg.Chain.CommittedHeight(ctx)
 	if err != nil || height <= d.chain.WarmHeight() {
 		return
@@ -66,10 +73,13 @@ func (d *Dispatcher) warmOnce(ctx context.Context) {
 }
 
 // warmReads are the order-independent reads of evaluateOffer at height: this
-// node's service key, node, bond and the liability params, the BuilderSet,
-// every configured Builder's service key and, unless the one held for the
-// epoch still serves, VRF key (warmVrfKey), the support scope of
-// every supported profile, and the epoch beacon of height's own epoch.
+// node's service key, node, bond and the liability params, the BuilderSet, the
+// support scope of every supported profile, the epoch beacon of height's own
+// epoch and, for every configured Builder in the BuilderSet, its service key and,
+// unless the one held for the epoch still serves, VRF key (warmVrfKey). The
+// service key is read at every height: the connection checks each Builder's key
+// at each new height too (dispatchstream's verifyBuilder), and finds the answer
+// of this read in the client's cache instead of making the first frame wait.
 func (d *Dispatcher) warmReads(ctx context.Context, height uint64) []func(*dispatchFacts) error {
 	op := d.cfg.Operator
 	reads := []func(*dispatchFacts) error{
@@ -84,6 +94,9 @@ func (d *Dispatcher) warmReads(ctx context.Context, height uint64) []func(*dispa
 		func(c *dispatchFacts) error { _, err := c.DispatchEpochAt(ctx, height, height); return err },
 	}
 	for b := range d.cfg.Builders {
+		if d.chain.outsideHeldSet(b) {
+			continue
+		}
 		reads = append(reads,
 			func(c *dispatchFacts) error {
 				_, err := c.CurrentServiceKey(ctx, chainclient.ParticipantTypeBuilder, b, height)

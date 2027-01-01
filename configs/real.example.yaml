@@ -313,9 +313,11 @@ dispatch:
   # pending, unbonding, jailed). While it is, the standing handraise is
   # withdrawn and offers are refused with the reason dispatch_paused; both
   # resume when the chain clears it. Also logs when the period's order quota
-  # is used up. Off by default; no effect on a chain without the query.
-  # honour_chain_pause: false
-  # chain_pause_refresh_ms: 5000
+  # is used up. The answer is refreshed in the background, so an offer does
+  # not wait for it. Off when the line is absent; no effect on a chain without
+  # the query.
+  honour_chain_pause: true
+  # chain_pause_refresh_ms: 5000   # an answer over three times as old is waited for
   # A signed refusal counts in a Builder's reject rate unless the order is
   # above the bounds its network exempts (the Builder's
   # reject_rate_exempt_output_tokens / reject_rate_exempt_input_bytes): keep

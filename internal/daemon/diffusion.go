@@ -130,6 +130,10 @@ type DiffusionWorker struct {
 	mm7ReadyProbed    bool
 	mm7DeleteMu       sync.Mutex
 	mm7PendingDeletes map[string]MM7PendingDeleteEntry
+
+	// v1Flag holds the chain's v1_protocol_enabled (v1ProtocolOff).
+	v1FlagOnce sync.Once
+	v1Flag     *heldAnswer[v1ProtocolFlag]
 }
 
 // DiffusionAuditChain is the chain read the opening watcher needs.
