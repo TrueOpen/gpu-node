@@ -362,6 +362,7 @@ func (d *Dispatcher) finishOfferInputCheck(c *offerInputCheck, res offerInputRes
 	}
 	// The accept took the input (sendAccept); whatever is left goes.
 	d.forgetOfferInputCheck(c.ticketHash, c)
+	d.settleEarlyInfer(c.ticketHash)
 }
 
 // offerInputPending reports an input still missing shortly before answer_by_ms.

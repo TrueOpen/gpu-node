@@ -259,6 +259,10 @@ type DispatcherConfig struct {
 	// own; 0 uses none. Inline input above it is read before the accept
 	// (offerInputCheck), as before.
 	InlineMediaInputMaxBytes uint64
+	// EarlyTextInference asks the engine for a text order that carries its
+	// input once the order is checked, beside the writes of its accept
+	// (early_infer.go). dispatch.early_text_inference sets it; off by default.
+	EarlyTextInference bool
 	// AsyncInlineInputCommit commits an inline offer's input on its own
 	// goroutine after the accept is on the stream (commitInlineInputAsync)
 	// instead of on the stream loop. The zero value keeps the input commit on

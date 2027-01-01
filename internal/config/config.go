@@ -788,6 +788,13 @@ type DispatchConfig struct {
 	// way wherever it came from, and the generation starts only once it is
 	// stored.
 	InlineMediaInputMaxBytes uint64 `yaml:"inline_media_input_max_bytes"`
+	// EarlyTextInference asks the engine for a text order that carries its
+	// input (inline_input_max_bytes) as soon as the order has passed every
+	// check and holds its slot, instead of after the accept is sent and the
+	// input stored. Nothing of the answer leaves the node before all of that is
+	// done, as without it; an order that is not accepted, or is withdrawn, ends
+	// the request. Off by default.
+	EarlyTextInference bool `yaml:"early_text_inference"`
 	// AsyncInlineInputCommit commits an inline offer's input on its own
 	// goroutine once the accept is on the stream, so the stream loop takes the
 	// next offer without waiting for the input's file and WAL syncs. Off by

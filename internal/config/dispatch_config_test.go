@@ -179,3 +179,19 @@ func TestDispatchLocalOrderLimitsAreRead(t *testing.T) {
 		t.Fatalf("limits = %+v", d)
 	}
 }
+
+func TestDispatchEarlyTextInferenceDefaultsToOff(t *testing.T) {
+	var d DispatchConfig
+	if err := yaml.Unmarshal([]byte("inline_input_max_bytes: 262144\n"), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.EarlyTextInference {
+		t.Fatal("early_text_inference must default to false")
+	}
+	if err := yaml.Unmarshal([]byte("early_text_inference: true\n"), &d); err != nil {
+		t.Fatal(err)
+	}
+	if !d.EarlyTextInference {
+		t.Fatal("early_text_inference must parse true when enabled")
+	}
+}

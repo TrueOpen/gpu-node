@@ -148,6 +148,7 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 		AttestationAnswerMargin: ms(d.AttestationAnswerMarginMS),
 		InlineInputMaxBytes:     d.InlineInputMaxBytes, InlineMediaInputMaxBytes: d.InlineMediaInputMaxBytes,
 		AsyncInlineInputCommit:  d.AsyncInlineInputCommit,
+		EarlyTextInference:      d.EarlyTextInference,
 		AnchorMaxSequenceTokens: d.AnchorMaxSequenceTokens, AnchorInputBytesPerToken: d.AnchorInputBytesPerToken, AnchorRequireSequenceLimit: true,
 		SweepEvery: cfg.SweepEvery, Chain: cfg.DispatchChain, Local: cfg.Local, Anchor: cfg.Anchor, AnchorAdmission: cfg.AnchorAdmission, ChainPause: cfg.ChainPause, Admission: cfg.Admission, AuditOnly: cfg.AuditOnly, Diffusion: cfg.Diffusion, AuditMaterial: cfg.AuditMaterial, MaterialRoom: cfg.MaterialRoom, MaterialReservationGraceBlocks: cfg.MaterialReservationGraceBlocks, Handraise: hr, Leases: leases,
 		Infer: cfg.Runner, Inputs: cfg.Evidence, Evidence: cfg.Evidence, OutputConfirmation: storedOutputConfirmation(cfg.Evidence), TrashGrace: cfg.TrashGrace, Sign: cfg.Sign, Store: cfg.Store, Builders: dEnq,

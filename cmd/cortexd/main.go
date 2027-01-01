@@ -1298,6 +1298,7 @@ func newTaskRunnerWithDiffusion(cfg config.Config, rt *daemon.Runtime, diffusion
 		Diagnostic:                 logTaskRunnerDiagnostic,
 		OnQuarantinedEffect:        logQuarantinedKeeperEffect,
 		Diffusion:                  diffusion,
+		EarlyTextInference:         cfg.Dispatch.EarlyTextInference,
 	}
 	link := wireDispatchRunnerConfig(&runnerCfg, rt)
 	if err := wireReleaseSlotAtDelivery(&runnerCfg, cfg, link); err != nil {
