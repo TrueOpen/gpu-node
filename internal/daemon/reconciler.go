@@ -15,6 +15,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/modelregistry"
 	"github.com/TrueOpen/cortex/internal/store/layout"
+	"github.com/TrueOpen/cortex/internal/txclient"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 )
 
@@ -313,6 +314,9 @@ func (r *Reconciler) Apply(ctx context.Context, events []chainclient.KeeperEvent
 		if event.Type == chainclient.KeeperEventDeadlineSwept && event.TaskID == "" {
 			continue
 		}
+		if commitSweep(event) {
+			continue
+		}
 		acceptedTaskHash := snapshot.Assignment.AcceptedTaskHash
 		if len(acceptedTaskHash) != 32 {
 			r.quarantine(&event, fmt.Sprintf("%s for task %s is missing accepted_task_hash", event.Type, event.TaskID))
@@ -352,7 +356,7 @@ func (r *Reconciler) terminalEffectFromLocalState(ctx context.Context, event cha
 		return ReconcilerEffect{}, false
 	}
 	effectType, ok := reconcilerEffectFor(event.Type)
-	if !ok || effectType != ReconcilerEffectTaskTerminal {
+	if !ok || effectType != ReconcilerEffectTaskTerminal || commitSweep(event) {
 		return ReconcilerEffect{}, false
 	}
 	taskHash, ok := r.opts.LocalTaskHash(ctx, event.TaskID)
@@ -376,6 +380,12 @@ func canonicalEffectEvent(event chainclient.KeeperEvent) chainclient.KeeperEvent
 	event.Payload = nil
 	event.Attributes = nil
 	return event
+}
+
+// commitSweep reports the sweep of a commit deadline. It ends the commit window; the end
+// of a task has events of its own.
+func commitSweep(event chainclient.KeeperEvent) bool {
+	return event.Type == chainclient.KeeperEventDeadlineSwept && event.Attributes["deadline_kind"] == txclient.DeadlineKindVerifyCommit
 }
 
 func reconcilerEffectFor(eventType chainclient.KeeperEventType) (ReconcilerEffectType, bool) {

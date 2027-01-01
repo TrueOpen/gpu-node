@@ -66,6 +66,9 @@ type VerifierAdmission struct {
 	// taken. Only a finished claim suppresses a duplicate: suppressing on an
 	// attempt would strand the task whenever the attempt failed or crashed.
 	Completed bool `json:"completed"`
+	// BuilderConfirmed says that the receipt and the output the Builder announced
+	// matched the Keeper. It is stored before the handraise is sent.
+	BuilderConfirmed bool `json:"builder_confirmed,omitempty"`
 }
 
 // TaskRecord holds Keeper-authoritative facts shared by both roles. It is
