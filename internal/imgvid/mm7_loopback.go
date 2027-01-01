@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -86,6 +87,49 @@ var (
 	// from the local worker so TaskRunner halts immediately without retrying (中-2).
 	ErrMM7ContentPolicyRefused = errors.New("mm7 content policy refused (HTTP 451)")
 )
+
+// mm7EngineStateUncertainError wraps an error from an MM7 generation POST when
+// no definitive non-hung HTTP status response was received, leaving it
+// unconfirmed whether the local worker's inference thread has exited.
+type mm7EngineStateUncertainError struct {
+	err error
+}
+
+func (e *mm7EngineStateUncertainError) Error() string { return e.err.Error() }
+func (e *mm7EngineStateUncertainError) Unwrap() error { return e.err }
+
+// IsMM7EngineStateUncertain reports whether err came from an MM7 generation
+// POST whose server-side GPU execution state is unconfirmed (a client/context
+// timeout, a transport disconnect before an HTTP status response, or an
+// explicit worker_hung status). Pre-POST PutStageInput errors, complete
+// non-hung HTTP status responses (e.g. 503 verify_backlog_high,
+// 503 insufficient_vram, 500, 409, 4xx), and post-200 stage/unpack errors
+// return false because run_ivc_blocking guarantees the worker thread is not
+// running that generation.
+func IsMM7EngineStateUncertain(err error) bool {
+	var target *mm7EngineStateUncertainError
+	return errors.As(err, &target)
+}
+
+func wrapMM7GenerationPostError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrMM7UntrustedEndpoint) || errors.Is(err, ErrMM7RedirectRefused) || errors.Is(err, ErrMM7SecretInvalid) {
+		return err
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return err
+	}
+	var svcErr *ServiceError
+	if errors.As(err, &svcErr) {
+		if strings.Contains(strings.ToLower(svcErr.Message), "worker_hung") {
+			return &mm7EngineStateUncertainError{err: err}
+		}
+		return err
+	}
+	return &mm7EngineStateUncertainError{err: err}
+}
 
 // ValidateMM7OrderID checks the canonical 64-lowercase-hex order ID rule
 // enforced by cortexd and llm-multimodal-worker (R3-13 L-1: rejects ".", "..",
@@ -1349,7 +1393,7 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 		respLimit := maxBytes*int64(wantN)*2 + 4096
 		body, hdr, _, dErr := target.doRequest(reqCtx, http.MethodPost, endpoint, ivcHeaders, encoded, respLimit, true, true)
 		if dErr != nil {
-			return Generated{}, dErr
+			return Generated{}, wrapMM7GenerationPostError(dErr)
 		}
 		respHeaders = hdr
 		parsedFile, pErr := unpackMM7ImageResponseBody(body, wantN, maxBytes)
@@ -1427,7 +1471,7 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 		}
 		body, hdr, _, dErr := target.doRequest(reqCtx, http.MethodPost, "/audio/speech", ivcHeaders, encoded, maxBytes, true, true)
 		if dErr != nil {
-			return Generated{}, dErr
+			return Generated{}, wrapMM7GenerationPostError(dErr)
 		}
 		respHeaders = hdr
 		body = canonicalizeMM7StreamingWAV(body, entry.Speech.Channels, entry.Speech.SampleRate)

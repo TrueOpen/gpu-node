@@ -206,6 +206,7 @@ type ServiceHealth struct {
 	DeleteOrder bool            `json:"delete_order,omitempty"`
 	Busy        bool            `json:"busy,omitempty"`
 	InFlight    int             `json:"in_flight,omitempty"`
+	Error       string          `json:"error,omitempty"`
 }
 
 // Health reads the service's health answer.
@@ -219,6 +220,9 @@ func (s *Service) Health(ctx context.Context) (ServiceHealth, error) {
 		return health, fmt.Errorf("decode the ivc service health answer: %w", err)
 	}
 	if !health.OK {
+		if health.Error != "" {
+			return health, fmt.Errorf("the ivc service reports it is not ok: %s", health.Error)
+		}
 		return health, errors.New("the ivc service reports it is not ok")
 	}
 	return health, nil
@@ -238,7 +242,7 @@ func (s *Service) Idle(ctx context.Context, uncommittedTaskID string) (idle, sup
 		}
 		return false, true, err
 	}
-	if health.Busy || health.InFlight > 0 {
+	if !health.OK || health.Busy || health.InFlight > 0 {
 		return false, true, nil
 	}
 	if uncommittedTaskID != "" && health.DeleteOrder {
