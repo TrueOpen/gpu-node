@@ -30,6 +30,9 @@ type SupportRenewer struct {
 	// still reads stale; zero once the chain shows support fresh. Only Run's
 	// goroutine touches it.
 	submittedAt time.Time
+	// unanswered counts the successful submissions the chain has not shown a
+	// refresh for; each one doubles the time to the next.
+	unanswered int
 	// withdrawnAt spaces the withdrawals of support for models this node
 	// cannot judge, per model.
 	withdrawnAt map[string]time.Time
@@ -91,6 +94,10 @@ type SupportRenewerConfig struct {
 // batch loses the entry, and the relay contract recovers by retrying the same
 // material while it is valid.
 const SupportResubmitInterval = 2 * time.Minute
+
+// SupportResubmitMax is the longest time between two submissions of the same
+// confirmation.
+const SupportResubmitMax = 30 * time.Minute
 
 // SupportWithdrawRetry spaces the tries of a withdrawal that failed.
 const SupportWithdrawRetry = 15 * time.Second
@@ -210,7 +217,7 @@ func (r *SupportRenewer) RunOnce(ctx context.Context) (settled bool) {
 			continue
 		}
 		now := r.cfg.Now()
-		if !r.submittedAt.IsZero() && now.Sub(r.submittedAt) < r.cfg.ResubmitAfter {
+		if !r.submittedAt.IsZero() && now.Sub(r.submittedAt) < r.resubmitAfter() {
 			// The last submission has not shown on chain yet.
 			return false
 		}
@@ -219,13 +226,27 @@ func (r *SupportRenewer) RunOnce(ctx context.Context) (settled bool) {
 			return false
 		}
 		r.submittedAt = now
+		r.unanswered++
 		if r.cfg.OnRenewal != nil {
 			r.cfg.OnRenewal(profile.ModelID, remaining)
 		}
 		return false
 	}
-	r.submittedAt = time.Time{}
+	r.submittedAt, r.unanswered = time.Time{}, 0
 	return settled
+}
+
+// resubmitAfter is the time from the last submission to the next one while
+// support stays stale. It doubles with every submission: the chain accepts a
+// confirmation without refreshing a row whose declaration is not active yet, and
+// sending the same thing at a steady rate changes nothing. A lost submission is
+// still repeated many times inside the quarter of the window that is left.
+func (r *SupportRenewer) resubmitAfter() time.Duration {
+	wait := r.cfg.ResubmitAfter
+	for i := 1; i < r.unanswered && wait < SupportResubmitMax; i++ {
+		wait *= 2
+	}
+	return min(wait, max(SupportResubmitMax, r.cfg.ResubmitAfter))
 }
 
 // withdrawUnjudgeable asks Judge about every configured model and returns

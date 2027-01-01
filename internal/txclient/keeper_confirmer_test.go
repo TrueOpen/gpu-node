@@ -90,17 +90,35 @@ func TestKeeperConfirmerConfirmsDeclareAgainstCurrentCapabilityState(t *testing.
 	}
 }
 
-func TestKeeperConfirmerUsesNodeLevelModelSupportKeyForBatchRefresh(t *testing.T) {
-	reader := &confirmationReader{support: chainclient.ModelSupportSnapshot{
-		OperatorAddress: "node-1", ModelID: "0101010101010101010101010101010101010101010101010101010101010101", DeclaredSupport: true,
-		SupportVersion: 1, LastRefreshHeight: 42,
-	}}
-	confirmed, err := NewKeeperConfirmer(reader).Confirm(context.Background(), Request{TaskID: "support", Kind: MsgBatchConfirmModelSupport, Payload: validPayload(t, MsgBatchConfirmModelSupport)}, InclusionResult{Code: CodeOK, Height: 42})
-	if err != nil || !confirmed {
-		t.Fatalf("Confirm(MsgBatchConfirmModelSupport) = %v, %v", confirmed, err)
+// The chain accepts a daily confirmation without moving a row it does not need to
+// move, so no state of the row may hold the confirmation back.
+func TestKeeperConfirmerTakesABatchRefreshAsConfirmedOnInclusion(t *testing.T) {
+	request := Request{TaskID: "support", Kind: MsgBatchConfirmModelSupport, Payload: validPayload(t, MsgBatchConfirmModelSupport)}
+	row := chainclient.ModelSupportSnapshot{
+		OperatorAddress: "node-1", ModelID: strings.Repeat("01", 32), DeclaredSupport: true, SupportVersion: 1,
 	}
-	if reader.supportProvider != "node-1" || reader.supportModel != "0101010101010101010101010101010101010101010101010101010101010101" {
-		t.Fatalf("support query = %q/%q, want node-level key", reader.supportProvider, reader.supportModel)
+	for _, tt := range []struct {
+		name    string
+		refresh chainclient.Uint64String
+		err     error
+	}{
+		{name: "row refreshed by this transaction", refresh: 42},
+		{name: "row refreshed earlier in the epoch", refresh: 30},
+		{name: "row skipped by the chain", refresh: 1},
+		{name: "row not found", err: chainclient.ErrNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			support := row
+			support.LastRefreshHeight = tt.refresh
+			confirmer := NewKeeperConfirmer(&confirmationReader{support: support, supportErr: tt.err})
+			confirmed, err := confirmer.Confirm(context.Background(), request, InclusionResult{Code: CodeOK, Height: 42})
+			if err != nil || !confirmed {
+				t.Fatalf("Confirm() = %v, %v, want confirmed", confirmed, err)
+			}
+			if confirmed, err := confirmer.Confirm(context.Background(), request, InclusionResult{Code: 1148, Height: 42}); err == nil || confirmed {
+				t.Fatalf("Confirm(refused) = %v, %v, want an error", confirmed, err)
+			}
+		})
 	}
 }
 
@@ -225,6 +243,7 @@ type confirmationReader struct {
 	capability            chainclient.ModelCapabilitySnapshot
 	capabilityErr         error
 	support               chainclient.ModelSupportSnapshot
+	supportErr            error
 	settlement            chainclient.TaskSettlementSnapshot
 	challengeCommit       chainclient.ChallengeCommitSnapshot
 	challengeResult       chainclient.ChallengeResultReceiptSnapshot
@@ -264,7 +283,7 @@ func (r *confirmationReader) Profile(_ context.Context, modelID, profileVersion 
 }
 func (r *confirmationReader) ModelSupport(_ context.Context, provider, model string) (chainclient.ModelSupportSnapshot, error) {
 	r.supportProvider, r.supportModel = provider, model
-	return r.support, nil
+	return r.support, r.supportErr
 }
 func (r *confirmationReader) ModelCapability(_ context.Context, provider, model string) (chainclient.ModelCapabilitySnapshot, error) {
 	r.capabilityProvider, r.capabilityModel = provider, model
