@@ -92,7 +92,9 @@ def ram_gb() -> float:
 
 def existing_parent(path: str) -> str:
     p = pathlib.Path(path).absolute()
-    while not p.exists():
+    while not p.is_dir():
+        if p == p.parent:
+            break
         p = p.parent
     return str(p)
 
@@ -129,13 +131,23 @@ def swap_on() -> bool:
 def fsync_latency_ms(path: str, count: int = 60, size: int = 4096) -> Dict[str, float]:
     """Latency of small synced writes, the pattern of the node's own store."""
     data, took = os.urandom(size), []
-    with tempfile.TemporaryFile(dir=existing_parent(path)) as fh:
-        for _ in range(count):
-            t = time.perf_counter()
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-            took.append((time.perf_counter() - t) * 1000)
+    fd, tmp_path = tempfile.mkstemp(prefix=".trueopen-fsync-", dir=existing_parent(path))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fd = -1
+            for _ in range(count):
+                t = time.perf_counter()
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+                took.append((time.perf_counter() - t) * 1000)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(tmp_path)
+        except FileNotFoundError:
+            pass
     took.sort()
     return {"p50": statistics.median(took), "p99": took[min(len(took) - 1, int(len(took) * 0.99))], "max": took[-1]}
 
