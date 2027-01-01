@@ -12,7 +12,7 @@ import json
 import math
 import os
 import pathlib
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import doctor, porttest
 from .chain import Chain, ChainError
@@ -21,8 +21,10 @@ from .ui import Refused, say, step, text
 
 REGISTER, DECLARE = "1-register.json", "2-declare-models.json"
 SERVICE_FUNDS = 1_000_000  # atomic units: 1 USDC, which makes the account and pays fees that are not waived
-# Four registering messages took 280,000 gas and one declaration 115,000 on the chain's own test network; this leaves several times that.
-BASE_GAS, GAS_PER_MESSAGE = 300_000, 300_000
+# Five registering messages (including model declaration) used 443,217 gas on trueopen-testnet-2,
+# and an account's first transaction on chain is capped at 1,000,000 gas (AnteHandler code 41).
+BASE_GAS, GAS_PER_MESSAGE = 150_000, 150_000
+FIRST_TX_MAX_GAS = 950_000
 WORKER = "SERVICE_ROLE_LOCK_V1_WORKER"
 STAKE = "/hub.v1.MsgStakeService"
 MAX_FEE = 2_000_000  # the price of gas is what a chain node says, so it is not trusted without a limit
@@ -32,9 +34,11 @@ def b64(hex_text: str) -> str:
     return base64.b64encode(bytes.fromhex(hex_text)).decode()
 
 
-def unsigned_tx(messages: List[Dict[str, Any]], fee_denom: str, gas_price: Any) -> Dict[str, Any]:
+def unsigned_tx(messages: List[Dict[str, Any]], fee_denom: str, gas_price: Any, max_gas: Optional[int] = None) -> Dict[str, Any]:
     """Signed with `noded tx sign`, sent with `noded tx broadcast`. The fee is the node's lowest price for the gas."""
     gas = BASE_GAS + GAS_PER_MESSAGE * len(messages)
+    if max_gas is not None:
+        gas = min(gas, max_gas)
     fee = math.ceil(gas * gas_price)
     return {"body": {"messages": messages, "memo": "", "timeout_height": "0", "extension_options": [], "non_critical_extension_options": []},
             "auth_info": {"signer_infos": [], "fee": {"amount": [{"denom": fee_denom, "amount": str(fee)}] if fee else [], "gas_limit": str(gas), "payer": "", "granter": ""}}, "signatures": []}
@@ -175,7 +179,11 @@ def next_steps(cfg: Dict[str, Any], bond: int, journal: Journal) -> None:
                   f"Decide on the bond: at least {doctor.usdc(facts['lacking'])} now" + (f"; one order is at most 1/{share} of it" if share else "") + ". Then run this, which writes the file to sign:")
             print(f"\n   ./node.sh next-steps --root {root} --bond <USDC>\n")
             return
-    files = {name: unsigned_tx(messages, denom, price) for name, messages in ((REGISTER, now), (DECLARE, later)) if messages}
+    first_max = None if facts["registered"] else FIRST_TX_MAX_GAS
+    files = {
+        name: unsigned_tx(messages, denom, price, max_gas=first_max if name == REGISTER else None)
+        for name, messages in ((REGISTER, now), (DECLARE, later)) if messages
+    }
     for name, tx in files.items():
         if fee_of(tx) > MAX_FEE:
             raise Refused(f"The chain node asks for a fee of {doctor.usdc(fee_of(tx))}, more than the limit of {doctor.usdc(MAX_FEE)}; that is not normal. No file was written. Use another chain node.",

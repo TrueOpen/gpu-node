@@ -412,7 +412,7 @@ class MoneyTest(base.PlanCase):
         self.handler.price = "1000uusdc"
         with self.assertRaises(Refused) as got:
             self.steps(self.BOND)
-        self.assertIn("1,500 USDC", got.exception.en)
+        self.assertIn("750 USDC", got.exception.en)
         self.assertEqual(os.listdir(os.path.join(self.root, "transactions")), [])
 
     def test_no_bond_or_too_little_is_not_complete(self):

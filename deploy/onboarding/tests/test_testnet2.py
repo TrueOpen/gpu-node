@@ -1,7 +1,9 @@
 """Unit tests for trueopen-testnet-2 network config and manifest_hash domain framing."""
+from fractions import Fraction
 import hashlib
 import http.server
 import json
+import os
 import pathlib
 import struct
 import sys
@@ -259,6 +261,213 @@ class Testnet2Test(unittest.TestCase):
             unk_rows = doctor.check_on_chain(target2)
         self.assertEqual([r.level for r in unk_rows], [doctor.FAIL])
         self.assertIn("unsupported manifest_version", unk_rows[0].en)
+
+    def test_first_tx_gas_limit_within_chain_cap_and_faucet_budget(self):
+        op = "trueopen1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq5q9v4k"
+        svc = "trueopen1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq000001"
+        reg = {"service_address": svc, "stake_service_action": json.dumps({"register": {"service_pubkey": "AA=="}})}
+        net = {"chain_id": "trueopen-testnet-2", "fee_denom": "uusdc", "rpc_endpoint": "https://rpc.example", "rest_endpoint": "https://rest.example"}
+        m1, m2 = "e5" * 32, "e1" * 32
+        row1 = {"model": "demo-480p", "chain_model_id": m1, "profile_version": 1, "env_class_id": "aa" * 32}
+        row2 = {"model": "demo-720p", "chain_model_id": m2, "profile_version": 1, "env_class_id": "aa" * 32}
+
+        def make_chain(waived_units: int, gas_price_str: str, registered: bool = False):
+            def fake_json(_self, url: str):
+                if url.endswith("/TrueOpen/hub/v1/params"):
+                    return {"params": {
+                        "service": {
+                            "service_bond_min_initial": {"atomic_units": "1000000"},
+                            "worker_bond_floor_by_tier": [{"resource_tier": 3, "min_bond": {"atomic_units": "238100000"}}],
+                            "worker_bond_order_value_multiple": 10,
+                        },
+                        "dispatch_weight": {"stakeless_admission": False},
+                        "no_bond": {"admission_check_rule": 1, "waived_bond": {"atomic_units": str(waived_units)}},
+                        "epoch": {"epoch_length_blocks": "720"},
+                    }}
+                if "/TrueOpen/hub/v1/model/0x" in url:
+                    return {"model": {"support_min_stake": "1000000", "pending_support_min_stake": "0"}}
+                if "/TrueOpen/hub/v1/profile/0x" in url:
+                    return {"profile": {"min_stake": "1000000", "resource_tier": 3}}
+                if url.endswith("/status"):
+                    return {"result": {"node_info": {"network": "trueopen-testnet-2"},
+                                       "sync_info": {"latest_block_height": "1440", "latest_block_time": "2026-12-31T00:00:00Z", "catching_up": False}}}
+                if "/TrueOpen/hub/v1/cortex_node/" in url:
+                    return {"node": {"current_service_address": svc}} if registered else None
+                if "/TrueOpen/hub/v1/service_bond/" in url:
+                    return {"bond": {"active_bond": "0", "effective_active_bond": "0", "effective_bond_epoch": "2",
+                                     "status": "SERVICE_BOND_STATUS_REGISTERED", "role_lock": "SERVICE_ROLE_LOCK_V1_WORKER"}} if registered else None
+                if "/TrueOpen/task/v1/operator_env_class/" in url:
+                    return {}
+                if "/TrueOpen/hub/v1/model_support/" in url:
+                    return None
+                if "/cosmos/auth/v1beta1/accounts/" in url:
+                    return {"account": {}} if registered else None
+                if "/cosmos/base/node/v1beta1/config" in url:
+                    return {"minimum_gas_price": gas_price_str}
+                if url.endswith("/TrueOpen/task/v1/params"):
+                    return {"params": {"verification": {
+                        "v1_protocol_enabled": True, "upload_window_blocks": 100, "anchor_late_window_blocks": 200,
+                        "anchor_timeout_rolling_window_blocks": 1000, "transition_cheat_jail_tier1_blocks": 1000,
+                        "late_unsubmitted_window_blocks": 1000, "cheat_rolling_window_blocks": 1000,
+                        "anchor_timeout_free_count": 1, "anchor_timeout_slash_bps": 100,
+                        "late_unsubmitted_slash_tier1_bps": 500, "transition_cheat_slash_tier1_bps": 500,
+                        "transition_cheat_slash_tier2_bps": 2000, "transition_cheat_slash_tier3_bps": 10000,
+                    }}}
+                return None
+            return fake_json
+
+        # 1) Unregistered 5-msg 0-bond single-tx: gas_limit in (443_217, 950_000] and fee fits inside 5 USDC faucet.
+        for price_str, expected_fee in (("0.005uusdc", 4500), ("0.025uusdc", 22500)):
+            with mock.patch.object(chainmod.Chain, "json", make_chain(100_000_000_000, price_str)):
+                with tempfile.TemporaryDirectory() as td:
+                    for d in ("keys", "state", "transactions"):
+                        pathlib.Path(td, d).mkdir()
+                    pathlib.Path(td, "keys", "registration.json").write_text(json.dumps(reg))
+                    cfg = {"root": td, "net": net, "operator": op, "rows": [row1], "public_host": "203.0.113.7", "public_port": 18464, "ports": {"keys": 18464}}
+                    with mock.patch.object(porttest, "proven", return_value=True):
+                        plan.next_steps(cfg, 0, journalmod.Journal(td))
+                    tx = json.loads(pathlib.Path(td, "transactions", plan.REGISTER).read_text())
+                    self.assertEqual(len(tx["body"]["messages"]), 5)
+                    gas_limit = int(tx["auth_info"]["fee"]["gas_limit"])
+                    self.assertGreater(gas_limit, 443_217)
+                    self.assertLessEqual(gas_limit, plan.FIRST_TX_MAX_GAS)
+                    self.assertLess(gas_limit, 1_000_000)
+                    self.assertEqual(gas_limit, 900_000)
+                    fee = plan.fee_of(tx)
+                    self.assertEqual(fee, expected_fee)
+                    self.assertLess(plan.SERVICE_FUNDS + fee, 5_000_000)
+
+        # 2) Unregistered 2-model 7-msg 0-bond single-tx: capped at FIRST_TX_MAX_GAS (950,000 < 1,000,000).
+        with mock.patch.object(chainmod.Chain, "json", make_chain(100_000_000_000, "0.025uusdc")):
+            with tempfile.TemporaryDirectory() as td:
+                for d in ("keys", "state", "transactions"):
+                    pathlib.Path(td, d).mkdir()
+                pathlib.Path(td, "keys", "registration.json").write_text(json.dumps(reg))
+                cfg = {"root": td, "net": net, "operator": op, "rows": [row1, row2], "public_host": "203.0.113.7", "public_port": 18464, "ports": {"keys": 18464}}
+                with mock.patch.object(porttest, "proven", return_value=True):
+                    plan.next_steps(cfg, 0, journalmod.Journal(td))
+                tx = json.loads(pathlib.Path(td, "transactions", plan.REGISTER).read_text())
+                self.assertEqual(len(tx["body"]["messages"]), 7)
+                self.assertEqual(int(tx["auth_info"]["fee"]["gas_limit"]), plan.FIRST_TX_MAX_GAS)
+                self.assertLess(int(tx["auth_info"]["fee"]["gas_limit"]), 1_000_000)
+
+        # 3) Legacy normal bond path (4-msg 1-register + 1-msg 2-declare-models): both under 1,000,000 with >2.5x headroom.
+        with mock.patch.object(chainmod.Chain, "json", make_chain(0, "0.005uusdc")):
+            with tempfile.TemporaryDirectory() as td:
+                for d in ("keys", "state", "transactions"):
+                    pathlib.Path(td, d).mkdir()
+                pathlib.Path(td, "keys", "registration.json").write_text(json.dumps(reg))
+                cfg = {"root": td, "net": net, "operator": op, "rows": [row1], "public_host": "203.0.113.7", "public_port": 18464, "ports": {"keys": 18464}}
+                with mock.patch.object(porttest, "proven", return_value=True):
+                    plan.next_steps(cfg, 238_100_000, journalmod.Journal(td))
+                reg_tx = json.loads(pathlib.Path(td, "transactions", plan.REGISTER).read_text())
+                dec_tx = json.loads(pathlib.Path(td, "transactions", plan.DECLARE).read_text())
+                self.assertEqual(len(reg_tx["body"]["messages"]), 4)
+                self.assertEqual(int(reg_tx["auth_info"]["fee"]["gas_limit"]), 750_000)
+                self.assertEqual(len(dec_tx["body"]["messages"]), 1)
+                self.assertEqual(int(dec_tx["auth_info"]["fee"]["gas_limit"]), 300_000)
+
+        # 4) Already-registered account (sequence > 0) declaring many models is NOT capped at FIRST_TX_MAX_GAS.
+        many_rows = [{"model": f"m{i}", "chain_model_id": f"{i:064x}", "profile_version": 1, "env_class_id": "aa" * 32} for i in range(4)]
+        with mock.patch.object(chainmod.Chain, "json", make_chain(100_000_000_000, "0.005uusdc", registered=True)):
+            with tempfile.TemporaryDirectory() as td:
+                for d in ("keys", "state", "transactions"):
+                    pathlib.Path(td, d).mkdir()
+                pathlib.Path(td, "keys", "registration.json").write_text(json.dumps(reg))
+                cfg = {"root": td, "net": net, "operator": op, "rows": many_rows, "public_host": "203.0.113.7", "public_port": 18464, "ports": {"keys": 18464}}
+                plan.next_steps(cfg, 0, journalmod.Journal(td))
+                tx = json.loads(pathlib.Path(td, "transactions", plan.REGISTER).read_text())
+                self.assertEqual(len(tx["body"]["messages"]), 8)
+                self.assertGreater(int(tx["auth_info"]["fee"]["gas_limit"]), plan.FIRST_TX_MAX_GAS)
+
+        # Direct unsigned_tx check with Fraction gas price.
+        tx_direct = plan.unsigned_tx([{"@type": "/a"}] * 5, "uusdc", Fraction("0.025"), max_gas=plan.FIRST_TX_MAX_GAS)
+        self.assertEqual(int(tx_direct["auth_info"]["fee"]["gas_limit"]), 900_000)
+        self.assertEqual(plan.fee_of(tx_direct), 22_500)
+
+    def test_disk_latency_walks_to_existing_dir_stays_linked_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as td:
+            nested = os.path.join(td, "does-not-exist", "deep", "node-root")
+            self.assertEqual(hostinfo.existing_parent(nested), os.path.abspath(td))
+
+            # Regular file and broken symlink must also walk up to the enclosing existing directory.
+            regular_file = os.path.join(td, "plain-file")
+            pathlib.Path(regular_file).write_text("x")
+            self.assertEqual(hostinfo.existing_parent(regular_file), os.path.abspath(td))
+            broken_link = os.path.join(td, "dangling")
+            os.symlink(os.path.join(td, "missing-target"), broken_link)
+            self.assertEqual(hostinfo.existing_parent(broken_link), os.path.abspath(td))
+
+            # Verify the probe file stays linked during os.fsync (preventing ENOENT on FUSE mounts) and is removed afterwards.
+            real_fsync = os.fsync
+            seen_linked = []
+
+            def spy_fsync(fd: int) -> None:
+                probes = [n for n in os.listdir(td) if n.startswith(".trueopen-fsync-")]
+                seen_linked.append(len(probes) == 1)
+                real_fsync(fd)
+
+            with mock.patch.object(os, "fsync", side_effect=spy_fsync):
+                res = hostinfo.fsync_latency_ms(nested, count=3, size=64)
+            self.assertEqual(len(seen_linked), 3)
+            self.assertTrue(all(seen_linked), "probe file must remain linked during fsync")
+            self.assertGreaterEqual(res["p50"], 0.0)
+            self.assertEqual([n for n in os.listdir(td) if n.startswith(".trueopen-fsync-")], [])
+            self.assertFalse(os.path.exists(os.path.join(td, "does-not-exist")))
+
+            # doctor.check_resources succeeds cleanly on non-existent nested --root and leaves no temp file.
+            table = {"models": [{"id": "demo", "needs": {"disk_gb": 1, "ram_gb": 1}}]}
+            target = doctor.Target(table=table, root=nested, models=["demo"])
+            with mock.patch.object(hostinfo, "cpu_quota", return_value=(8, 8.0)), \
+                 mock.patch.object(hostinfo, "ram_gb", return_value=64.0), \
+                 mock.patch.object(hostinfo, "disk_free_gb", return_value=200.0):
+                rows = doctor.check_resources(target)
+            lat_row = next(r for r in rows if r.name == "disk-latency")
+            self.assertIn(lat_row.level, (doctor.PASS, doctor.WARN))
+            self.assertEqual([n for n in os.listdir(td) if n.startswith(".trueopen-fsync-")], [])
+
+    def test_gateway_reachability_partial_online_warns_zero_online_fails(self):
+        net = {"chain_id": "trueopen-testnet-2", "rpc_endpoint": "https://rpc.example:443", "rest_endpoint": "https://rest.example:443"}
+        target = doctor.Target(table={"models": []}, root="/tmp", models=[], net=net)
+        seven_builders = [{"address": f"b{i}", "uri": f"https://198.51.100.{i}:8080"} for i in range(1, 8)]
+        live_hosts = {"rpc.example", "rest.example", "198.51.100.3", "198.51.100.4", "198.51.100.7"}
+
+        def run_net(builders, reachable_hosts):
+            def fake_probe(host, _port, **_kw):
+                if host in reachable_hosts:
+                    return {"median_ms": 50.0, "failed": 0, "count": 10}
+                return {"median_ms": None, "failed": 10, "count": 10}
+
+            with mock.patch.object(hostinfo, "tcp_probe", side_effect=fake_probe), \
+                 mock.patch.object(chainmod.Chain, "status", return_value={"chain_id": "trueopen-testnet-2", "height": 1000, "block_age_s": 1.0, "catching_up": False}), \
+                 mock.patch.object(chainmod.Chain, "server_time_offset", return_value=0.0), \
+                 mock.patch.object(chainmod.Chain, "builders", return_value=builders):
+                return [r for r in doctor.check_network(target) if r.name == "gateway"]
+
+        # 1) 3/7 Builders reachable -> 3 PASS, 4 WARN (non-blocking), 0 FAIL.
+        gw_rows = run_net(seven_builders, live_hosts)
+        self.assertEqual(len(gw_rows), 7)
+        self.assertEqual(sum(1 for r in gw_rows if r.level == doctor.PASS), 3)
+        self.assertEqual(sum(1 for r in gw_rows if r.level == doctor.WARN), 4)
+        self.assertEqual(sum(1 for r in gw_rows if r.level == doctor.FAIL), 0)
+        self.assertTrue(all("other gateways are reachable" in r.en for r in gw_rows if r.level == doctor.WARN))
+
+        # 2) 0/7 Builders reachable -> all 7 FAIL (hard blocking).
+        gw_rows = run_net(seven_builders, {"rpc.example", "rest.example"})
+        self.assertEqual(len(gw_rows), 7)
+        self.assertEqual(sum(1 for r in gw_rows if r.level == doctor.FAIL), 7)
+
+        # 3) 1/1 single Builder offline -> FAIL (hard blocking).
+        gw_rows = run_net([{"address": "b1", "uri": "https://198.51.100.1:8080"}], {"rpc.example", "rest.example"})
+        self.assertEqual([r.level for r in gw_rows], [doctor.FAIL])
+
+        # 4) Builders exist on chain but NONE published a URI -> FAIL (zero reachable must hard-fail).
+        gw_rows = run_net([{"address": "b1", "uri": ""}, {"address": "b2", "uri": ""}], {"rpc.example", "rest.example"})
+        self.assertTrue(any(r.level == doctor.FAIL for r in gw_rows))
+
+        # 5) Chain lists zero builders -> FAIL.
+        gw_rows = run_net([], {"rpc.example", "rest.example"})
+        self.assertEqual([r.level for r in gw_rows], [doctor.FAIL])
 
 
 if __name__ == "__main__":

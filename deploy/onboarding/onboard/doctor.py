@@ -609,11 +609,30 @@ def check_network(t: Target) -> List[Row]:
         builders = chain.builders()
         if not builders:
             out.append(Row(FAIL, "gateway", "The chain lists no gateway.", "The chain lists no gateway.", "Check rest_endpoint in the network file.", "Check rest_endpoint in the network file."))
-        for i, b in enumerate(builders, 1):
-            if b["uri"]:
-                out.append(link_row("gateway", f"Gateway {i}", f"Gateway {i}", b["uri"]))
+        else:
+            gw_rows: List[Row] = []
+            reachable = 0
+            for i, b in enumerate(builders, 1):
+                if b["uri"]:
+                    row = link_row("gateway", f"Gateway {i}", f"Gateway {i}", b["uri"])
+                    if row.level != FAIL:
+                        reachable += 1
+                    gw_rows.append(row)
+                else:
+                    gw_rows.append(Row(WARN, "gateway", f"Gateway {i} published no address", f"Gateway {i} published no address"))
+            if reachable > 0:
+                for row in gw_rows:
+                    if row.level == FAIL:
+                        msg = f"{row.en} (other gateways are reachable)"
+                        out.append(Row(WARN, row.name, msg, msg, row.fix_zh, row.fix_en))
+                    else:
+                        out.append(row)
             else:
-                out.append(Row(WARN, "gateway", f"Gateway {i} published no address", f"Gateway {i} published no address"))
+                out.extend(gw_rows)
+                if not any(row.level == FAIL for row in gw_rows):
+                    out.append(Row(FAIL, "gateway", "No listed gateway is reachable.", "No listed gateway is reachable.",
+                                   "Check the firewall and DNS; some networks resolve names to a wrong address.",
+                                   "Check the firewall and DNS; some networks resolve names to a wrong address."))
     except (ChainError, OSError, KeyError, ValueError) as err:
         out.append(Row(FAIL, "chain", f"Reading the chain failed: {err}", f"Reading the chain failed: {err}", "Check the network file and the firewall.", "Check the network file and the firewall."))
     return out
