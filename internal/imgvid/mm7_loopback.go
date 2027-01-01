@@ -99,21 +99,26 @@ func (e *mm7EngineStateUncertainError) Error() string { return e.err.Error() }
 func (e *mm7EngineStateUncertainError) Unwrap() error { return e.err }
 
 // IsMM7EngineStateUncertain reports whether err came from an MM7 generation
-// POST whose server-side GPU execution state is unconfirmed (a client/context
-// timeout, a transport disconnect before an HTTP status response, or an
-// explicit worker_hung status). Pre-POST PutStageInput errors, complete
-// non-hung HTTP status responses (e.g. 503 verify_backlog_high,
-// 503 insufficient_vram, 500, 409, 4xx), and post-200 stage/unpack errors
-// return false because run_ivc_blocking guarantees the worker thread is not
-// running that generation.
+// POST whose server-side GPU execution state is unconfirmed: a client/context
+// timeout or transport disconnect before an HTTP status response arrived, an
+// HTTP 504 request_timeout / 499 client_disconnected where asyncio.wait_for
+// returned while the underlying ThreadPoolExecutor GPU thread may still be
+// running, or an explicit worker_hung status. Pre-POST PutStageInput errors,
+// HTTP 200 response-body read/size errors (sent only after run_ivc_blocking
+// exited and released the GPU slot), and other definite HTTP status responses
+// (e.g. 408, 409, 429, 451, 500, 503 verify_backlog_high / insufficient_vram)
+// return false.
 func IsMM7EngineStateUncertain(err error) bool {
 	var target *mm7EngineStateUncertainError
 	return errors.As(err, &target)
 }
 
-func wrapMM7GenerationPostError(err error) error {
+func wrapMM7GenerationPostError(status int, err error) error {
 	if err == nil {
 		return nil
+	}
+	if status == http.StatusOK {
+		return err
 	}
 	if errors.Is(err, ErrMM7UntrustedEndpoint) || errors.Is(err, ErrMM7RedirectRefused) || errors.Is(err, ErrMM7SecretInvalid) {
 		return err
@@ -123,7 +128,9 @@ func wrapMM7GenerationPostError(err error) error {
 	}
 	var svcErr *ServiceError
 	if errors.As(err, &svcErr) {
-		if strings.Contains(strings.ToLower(svcErr.Message), "worker_hung") {
+		if svcErr.Status == http.StatusGatewayTimeout ||
+			svcErr.Status == 499 ||
+			strings.Contains(strings.ToLower(svcErr.Message), "worker_hung") {
 			return &mm7EngineStateUncertainError{err: err}
 		}
 		return err
@@ -1391,9 +1398,9 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 		}
 		// JSON base64 response is ~4/3 of raw PNG bytes per image plus JSON wrapper.
 		respLimit := maxBytes*int64(wantN)*2 + 4096
-		body, hdr, _, dErr := target.doRequest(reqCtx, http.MethodPost, endpoint, ivcHeaders, encoded, respLimit, true, true)
+		body, hdr, status, dErr := target.doRequest(reqCtx, http.MethodPost, endpoint, ivcHeaders, encoded, respLimit, true, true)
 		if dErr != nil {
-			return Generated{}, wrapMM7GenerationPostError(dErr)
+			return Generated{}, wrapMM7GenerationPostError(status, dErr)
 		}
 		respHeaders = hdr
 		parsedFile, pErr := unpackMM7ImageResponseBody(body, wantN, maxBytes)
@@ -1469,9 +1476,9 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 		if mErr != nil {
 			return Generated{}, fmt.Errorf("encode mm7 speech request: %w", mErr)
 		}
-		body, hdr, _, dErr := target.doRequest(reqCtx, http.MethodPost, "/audio/speech", ivcHeaders, encoded, maxBytes, true, true)
+		body, hdr, status, dErr := target.doRequest(reqCtx, http.MethodPost, "/audio/speech", ivcHeaders, encoded, maxBytes, true, true)
 		if dErr != nil {
-			return Generated{}, wrapMM7GenerationPostError(dErr)
+			return Generated{}, wrapMM7GenerationPostError(status, dErr)
 		}
 		respHeaders = hdr
 		body = canonicalizeMM7StreamingWAV(body, entry.Speech.Channels, entry.Speech.SampleRate)

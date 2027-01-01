@@ -24,6 +24,46 @@ const (
 
 var _ intakeGated = (*DiffusionWorker)(nil)
 
+type taskExecLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockTaskExecution acquires the per-taskID execution lock that serializes an
+// active GenerateDiffusion attempt (through d.tasks.putIfAbsent) against any
+// background uncommitted-order cleanup in closeIntakeUntilEngineIdle.
+//
+// Lock ordering invariant: taskExecLock.mu MUST always be acquired outside
+// engineGate.mu; callers holding engineGate.mu or taskLocksMu must never call
+// lockTaskExecution.
+func (d *DiffusionWorker) lockTaskExecution(taskID string) func() {
+	if d == nil || taskID == "" {
+		return func() {}
+	}
+	d.taskLocksMu.Lock()
+	if d.taskLocks == nil {
+		d.taskLocks = make(map[string]*taskExecLock)
+	}
+	entry, ok := d.taskLocks[taskID]
+	if !ok {
+		entry = &taskExecLock{}
+		d.taskLocks[taskID] = entry
+	}
+	entry.refs++
+	d.taskLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		d.taskLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(d.taskLocks, taskID)
+		}
+		d.taskLocksMu.Unlock()
+	}
+}
+
 type engineIdleGate struct {
 	mu           sync.Mutex
 	gate         func(closed bool)
@@ -171,6 +211,63 @@ func (g *engineIdleGate) isStopped() bool {
 	return g.stopped
 }
 
+func (d *DiffusionWorker) removePendingEngineTasks(done ...string) {
+	if d == nil || len(done) == 0 {
+		return
+	}
+	g := &d.engineGate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.pendingTasks) == 0 {
+		return
+	}
+	drop := make(map[string]struct{}, len(done))
+	for _, id := range done {
+		if id != "" {
+			drop[id] = struct{}{}
+		}
+	}
+	kept := g.pendingTasks[:0]
+	for _, existing := range g.pendingTasks {
+		if _, remove := drop[existing]; !remove {
+			kept = append(kept, existing)
+		}
+	}
+	g.pendingTasks = kept
+}
+
+func (d *DiffusionWorker) probeUncommittedServiceTaskIdle(tid string) bool {
+	if d == nil || tid == "" {
+		return true
+	}
+	unlock := d.lockTaskExecution(tid)
+	defer unlock()
+
+	if d.engineGenerations.Load() > 0 {
+		return false
+	}
+	if d.tasks.dir != "" {
+		_, recErr := d.tasks.get(tid)
+		if !errors.Is(recErr, os.ErrNotExist) {
+			if recErr == nil {
+				// A subsequent retry of tid already committed its task record:
+				// remove tid from pendingTasks and never issue DELETE /v1/order/<tid>.
+				d.removePendingEngineTasks(tid)
+				return true
+			}
+			// Fail-closed on transient disk read errors: never issue DELETE.
+			return false
+		}
+	}
+	tCtx, tCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	tIdle, tSup, tErr := d.probeEngineIdle(tCtx, tid)
+	tCancel()
+	if tErr != nil || (!tIdle && tSup) {
+		return false
+	}
+	return true
+}
+
 func (d *DiffusionWorker) closeIntakeUntilEngineIdle(uncommittedTaskID string, onIdle ...func(context.Context)) {
 	g := &d.engineGate
 	g.mu.Lock()
@@ -213,7 +310,10 @@ func (d *DiffusionWorker) closeIntakeUntilEngineIdle(uncommittedTaskID string, o
 		return
 	}
 	poll := d.engineIdlePoll()
-	probeAll := func() bool {
+	probeAll := func() (bool, []string) {
+		if d.engineGenerations.Load() > 0 {
+			return false, nil
+		}
 		g.mu.Lock()
 		tasks := append([]string(nil), g.pendingTasks...)
 		g.mu.Unlock()
@@ -222,17 +322,17 @@ func (d *DiffusionWorker) closeIntakeUntilEngineIdle(uncommittedTaskID string, o
 		idle, supported, err := d.probeEngineIdle(checkCtx, "")
 		cancel()
 		if err != nil || (!idle && supported) {
-			return false
+			return false, nil
 		}
 		for _, tid := range tasks {
-			tCtx, tCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			tIdle, tSup, tErr := d.probeEngineIdle(tCtx, tid)
-			tCancel()
-			if tErr != nil || (!tIdle && tSup) {
-				return false
+			if !d.probeUncommittedServiceTaskIdle(tid) {
+				return false, nil
 			}
 		}
-		return true
+		if d.engineGenerations.Load() > 0 {
+			return false, nil
+		}
+		return true, tasks
 	}
 	go func() {
 		defer g.wg.Done()
@@ -244,7 +344,8 @@ func (d *DiffusionWorker) closeIntakeUntilEngineIdle(uncommittedTaskID string, o
 				return
 			case <-ticker.C:
 			}
-			if !probeAll() {
+			ok1, _ := probeAll()
+			if !ok1 {
 				continue
 			}
 			// Require two consecutive idle observations when recovering from an
@@ -254,19 +355,23 @@ func (d *DiffusionWorker) closeIntakeUntilEngineIdle(uncommittedTaskID string, o
 				return
 			case <-time.After(min(poll, 100*time.Millisecond)):
 			}
-			if !probeAll() {
+			ok2, verifiedTasks := probeAll()
+			if !ok2 {
 				continue
 			}
+			d.removePendingEngineTasks(verifiedTasks...)
 			g.mu.Lock()
 			callbacks := g.onIdle
 			g.onIdle = nil
-			g.pendingTasks = nil
 			g.mu.Unlock()
 			for _, cb := range callbacks {
 				if g.isStopped() {
 					return
 				}
 				cb(context.Background())
+			}
+			if d.engineGenerations.Load() > 0 {
+				continue
 			}
 			g.mu.Lock()
 			if !g.stopped && (len(g.pendingTasks) > 0 || len(g.onIdle) > 0) {
@@ -362,18 +467,23 @@ func (d *DiffusionWorker) ensureEngineIdleOrGate(
 func (d *DiffusionWorker) afterWithdrawnServiceOrder(
 	ctx context.Context,
 	taskID, model string,
-	hadRecord bool,
+	uncommitted bool,
 	deadline time.Time,
 	genErr error,
 ) {
-	uncommitted := ""
-	if !hadRecord {
-		uncommitted = taskID
+	uncommittedID := ""
+	if uncommitted {
+		uncommittedID = taskID
 	}
 	if genErr == nil {
 		// /v1/generate returned a complete commitment while EngineContext kept
 		// the request open: the generation is finished; drop uncommitted files.
-		if !hadRecord && d.cfg.Service != nil {
+		if uncommitted && d.cfg.Service != nil {
+			if d.tasks.dir != "" {
+				if _, recErr := d.tasks.get(taskID); !errors.Is(recErr, os.ErrNotExist) {
+					return
+				}
+			}
 			cleanCtx, cancel := worker.EngineContext(ctx)
 			reqCtx, reqCancel := context.WithTimeout(cleanCtx, 5*time.Second)
 			_, _, _ = d.cfg.Service.Idle(reqCtx, taskID)
@@ -385,47 +495,69 @@ func (d *DiffusionWorker) afterWithdrawnServiceOrder(
 	if imgvid.IsServiceRefusal(genErr) {
 		return
 	}
-	d.ensureEngineIdleOrGate(ctx, uncommitted, model, "order_withdrawn", deadline, genErr)
+	d.ensureEngineIdleOrGate(ctx, uncommittedID, model, "order_withdrawn", deadline, genErr)
 }
 
 func (d *DiffusionWorker) afterFailedServiceOrder(
 	ctx context.Context,
 	taskID, model string,
-	hadRecord bool,
+	uncommitted bool,
 	genErr error,
 ) {
 	if !d.engineGate.hasGate() {
 		return
 	}
-	uncommitted := ""
-	if !hadRecord {
-		uncommitted = taskID
+	uncommittedID := ""
+	if uncommitted {
+		uncommittedID = taskID
 	}
-	d.ensureEngineIdleOrGate(ctx, uncommitted, model, "generation_failed", time.Now().Add(d.engineStopLimit()), genErr)
+	d.ensureEngineIdleOrGate(ctx, uncommittedID, model, "generation_failed", time.Now().Add(d.engineStopLimit()), genErr)
 }
 
-func (d *DiffusionWorker) uncommittedMM7StageCleaner(
+// destroyUncommittedMM7StageLocked deletes an uncommitted MM7 stage when the
+// caller already holds lockTaskExecution(taskID) (synchronous cleanup inside
+// GenerateDiffusion). It re-verifies d.tasks.get(taskID) fail-closed first.
+func (d *DiffusionWorker) destroyUncommittedMM7StageLocked(
+	baseCtx context.Context,
+	client *imgvid.MM7LoopbackClient,
+	taskID string,
+	uncommitted bool,
+) {
+	if !uncommitted || client == nil || taskID == "" {
+		return
+	}
+	if d != nil && d.tasks.dir != "" {
+		if _, recErr := d.tasks.get(taskID); !errors.Is(recErr, os.ErrNotExist) {
+			return
+		}
+	}
+	cleanCtx, cancel := worker.EngineContext(baseCtx)
+	defer cancel()
+	if cleanCtx.Err() != nil {
+		return
+	}
+	reqCtx, reqCancel := context.WithTimeout(cleanCtx, 5*time.Second)
+	defer reqCancel()
+	_, _ = client.DestroyStage(reqCtx, taskID)
+}
+
+// backgroundUncommittedMM7StageCleaner builds an onIdle callback for
+// closeIntakeUntilEngineIdle that acquires lockTaskExecution(taskID) (strictly
+// outside engineGate.mu) and checks d.tasks.get(taskID) is still os.ErrNotExist
+// before destroying the stage, so a concurrent Attempt 2 that committed can
+// never lose its staged opening.
+func (d *DiffusionWorker) backgroundUncommittedMM7StageCleaner(
 	client *imgvid.MM7LoopbackClient,
 	taskID string,
 	uncommitted bool,
 ) func(context.Context) {
-	if !uncommitted || client == nil {
+	if !uncommitted || client == nil || taskID == "" {
 		return nil
 	}
 	return func(baseCtx context.Context) {
-		if d != nil && d.tasks.dir != "" {
-			if _, recErr := d.tasks.get(taskID); !errors.Is(recErr, os.ErrNotExist) {
-				return
-			}
-		}
-		cleanCtx, cancel := worker.EngineContext(baseCtx)
-		defer cancel()
-		if cleanCtx.Err() != nil {
-			return
-		}
-		reqCtx, reqCancel := context.WithTimeout(cleanCtx, 5*time.Second)
-		defer reqCancel()
-		_, _ = client.DestroyStage(reqCtx, taskID)
+		unlock := d.lockTaskExecution(taskID)
+		defer unlock()
+		d.destroyUncommittedMM7StageLocked(baseCtx, client, taskID, true)
 	}
 }
 
@@ -437,21 +569,17 @@ func (d *DiffusionWorker) afterWithdrawnMM7Order(
 	deadline time.Time,
 	genErr error,
 ) {
-	cleanStage := d.uncommittedMM7StageCleaner(client, taskID, uncommitted)
 	// Shared WorkerSupervisor /healthz reports busy=true while embedded reference
 	// verifiers run on the same card. Any complete non-hung HTTP response (or a
 	// pre-POST PutStageInput failure) proves run_ivc_blocking has already exited
 	// or never started, so never wait on /healthz busy here.
 	if !imgvid.IsMM7EngineStateUncertain(genErr) {
-		if cleanStage != nil {
-			cleanStage(ctx)
-		}
+		d.destroyUncommittedMM7StageLocked(ctx, client, taskID, uncommitted)
 		return
 	}
-	if d.ensureEngineIdleOrGate(ctx, "", model, "order_withdrawn", deadline, genErr, cleanStage) {
-		if cleanStage != nil {
-			cleanStage(ctx)
-		}
+	bgClean := d.backgroundUncommittedMM7StageCleaner(client, taskID, uncommitted)
+	if d.ensureEngineIdleOrGate(ctx, "", model, "order_withdrawn", deadline, genErr, bgClean) {
+		d.destroyUncommittedMM7StageLocked(ctx, client, taskID, uncommitted)
 	}
 }
 
@@ -462,16 +590,12 @@ func (d *DiffusionWorker) afterFailedMM7Order(
 	uncommitted bool,
 	genErr error,
 ) {
-	cleanStage := d.uncommittedMM7StageCleaner(client, taskID, uncommitted)
 	if !imgvid.IsMM7EngineStateUncertain(genErr) || !d.engineGate.hasGate() {
-		if cleanStage != nil {
-			cleanStage(ctx)
-		}
+		d.destroyUncommittedMM7StageLocked(ctx, client, taskID, uncommitted)
 		return
 	}
-	if d.ensureEngineIdleOrGate(ctx, "", model, "generation_failed", time.Now().Add(d.engineStopLimit()), genErr, cleanStage) {
-		if cleanStage != nil {
-			cleanStage(ctx)
-		}
+	bgClean := d.backgroundUncommittedMM7StageCleaner(client, taskID, uncommitted)
+	if d.ensureEngineIdleOrGate(ctx, "", model, "generation_failed", time.Now().Add(d.engineStopLimit()), genErr, bgClean) {
+		d.destroyUncommittedMM7StageLocked(ctx, client, taskID, uncommitted)
 	}
 }

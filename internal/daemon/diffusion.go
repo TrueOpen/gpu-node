@@ -137,7 +137,11 @@ type DiffusionWorker struct {
 
 	// engineGate coordinates waiting for the media engine to stop on withdrawn
 	// or failed orders and gating the intake of new orders until idle.
-	engineGate engineIdleGate
+	// Lock ordering: taskExecLock.mu (acquired via lockTaskExecution) ALWAYS
+	// wraps engineGate.mu; engineGate.mu and taskLocksMu are strict leaf locks.
+	engineGate  engineIdleGate
+	taskLocksMu sync.Mutex
+	taskLocks   map[string]*taskExecLock
 }
 
 // DiffusionAuditChain is the chain read the opening watcher needs.
@@ -393,6 +397,7 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 		mm7Cache:          map[string]*mm7TaskArtifacts{},
 		mm7KnownTasks:     map[string]string{},
 		mm7PendingDeletes: map[string]MM7PendingDeleteEntry{},
+		taskLocks:         map[string]*taskExecLock{},
 	}
 	if strings.TrimSpace(cfg.LoraDir) != "" {
 		// R3-CX-06: Sweep any leftover .cas-stream-*.tmp files left by an interrupted download.
@@ -900,9 +905,13 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 		workerLoraReadDir = g.d.cfg.LoraDir
 	}
 	// From here the order is the engine's: its request is out until this
-	// attempt returns.
+	// attempt returns. Serialize per-taskID execution and record persistence
+	// against any background uncommitted-order cleanup from a previous timed-out
+	// attempt so a retried order's committed artifacts can never be deleted.
 	g.d.engineGenerations.Add(1)
 	defer g.d.engineGenerations.Add(-1)
+	unlockTask := g.d.lockTaskExecution(request.RequestID)
+	defer unlockTask()
 	if g.d.isMM7Loopback() {
 		delivery, mErr := g.generateMM7Loopback(ctx, task, request, kind, recorded)
 		if mErr == nil {
@@ -914,14 +923,14 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 	// is bounded by the true remaining time to `InferDeadlineHeight`, not pre-download wall time.
 	timeout := g.d.generateTimeout(ctx, task.WorkUnits(), recorded)
 	_, preRecErr := g.d.tasks.get(request.RequestID)
-	hadRecord := preRecErr == nil
+	uncommitted := errors.Is(preRecErr, os.ErrNotExist)
 	g.d.log.Info("generating a diffusion order", "task_id", task.TaskID, "work_units", task.WorkUnits(),
 		"infer_deadline_height", recorded, "timeout", timeout)
 	engineCtx, stopDeadline, cancelEngine := g.d.newEngineRequestContext(ctx)
 	commitment, err := g.d.cfg.Service.GenerateWithDirectories(engineCtx, request, task.Input, casRoot, workerLoraReadDir, timeout)
 	cancelEngine()
 	if isOrderWithdrawn(ctx) {
-		g.d.afterWithdrawnServiceOrder(ctx, request.RequestID, request.Model, hadRecord, stopDeadline(), err)
+		g.d.afterWithdrawnServiceOrder(ctx, request.RequestID, request.Model, uncommitted, stopDeadline(), err)
 		return worker.DiffusionDelivery{}, ctx.Err()
 	}
 	if err != nil {
@@ -936,7 +945,7 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 		if imgvid.IsServiceRefusal(err) {
 			return worker.DiffusionDelivery{}, err
 		}
-		g.d.afterFailedServiceOrder(ctx, request.RequestID, request.Model, hadRecord, err)
+		g.d.afterFailedServiceOrder(ctx, request.RequestID, request.Model, uncommitted, err)
 		return worker.DiffusionDelivery{}, builderclient.Retryable(err)
 	}
 	file, err := g.d.cfg.Service.File(ctx, task.TaskID)

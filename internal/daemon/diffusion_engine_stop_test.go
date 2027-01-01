@@ -431,14 +431,17 @@ func TestEngineStopTimeoutClosesIntakeAlarmsAndReopensWhenEngineBecomesIdle(t *t
 // 503 insufficient_vram, 500 internal_error, or pre-POST PutStageInput failure)
 // guarantee run_ivc_blocking is not running that generation, so DiffusionWorker
 // must clean any uncommitted stage and return immediately without blocking on
-// /healthz busy=true caused by co-resident reference verifiers (r142 G-1).
+// /healthz busy=true caused by co-resident reference verifiers.
 func TestEngineStopMM7HTTP503BackpressureDoesNotWaitOnVerifierBusyHealthz(t *testing.T) {
 	var postStatus atomic.Int32
 	var postErrCode atomic.Value
 	var putStageFail atomic.Bool
+	var overLimit200 atomic.Bool
+	var verifierBusy atomic.Bool
 	var stagedInputs sync.Map
 	var deletedStages sync.Map
 
+	verifierBusy.Store(true)
 	postStatus.Store(http.StatusServiceUnavailable)
 	postErrCode.Store("verify_backlog_high")
 
@@ -446,8 +449,8 @@ func TestEngineStopMM7HTTP503BackpressureDoesNotWaitOnVerifierBusyHealthz(t *tes
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/healthz":
 			// Co-resident reference verifiers keep WorkerSupervisor._active_jobs > 0
-			// (busy=true, queue_depth=0) the entire time.
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "busy": true, "queue_depth": 0})
+			// (busy=true, queue_depth=0) unless explicitly cleared for recovery check.
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "busy": verifierBusy.Load(), "queue_depth": 0})
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, imgvid.MM7StageRoutePrefix+"/") && strings.HasSuffix(r.URL.Path, "/input"):
 			if putStageFail.Load() {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -458,6 +461,14 @@ func TestEngineStopMM7HTTP503BackpressureDoesNotWaitOnVerifierBusyHealthz(t *tes
 			stagedInputs.Store(oid, true)
 			_ = json.NewEncoder(w).Encode(map[string]any{"order_id": oid, "staged": true})
 		case r.Method == http.MethodPost && r.URL.Path == "/images/generations":
+			if overLimit200.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				// Exceed client MaxFileBytes*2+4096 so doRequest returns status=200 with a
+				// body size error after run_ivc_blocking has already returned.
+				_, _ = w.Write(bytes.Repeat([]byte("x"), 16*1024))
+				return
+			}
 			code := postErrCode.Load().(string)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(int(postStatus.Load()))
@@ -495,6 +506,7 @@ func TestEngineStopMM7HTTP503BackpressureDoesNotWaitOnVerifierBusyHealthz(t *tes
 		MM7Loopback: &imgvid.MM7LoopbackClient{
 			BaseURL:                        srv.URL,
 			Secret:                         testMM7LoopbackSecret,
+			MaxFileBytes:                   2048,
 			AllowInsecurePlainHTTPForTests: true,
 		},
 		Registry:        registry,
@@ -524,17 +536,20 @@ func TestEngineStopMM7HTTP503BackpressureDoesNotWaitOnVerifierBusyHealthz(t *tes
 		status      int32
 		errCode     string
 		failPut     bool
+		over200     bool
 		wantDeleted bool
 	}{
 		{name: "verify_backlog_503", taskID: strings.Repeat("e1", 32), status: http.StatusServiceUnavailable, errCode: "verify_backlog_high", wantDeleted: true},
 		{name: "insufficient_vram_503", taskID: strings.Repeat("e2", 32), status: http.StatusServiceUnavailable, errCode: "insufficient_vram", wantDeleted: true},
 		{name: "internal_error_500", taskID: strings.Repeat("e3", 32), status: http.StatusInternalServerError, errCode: "internal_error", wantDeleted: true},
 		{name: "pre_post_put_stage_503", taskID: strings.Repeat("e4", 32), status: http.StatusOK, errCode: "", failPut: true, wantDeleted: true},
+		{name: "post_200_body_over_limit", taskID: strings.Repeat("e6", 32), status: http.StatusOK, errCode: "", over200: true, wantDeleted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			postStatus.Store(tc.status)
 			postErrCode.Store(tc.errCode)
 			putStageFail.Store(tc.failPut)
+			overLimit200.Store(tc.over200)
 
 			began := time.Now()
 			_, genErr := dw.Generator(regHash).GenerateDiffusion(
@@ -574,38 +589,56 @@ func TestEngineStopMM7HTTP503BackpressureDoesNotWaitOnVerifierBusyHealthz(t *tes
 		t.Fatalf("unexpected ALARM logged for synchronous MM7 HTTP errors:\n%s", logged)
 	}
 
-	// Contrast: an explicit HTTP 503 worker_hung response DOES enter engine-stop
-	// gating because the worker thread is hung on the GPU.
+	// Contrast: HTTP 504 request_timeout (asyncio.wait_for timed out while the
+	// underlying GPU worker thread may still be running) and explicit HTTP 503
+	// worker_hung DO enter engine-stop gating.
+	overLimit200.Store(false)
 	dw.cfg.EngineStopLimit = 40 * time.Millisecond
 	dw.cfg.EngineIdlePoll = 10 * time.Millisecond
-	postStatus.Store(http.StatusServiceUnavailable)
-	postErrCode.Store("worker_hung")
-	putStageFail.Store(false)
-	hungTaskID := strings.Repeat("e5", 32)
-	_, hungErr := dw.Generator(regHash).GenerateDiffusion(
-		worker.WithProcessStop(context.Background()),
-		worker.DiffusionTask{
-			TaskID:    hungTaskID,
-			SessionID: strings.Repeat("11", 32),
-			Input:     []byte(`{"prompt":"` + largePrompt + `","negative_prompt":"","seed":"1","guidance_milli":7000}`),
-			Generation: nodewire.GenerationContext{
-				TaskType: 5,
-				Params:   nodewire.GenerationParamsV1{MaxOutputTokens: 200},
-			},
-		},
-	)
-	if hungErr == nil {
-		t.Fatal("expected worker_hung error")
-	}
-	if !intakeClosed.Load() {
-		t.Fatal("expected explicit worker_hung HTTP 503 to close intake after EngineStopLimit")
+	for _, uncertainCase := range []struct {
+		name    string
+		taskID  string
+		status  int32
+		errCode string
+	}{
+		{name: "gateway_timeout_504", taskID: strings.Repeat("e5", 32), status: http.StatusGatewayTimeout, errCode: "request_timeout"},
+		{name: "worker_hung_503", taskID: strings.Repeat("e7", 32), status: http.StatusServiceUnavailable, errCode: "worker_hung"},
+	} {
+		t.Run(uncertainCase.name, func(t *testing.T) {
+			if intakeClosed.Load() {
+				verifierBusy.Store(false)
+				waitEngineStopCond(t, 2*time.Second, func() bool { return !intakeClosed.Load() }, "expected intake to reopen when /healthz cleared")
+			}
+			verifierBusy.Store(true)
+			postStatus.Store(uncertainCase.status)
+			postErrCode.Store(uncertainCase.errCode)
+			putStageFail.Store(false)
+			_, uErr := dw.Generator(regHash).GenerateDiffusion(
+				worker.WithProcessStop(context.Background()),
+				worker.DiffusionTask{
+					TaskID:    uncertainCase.taskID,
+					SessionID: strings.Repeat("11", 32),
+					Input:     []byte(`{"prompt":"` + largePrompt + `","negative_prompt":"","seed":"1","guidance_milli":7000}`),
+					Generation: nodewire.GenerationContext{
+						TaskType: 5,
+						Params:   nodewire.GenerationParamsV1{MaxOutputTokens: 200},
+					},
+				},
+			)
+			if uErr == nil {
+				t.Fatalf("%s: expected error", uncertainCase.name)
+			}
+			if !intakeClosed.Load() {
+				t.Fatalf("%s: expected HTTP %d %s to enter engine-stop gating and close intake", uncertainCase.name, uncertainCase.status, uncertainCase.errCode)
+			}
+		})
 	}
 }
 
 // Service mode (ivcw / ivc /v1/health) honours worker busy/in_flight at startup
 // GateIntake and during hadRecord==true waits (where uncommittedTaskID == "" so
 // DELETE /v1/order/<id> is not called), and treats HTTP 200 {"ok": false}
-// (e.g. CUDA OOM poisoned worker) as non-idle (r142 G-2).
+// (e.g. CUDA OOM poisoned worker) as non-idle.
 func TestEngineStopServiceHealthBusyNotOKAndRecordedTaskWait(t *testing.T) {
 	h := newVideoHarness(t, false, false)
 	h.worker.cfg.EngineStopLimit = 80 * time.Millisecond
@@ -721,6 +754,288 @@ func TestEngineStopServiceHealthBusyNotOKAndRecordedTaskWait(t *testing.T) {
 	}
 	if intakeClosed.Load() {
 		t.Fatal("intake should stay open when engine became idle within EngineStopLimit")
+	}
+}
+
+// When Attempt 1 of an accepted order exceeds EngineStopLimit and queues
+// background uncommitted cleanup in closeIntakeUntilEngineIdle, and the local
+// engine then finishes so TaskRunner's Attempt 2 retries and commits
+// d.tasks.putIfAbsent(record) concurrently with the background recovery
+// goroutine, the background goroutine MUST NEVER send DELETE /v1/order/<tid>
+// or DELETE /internal/ivc/stage/<tid> against the committed order's audit
+// material.
+func TestEngineStopRetryCommitRacesBackgroundRecoveryWithoutDeletingCommittedMaterial(t *testing.T) {
+	for _, preIdleDelay := range []time.Duration{0, 12 * time.Millisecond} {
+		t.Run("service_video_delay_"+preIdleDelay.String(), func(t *testing.T) {
+			h := newVideoHarness(t, false, false)
+			h.worker.cfg.EngineStopLimit = 45 * time.Millisecond
+			h.worker.cfg.EngineIdlePoll = 10 * time.Millisecond
+			t.Cleanup(h.worker.CloseEngineGate)
+
+			var busy atomic.Bool
+			var failGenerate atomic.Bool
+			var deleteAfterAttempt2Started atomic.Int32
+			var attempt2ActiveOrCommitted atomic.Bool
+			busy.Store(false)
+			failGenerate.Store(true)
+
+			origHandler := h.srv.Config.Handler
+			h.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
+					isBusy := busy.Load()
+					inFlight := 0
+					if isBusy {
+						inFlight = 1
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"ok":           true,
+						"role":         "worker",
+						"delete_order": true,
+						"busy":         isBusy,
+						"in_flight":    inFlight,
+					})
+					return
+				case r.Method == http.MethodPost && r.URL.Path == "/v1/generate":
+					if failGenerate.Load() {
+						busy.Store(true)
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = w.Write([]byte(`{"error":"EngineNotStopped"}`))
+						return
+					}
+					attempt2ActiveOrCommitted.Store(true)
+					// Pause briefly mid-generation so background closeIntakeUntilEngineIdle
+					// ticks concurrently while Attempt 2 is executing and committing.
+					time.Sleep(25 * time.Millisecond)
+					origHandler.ServeHTTP(w, r)
+					return
+				case r.Method == http.MethodDelete && r.URL.Path == "/v1/order/"+h.taskID:
+					if busy.Load() {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"error":"order is generating"}`))
+						return
+					}
+					if attempt2ActiveOrCommitted.Load() {
+						deleteAfterAttempt2Started.Add(1)
+					}
+					origHandler.ServeHTTP(w, r)
+					return
+				default:
+					origHandler.ServeHTTP(w, r)
+				}
+			})
+
+			var intakeClosed atomic.Bool
+			h.worker.GateIntake(func(closed bool) { intakeClosed.Store(closed) })
+			if intakeClosed.Load() {
+				t.Fatal("expected intake open initially")
+			}
+
+			task := worker.DiffusionTask{
+				TaskID:    h.taskID,
+				SessionID: strings.Repeat("22", 32),
+				Input:     h.input,
+				Generation: nodewire.GenerationContext{
+					TaskType: 7,
+					Params:   nodewire.GenerationParamsV1{MaxOutputTokens: 500},
+				},
+			}
+
+			// 1. Attempt 1 fails 503 EngineNotStopped and exceeds EngineStopLimit ->
+			//    h.taskID is queued in engineGate.pendingTasks and intake closes.
+			if _, err := h.worker.Generator(h.registration).GenerateDiffusion(
+				worker.WithProcessStop(context.Background()),
+				task,
+			); err == nil {
+				t.Fatal("expected Attempt 1 failure")
+			}
+			if !intakeClosed.Load() {
+				t.Fatal("expected Attempt 1 timeout to close intake")
+			}
+
+			// 2. Engine recovers idle right before (or 12ms before, mid-watcher-cycle)
+			//    TaskRunner's Attempt 2 runs and commits.
+			failGenerate.Store(false)
+			busy.Store(false)
+			if preIdleDelay > 0 {
+				time.Sleep(preIdleDelay)
+			}
+			attempt2ActiveOrCommitted.Store(true)
+
+			if _, err := h.worker.Generator(h.registration).GenerateDiffusion(
+				worker.WithProcessStop(context.Background()),
+				task,
+			); err != nil {
+				t.Fatalf("Attempt 2 failed: %v", err)
+			}
+			if _, err := h.worker.tasks.get(h.taskID); err != nil {
+				t.Fatalf("expected committed diffusionTaskRecord after Attempt 2: %v", err)
+			}
+
+			// 3. Background watcher must reopen intake AND must have sent 0 DELETEs
+			//    once Attempt 2 began/committed.
+			waitEngineStopCond(t, 3*time.Second, func() bool { return !intakeClosed.Load() }, "Service intake did not reopen after Attempt 2 & idle recovery")
+			time.Sleep(40 * time.Millisecond)
+			if got := deleteAfterAttempt2Started.Load(); got != 0 {
+				t.Fatalf("committed Service order received %d DELETE /v1/order/<tid> calls from background recovery", got)
+			}
+		})
+
+		t.Run("mm7_image_delay_"+preIdleDelay.String(), func(t *testing.T) {
+			png := buildCanonicalRGB8PNG(32, 32)
+			var busy atomic.Bool
+			var failAttempt1 atomic.Bool
+			var attempt2ActiveOrCommitted atomic.Bool
+			var deleteAfterAttempt2Started atomic.Int32
+			var stages sync.Map
+			busy.Store(false)
+			failAttempt1.Store(true)
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/healthz":
+					isBusy := busy.Load()
+					qd := 0
+					if isBusy {
+						qd = 1
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "busy": isBusy, "queue_depth": qd})
+				case r.Method == http.MethodPost && r.URL.Path == "/images/generations":
+					if failAttempt1.Load() {
+						busy.Store(true)
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusGatewayTimeout)
+						_, _ = w.Write([]byte(`{"error":{"code":"request_timeout","message":"Image generation timed out"}}`))
+						return
+					}
+					attempt2ActiveOrCommitted.Store(true)
+					orderID := r.Header.Get(imgvid.HeaderMM7OrderID)
+					opening := []byte(`{"schema":"` + imgvid.MM7SchemaIVOv1 + `","hook_version":"v1","order_id":"` + orderID + `","model_id":"m","seed":7,"meta":{}}` + "\n")
+					stages.Store(orderID, opening)
+					// Pause briefly while stage is populated and before putIfAbsent completes
+					// so background recovery ticks concurrently against Attempt 2.
+					time.Sleep(25 * time.Millisecond)
+					sum := sha256.Sum256(opening)
+					w.Header().Set(imgvid.HeaderMM7CommitmentSHA256, hex.EncodeToString(sum[:]))
+					w.Header().Set(imgvid.HeaderMM7CommitmentBytes, strconv.Itoa(len(opening)))
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"data": []map[string]string{{"b64_json": base64.StdEncoding.EncodeToString(png)}},
+					})
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, imgvid.MM7StageRoutePrefix+"/"):
+					oid := strings.TrimPrefix(r.URL.Path, imgvid.MM7StageRoutePrefix+"/")
+					val, ok := stages.Load(oid)
+					if !ok {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					raw := val.([]byte)
+					sum := sha256.Sum256(raw)
+					w.Header().Set(imgvid.HeaderMM7CommitmentSHA256, hex.EncodeToString(sum[:]))
+					w.Header().Set(imgvid.HeaderMM7CommitmentBytes, strconv.Itoa(len(raw)))
+					_, _ = w.Write(raw)
+				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, imgvid.MM7StageRoutePrefix+"/"):
+					oid := strings.TrimPrefix(r.URL.Path, imgvid.MM7StageRoutePrefix+"/")
+					if attempt2ActiveOrCommitted.Load() {
+						deleteAfterAttempt2Started.Add(1)
+					}
+					stages.Delete(oid)
+					_ = json.NewEncoder(w).Encode(map[string]any{"order_id": oid, "destroyed": true})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			regJSON := `{"format":"ivc-registry-1","env_class_id":"` + strings.Repeat("88", 32) + `","models":{"m":{"kind":"image","calls_per_step":1,"guidance_milli_min":1000,"guidance_milli_max":20000,"specs":[{"width":256,"height":256,"frames":null,"steps":4,"batch_cap":1,"n":1,"work_units":200}]}}}`
+			regPath := filepath.Join(t.TempDir(), "registry.json")
+			if err := os.WriteFile(regPath, []byte(regJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			regSum := sha256.Sum256([]byte(regJSON))
+			registry, err := LoadDiffusionRegistry(regPath, hex.EncodeToString(regSum[:]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			regHash, err := imgvid.ModelID(registry.EnvClassID, registry.Models["m"])
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			dw, err := NewDiffusionWorker(DiffusionWorkerConfig{
+				MM7Loopback: &imgvid.MM7LoopbackClient{
+					BaseURL:                        srv.URL,
+					Secret:                         testMM7LoopbackSecret,
+					AllowInsecurePlainHTTPForTests: true,
+				},
+				Registry:        registry,
+				StateDir:        t.TempDir(),
+				Operator:        "trueopen1worker",
+				Chain:           newMM7FakeV1Chain(),
+				EngineStopLimit: 45 * time.Millisecond,
+				EngineIdlePoll:  10 * time.Millisecond,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(dw.CloseEngineGate)
+
+			var intakeClosed atomic.Bool
+			dw.GateIntake(func(closed bool) { intakeClosed.Store(closed) })
+
+			taskID := strings.Repeat("f8", 32)
+			task := worker.DiffusionTask{
+				TaskID:    taskID,
+				SessionID: strings.Repeat("11", 32),
+				Input:     []byte(`{"prompt":"sunrise","negative_prompt":"","seed":"7","guidance_milli":7000}`),
+				Generation: nodewire.GenerationContext{
+					TaskType: 5,
+					Params:   nodewire.GenerationParamsV1{MaxOutputTokens: 200},
+				},
+			}
+
+			// 1. Attempt 1 returns HTTP 504 request_timeout while engine stays busy past
+			//    EngineStopLimit -> queues background DestroyStage callback and closes intake.
+			if _, err := dw.Generator(regHash).GenerateDiffusion(
+				worker.WithProcessStop(context.Background()),
+				task,
+			); err == nil {
+				t.Fatal("expected Attempt 1 HTTP 504 failure")
+			}
+			if !intakeClosed.Load() {
+				t.Fatal("expected Attempt 1 HTTP 504 timeout to close intake")
+			}
+
+			// 2. Engine recovers idle right before (or 12ms before, mid-watcher-cycle)
+			//    Attempt 2 retries and commits.
+			failAttempt1.Store(false)
+			busy.Store(false)
+			if preIdleDelay > 0 {
+				time.Sleep(preIdleDelay)
+			}
+			attempt2ActiveOrCommitted.Store(true)
+
+			if _, err := dw.Generator(regHash).GenerateDiffusion(
+				worker.WithProcessStop(context.Background()),
+				task,
+			); err != nil {
+				t.Fatalf("MM7 Attempt 2 failed: %v", err)
+			}
+			if _, err := dw.tasks.get(taskID); err != nil {
+				t.Fatalf("expected committed MM7 diffusionTaskRecord after Attempt 2: %v", err)
+			}
+
+			// 3. Background watcher reopens intake AND sends 0 stage DELETEs; staged opening remains intact!
+			waitEngineStopCond(t, 3*time.Second, func() bool { return !intakeClosed.Load() }, "MM7 intake did not reopen after Attempt 2 & idle recovery")
+			time.Sleep(40 * time.Millisecond)
+			if got := deleteAfterAttempt2Started.Load(); got != 0 {
+				t.Fatalf("committed MM7 order received %d stage DELETE calls from background recovery", got)
+			}
+			if _, ok := stages.Load(taskID); !ok {
+				t.Fatal("committed MM7 staged opening was deleted by background recovery")
+			}
+		})
 	}
 }
 
