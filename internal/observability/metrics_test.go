@@ -116,6 +116,20 @@ func TestMetricsReportInlineOfferInputs(t *testing.T) {
 	}
 }
 
+func TestMetricsReportSkippedMessages(t *testing.T) {
+	state := NodeState{SkippedMessages: []SkippedMessageRow{{Kind: "offer", Count: 2}, {Kind: "record_result"}}}
+	_, body := scrape(t, func(context.Context) (NodeState, error) { return state, nil })
+	for _, want := range []string{
+		`cortex_dispatch_skipped_messages_total{kind="offer"} 2`,
+		`cortex_dispatch_skipped_messages_total{kind="record_result"} 0`,
+		"# TYPE cortex_dispatch_skipped_messages_total counter",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestMetricsReportAnchorAdmissionOnlyWhenConfigured(t *testing.T) {
 	_, body := scrape(t, func(context.Context) (NodeState, error) { return NodeState{}, nil })
 	if strings.Contains(body, "cortex_anchor_admission") {

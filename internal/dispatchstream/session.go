@@ -96,6 +96,7 @@ type Config struct {
 	// (dispatch.inline_media_input_max_bytes), declared in its own header
 	// (dispatch.InlineMediaInputCapabilityHeader). The two are independent.
 	InlineMediaInputMaxBytes uint64
+	Skipped                  *SkippedFrames // counts skipped frames (skipped.go); nil: not counted
 	Logger                   *slog.Logger
 }
 
@@ -148,6 +149,8 @@ type Session struct {
 
 	stateMu sync.Mutex
 	state   SessionState
+
+	skipLog skipLog
 }
 
 // SessionState is one Builder stream as readiness reports it (CD §14.1
@@ -828,7 +831,12 @@ func (s *Session) handleFrame(ctx context.Context, c *conn, envelope []byte) (bu
 	// message. Signature and digest are then taken from the received inner
 	// bytes, never from a re-encoding.
 	if err := dispatch.ValidateMessage(frameName, raw); err != nil {
-		return false, fmt.Errorf("strict decode: %w", err)
+		skipped, v, message, ok := skippable(raw, c.nonce)
+		if !ok {
+			return false, fmt.Errorf("strict decode: %w", err)
+		}
+		cursor, label = skipped, variantName(v)
+		return false, s.skip(c, cursor, v, message, "not decodable")
 	}
 	frame := &nexusv1.DispatchStreamFrameV1{}
 	if err := proto.Unmarshal(raw, frame); err != nil {
@@ -867,6 +875,14 @@ func (s *Session) handleFrame(ctx context.Context, c *conn, envelope []byte) (bu
 			return false, s.sendControl(c, &nexusv1.StreamKeepaliveV1{SentAtMs: echo})
 		}
 		return false, nil
+	case v == variantSessionNotice:
+		// Sent to a node that did not declare it: no fault of the stream, and
+		// not used.
+		in, err := innerRaw(raw, v)
+		if err != nil {
+			return false, err
+		}
+		return false, s.skip(c, cursor, v, in, "not declared by this node")
 	case !v.fromBuilder():
 		return false, fmt.Errorf("variant %d is not sent by a Builder", v)
 	}

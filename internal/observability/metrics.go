@@ -28,6 +28,8 @@ type NodeState struct {
 	TaskQueue         []TaskQueueRow
 	DispatchAnswers   []DispatchAnswerRow
 	InlineOfferInputs []InlineOfferInputRow
+	// SkippedMessages is empty without dispatch.
+	SkippedMessages []SkippedMessageRow
 	// AnchorAdmission is nil unless dispatch.anchor_admission.file is set.
 	AnchorAdmission *AnchorAdmissionState
 	// IntakeGate is nil unless dispatch.intake_gate.file is set.
@@ -141,6 +143,14 @@ type InlineOfferInputRow struct {
 	Count uint64
 }
 
+// SkippedMessageRow counts the dispatch messages this node skipped since the
+// process started, because it could not decode them or had not declared that it
+// takes them, by kind (offer, record_result or session_notice).
+type SkippedMessageRow struct {
+	Kind  string
+	Count uint64
+}
+
 // TaskQueueRow is one active task queue row, as cortexctl task list shows it.
 type TaskQueueRow struct {
 	Role, Status string
@@ -165,6 +175,7 @@ var (
 	autoHaltedDesc               = prometheus.NewDesc("cortex_task_queue_auto_halted", "Active task queue rows the scheduler has deliberately halted, by role.", []string{"role"}, nil)
 	dispatchAnswersDesc          = prometheus.NewDesc("cortex_dispatch_answers", "Retained dispatch tickets by Builder and answer; side=builder rejects are the Builder's (CD §5.1 2a).", []string{"builder", "answer", "side"}, nil)
 	inlineOfferInputsDesc        = prometheus.NewDesc("cortex_dispatch_inline_inputs_total", "Dispatch offers that carried their input, by kind of order and whether the node used it, since process start.", []string{"kind", "result"}, nil)
+	skippedMessagesDesc          = prometheus.NewDesc("cortex_dispatch_skipped_messages_total", "Dispatch messages this node skipped because it could not decode them or had not declared them, by kind, since process start.", []string{"kind"}, nil)
 	anchorAcceptingDesc          = prometheus.NewDesc("cortex_anchor_admission_accepting", "1 when the anchor sidecar's admission signal admits new audit obligations, 0 while the gate is closed; absent when no gate is configured.", nil, nil)
 	anchorRefusedDesc            = prometheus.NewDesc("cortex_anchor_admission_refused_offers_total", "Dispatch offers refused NO_CAPACITY because the anchor admission gate was closed, since process start.", nil, nil)
 	anchorSlotsDesc              = prometheus.NewDesc("cortex_anchor_admission_slots", "Audit slots the anchor sidecar grants this node beyond the tasks it already accounts for; absent while the sidecar publishes none.", nil, nil)
@@ -216,7 +227,7 @@ type nodeCollector struct {
 }
 
 func (c nodeCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{buildInfoDesc, chainCursorDesc, chainTipDesc, chainLagDesc, readyDesc, dependencyReadyDesc, taskQueueRowsDesc, autoHaltedDesc, dispatchAnswersDesc, inlineOfferInputsDesc, anchorAcceptingDesc, anchorRefusedDesc, anchorSlotsDesc, anchorReservedDesc, anchorFreeDesc, intakeAcceptingDesc, intakeChangesDesc, chainNodeInUseDesc, chainNodeUpDesc, chainNodeHeightDesc, chainNodeMovesDesc, chainNodeFailedDesc, engineInFlightDesc, scrapeErrorDesc, panelOpenDesc, panelMaxDesc, panelSkippedDesc, sequenceGaveUpDesc, tokenizerStateDesc, tokenizerLoadDesc, unknownIDDesc, warmupRefusalsDesc, autoCleanupRunsDesc, autoCleanupCleanedDesc, autoCleanupTrashRemovedDesc, autoCleanupOrphansReapedDesc, autoCleanupErrorsDesc, autoCleanupConsecFailsDesc, autoCleanupLastSuccessDesc, autoCleanupRetainedBytesDesc} {
+	for _, desc := range []*prometheus.Desc{buildInfoDesc, chainCursorDesc, chainTipDesc, chainLagDesc, readyDesc, dependencyReadyDesc, taskQueueRowsDesc, autoHaltedDesc, dispatchAnswersDesc, inlineOfferInputsDesc, skippedMessagesDesc, anchorAcceptingDesc, anchorRefusedDesc, anchorSlotsDesc, anchorReservedDesc, anchorFreeDesc, intakeAcceptingDesc, intakeChangesDesc, chainNodeInUseDesc, chainNodeUpDesc, chainNodeHeightDesc, chainNodeMovesDesc, chainNodeFailedDesc, engineInFlightDesc, scrapeErrorDesc, panelOpenDesc, panelMaxDesc, panelSkippedDesc, sequenceGaveUpDesc, tokenizerStateDesc, tokenizerLoadDesc, unknownIDDesc, warmupRefusalsDesc, autoCleanupRunsDesc, autoCleanupCleanedDesc, autoCleanupTrashRemovedDesc, autoCleanupOrphansReapedDesc, autoCleanupErrorsDesc, autoCleanupConsecFailsDesc, autoCleanupLastSuccessDesc, autoCleanupRetainedBytesDesc} {
 		ch <- desc
 	}
 }
@@ -268,6 +279,9 @@ func (c nodeCollector) Collect(ch chan<- prometheus.Metric) {
 			result = "used"
 		}
 		ch <- prometheus.MustNewConstMetric(inlineOfferInputsDesc, prometheus.CounterValue, float64(r.Count), r.Kind, result)
+	}
+	for _, r := range state.SkippedMessages {
+		ch <- prometheus.MustNewConstMetric(skippedMessagesDesc, prometheus.CounterValue, float64(r.Count), r.Kind)
 	}
 	if a := state.AnchorAdmission; a != nil {
 		gauge(anchorAcceptingDesc, boolGauge(a.Accepting))
