@@ -822,6 +822,25 @@ evidence metadata record per task. It is not an audit database.
   until its window closes; the log line is "the signer's balance does not cover
   the transaction fee".
 
+**One identity, one running node, one store.** The store is what tells the node
+which answers it has already signed. Two rules follow, and neither has an
+exception on a live chain:
+
+- Never run the same operator or service key in two places at once, not even for
+  a short overlap during a move or as a standby. The store is locked against a
+  second process on the same host only; nothing detects a second host.
+- Never start a node on an older copy of `node<i>/data`: no backup, disk
+  snapshot or VM image that was taken while the node was running or that it has
+  run past since.
+
+Either one can make the node sign two different answers to the same offer or
+task. The chain treats that as the node's own fault, whatever caused it.
+
+To move a node: drain it, stop the old process and make sure it cannot start
+again, copy the whole data directory, then start the new one. If the store is
+lost and only an old copy is left, stop and ask the human; do not start from the
+copy.
+
 **Never delete node state on a production deployment.** Evidence backs on-chain
 obligations. Never delete or regenerate a keystore that is bound on chain. On a test deployment after a chain reset, wiping `node<i>/data` is
 acceptable and the node replays from height 0. Expect `chain_sync` to sit red
@@ -847,6 +866,7 @@ Before deploying:
 - [ ] `.env` sets `CORTEX_MODEL_TRANSPORT=local`, endpoint and max concurrency (§1.2)
 - [ ] `CORTEX_DISPATCH_*` values come from a human, and no retired NATS variable is set (§1.3)
 - [ ] no colleague is mid-deployment on the same host
+- [ ] this operator and service key run nowhere else, and `node<i>/data` is not a restored older copy (§7)
 
 Deploying:
 
