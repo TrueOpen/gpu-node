@@ -257,10 +257,16 @@ type TaskRunner struct {
 	inflight   map[responsibilityKey]struct{}
 	// cancels holds the cancel of each in-flight execution, so a stop reaches
 	// work already in the model (S6). Guarded by inflightMu.
-	cancels map[responsibilityKey]context.CancelFunc
+	cancels map[responsibilityKey]context.CancelCauseFunc
 	// execSlots holds each in-flight execution's execSlot, through which a
 	// delivered infer gives its model slot back. Guarded by inflightMu.
 	execSlots map[responsibilityKey]*execSlot
+	// withdrawn marks the in-flight executions cancelInflight has cancelled.
+	// Guarded by inflightMu.
+	withdrawn map[responsibilityKey]bool
+	// afterStop holds what to call once an in-flight execution has returned
+	// (AfterInferStopped). Guarded by inflightMu.
+	afterStop map[responsibilityKey][]func()
 	// finishing holds the infer responsibilities released from their slot at
 	// delivery, by task hash, with the ticket released. Guarded by inflightMu.
 	finishing map[codec.Hash]codec.Hash
@@ -357,7 +363,7 @@ func NewTaskRunner(cfg TaskRunnerConfig) *TaskRunner {
 		wakeup:          make(chan struct{}, 1),
 		slots:           make(chan struct{}, int(cfg.MaxConcurrency)),
 		inflight:        make(map[responsibilityKey]struct{}),
-		cancels:         make(map[responsibilityKey]context.CancelFunc),
+		cancels:         make(map[responsibilityKey]context.CancelCauseFunc),
 		recoveryChecked: make(map[codec.Hash]struct{}),
 		chainWaits:      make(map[string]uint64),
 		recordWaits:     make(map[codec.Hash]bool),

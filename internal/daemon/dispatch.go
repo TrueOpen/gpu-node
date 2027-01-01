@@ -486,6 +486,9 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	if err := d.recoverAnchorSlots(ctx); err != nil {
 		return nil, err
 	}
+	if g, ok := any(cfg.Diffusion).(intakeGated); ok && cfg.Diffusion != nil {
+		g.GateIntake(d.gateIntake)
+	}
 	return d, nil
 }
 
@@ -634,8 +637,8 @@ func (d *Dispatcher) release(ctx context.Context, rec layout.DispatchRecord, sta
 // releaseWith is release that also applies set to the record in the state
 // write.
 func (d *Dispatcher) releaseWith(ctx context.Context, rec layout.DispatchRecord, state layout.DispatchState, why string, set func(*layout.DispatchRecord)) error {
-	if err := d.cfg.Infer.StopDispatchedInfer(ctx, rec.TaskHash, rec.TicketHash); err != nil {
-		return builderclient.Retryable(fmt.Errorf("stop inference: %w", err))
+	if err := d.stopInfer(ctx, rec); err != nil {
+		return err
 	}
 	if err := d.releaseLease(ctx, rec.TicketHash); err != nil {
 		return err

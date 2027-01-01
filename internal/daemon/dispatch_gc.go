@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
 	"github.com/TrueOpen/cortex/internal/store"
@@ -169,8 +168,8 @@ func (d *Dispatcher) collectTicket(ctx context.Context, ticket layout.StoredHash
 		// HandleRevoke stores the revoke before it stops the inference and
 		// releases the leases; a failure there is finished here (all three
 		// are idempotent).
-		if err := d.cfg.Infer.StopDispatchedInfer(ctx, rec.TaskHash, rec.TicketHash); err != nil {
-			return builderclient.Retryable(fmt.Errorf("stop inference: %w", err))
+		if err := d.stopInfer(ctx, rec); err != nil {
+			return err
 		}
 		if err := d.releaseLease(ctx, rec.TicketHash); err != nil {
 			return err
