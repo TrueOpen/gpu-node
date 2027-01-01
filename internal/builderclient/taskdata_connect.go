@@ -224,12 +224,29 @@ func (c *ConnectTaskDataClient) FetchTaskData(ctx context.Context, endpoint stri
 		eof = chunk.Eof
 	}
 	if err := stream.Err(); err != nil {
-		return classifyConnectError(nexusv1connect.IngressAPIFetchTaskDataProcedure, err)
+		classified := classifyConnectError(nexusv1connect.IngressAPIFetchTaskDataProcedure, err)
+		if headerSeen {
+			return retryableUnlessAnswered(ctx, classified, err)
+		}
+		return classified
 	}
 	if !headerSeen || !eof || next != end {
 		return fmt.Errorf("fetch stream ended before final EOF at served boundary")
 	}
 	return nil
+}
+
+// retryableUnlessAnswered marks the error that ended a transfer the Builder had
+// begun to answer. Connect reports a connection lost between two messages as
+// InvalidArgument ("incomplete envelope"), the code of a request the Builder
+// refuses. Only an error the Builder sent is its answer; any other one is a
+// broken transfer, and the caller may go on from what is confirmed. An error
+// after the end of ctx keeps its class: the caller gave up.
+func retryableUnlessAnswered(ctx context.Context, classified, err error) error {
+	if ctx.Err() != nil || connect.IsWireError(err) || connect.CodeOf(err) == connect.CodeCanceled || IsRetryable(classified) {
+		return classified
+	}
+	return Retryable(classified)
 }
 
 func validateUploadTaskResultRequest(request UploadTaskResultRequest) (codec.Hash, error) {
