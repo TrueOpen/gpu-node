@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/TrueOpen/wire/auditmaterial"
 )
@@ -67,10 +68,28 @@ func (d *DiskCopy) parkedTasks() [][32]byte {
 	return out
 }
 
-// park seals packed under a key of its own. The files are written aside and moved
-// into place together. It does not look at MinFreeBytes: the room of a taken order was
-// checked when it was offered, and only a write that fails keeps its bundle off the disk.
+// park seals packed under a key of its own. The files are written aside, at the
+// same time, and moved into place together once all of them are on disk. It does
+// not look at MinFreeBytes: the room of a taken order was checked when it was
+// offered, and only a write that fails keeps its bundle off the disk.
 func (d *DiskCopy) park(p Parked, packed []byte) error {
+	return d.parkTimed(p, packed, &saveTimes{})
+}
+
+// saveTimes is how long each step of one save took. The files are written at the
+// same time: write and sync are those of the bundle, the largest by far.
+type saveTimes struct {
+	read, pack, seal, write, sync, names time.Duration
+}
+
+// lap sets to to the time since at, and at to now.
+func lap(at *time.Time, to *time.Duration) {
+	now := time.Now()
+	*to, *at = now.Sub(*at), now
+}
+
+func (d *DiskCopy) parkTimed(p Parked, packed []byte, t *saveTimes) error {
+	at := time.Now()
 	key, err := auditmaterial.NewKey()
 	if err != nil {
 		return err
@@ -90,27 +109,130 @@ func (d *DiskCopy) park(p Parked, packed []byte) error {
 	if err != nil {
 		return err
 	}
+	lap(&at, &t.seal)
 	to := d.parkedPath(p.TaskID)
 	from := filepath.Join(filepath.Dir(to), parkedTmp+filepath.Base(to))
 	if err := os.RemoveAll(from); err != nil {
 		return err
 	}
+	parked := filepath.Dir(to)
+	_, missing := os.Stat(parked)
 	if err := os.MkdirAll(from, 0o700); err != nil {
 		return err
 	}
 	defer os.RemoveAll(from)
-	for name, data := range map[string][]byte{parkedBundle: envelope, parkedKey: sealed, parkedMeta: meta} {
-		if err := writeReplace(filepath.Join(from, name), data); err != nil {
-			return err
-		}
+	files := map[string][]byte{parkedBundle: envelope, parkedKey: sealed, parkedMeta: meta}
+	written := make(chan error, len(files))
+	for name, data := range files {
+		go func() {
+			write, sync, err := writeSynced(filepath.Join(from, name), data)
+			if name == parkedBundle {
+				t.write, t.sync = write, sync
+			}
+			written <- err
+		}()
+	}
+	var errs []error
+	for range files {
+		errs = append(errs, <-written)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	at = time.Now()
+	if err := syncDir(from); err != nil {
+		return err
 	}
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	if err := syncDir(filepath.Dir(to)); err != nil {
+	if err := syncDir(parked); err != nil {
 		return err
 	}
-	return syncDir(d.cfg.Dir)
+	if missing != nil {
+		err = syncDir(d.cfg.Dir)
+	}
+	lap(&at, &t.names)
+	return err
+}
+
+// writeSynced writes a new file and returns once its content is on disk, with how
+// long the write and the sync took. Its name is there when the directory is synced
+// too. Every file of a parked bundle is written here.
+func writeSynced(path string, data []byte) (write, sync time.Duration, err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, 0, err
+	}
+	at := time.Now()
+	_, err = f.Write(data)
+	lap(&at, &write)
+	if err == nil {
+		err = f.Sync()
+		lap(&at, &sync)
+	}
+	return write, sync, errors.Join(err, f.Close())
+}
+
+// ProbeDisk writes, syncs and removes a small file on the disk of dir: beside dir
+// when that is the same disk and can be written to, else in dir, where no task is
+// named like it.
+func ProbeDisk(dir string) error {
+	const name = ".audit-material-probe"
+	beside := filepath.Join(filepath.Dir(filepath.Clean(dir)), name)
+	err := errors.New("another disk")
+	if sameDevice(filepath.Dir(beside), dir) {
+		err = probeFile(beside)
+	}
+	if err != nil {
+		err = probeFile(filepath.Join(dir, name))
+	}
+	return err
+}
+
+func probeFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	defer os.Remove(path)
+	_, _, err := writeSynced(path, make([]byte, 64<<10))
+	return err
+}
+
+// lockParked keeps others from changing the parked bundle of one task. The bundles
+// of other tasks can be written meanwhile.
+func (s *KeyStore) lockParked(taskID [32]byte) (unlock func()) {
+	s.parkMu.RLock()
+	s.parkingMu.Lock()
+	for s.parking[taskID] != nil {
+		other := s.parking[taskID]
+		s.parkingMu.Unlock()
+		<-other
+		s.parkingMu.Lock()
+	}
+	if s.parking == nil {
+		s.parking = map[[32]byte]chan struct{}{}
+	}
+	mine := make(chan struct{})
+	s.parking[taskID] = mine
+	s.parkingMu.Unlock()
+	return func() {
+		s.parkingMu.Lock()
+		delete(s.parking, taskID)
+		close(mine)
+		s.parkingMu.Unlock()
+		s.parkMu.RUnlock()
+	}
+}
+
+// DiskStuck reports that a write of the disk copy takes longer than diskWait.
+func (s *KeyStore) DiskStuck() bool {
+	if s == nil || s.disk == nil {
+		return false
+	}
+	s.disk.mu.Lock()
+	defer s.disk.mu.Unlock()
+	return s.disk.stuck
 }
 
 // orderRoom fails unless free disk space strictly exceeds MinFreeBytes plus
@@ -209,8 +331,7 @@ func (s *KeyStore) NoteParkedHeight(taskID [32]byte, height uint64) error {
 	if s.disk == nil || height == 0 {
 		return nil
 	}
-	s.parkMu.Lock()
-	defer s.parkMu.Unlock()
+	defer s.lockParked(taskID)()
 	path := filepath.Join(s.disk.parkedPath(taskID), parkedMeta)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -239,8 +360,7 @@ func (s *KeyStore) DropParked(taskID [32]byte) error {
 	if s.disk == nil {
 		return nil
 	}
-	s.parkMu.Lock()
-	defer s.parkMu.Unlock()
+	defer s.lockParked(taskID)()
 	dir := s.disk.parkedPath(taskID)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -257,6 +377,17 @@ func (s *KeyStore) DropParked(taskID [32]byte) error {
 // free-space floor stops new orders, not this: until it is parked, the bundle of a
 // taken order may exist in memory alone and would not survive a reboot.
 func (s *Service) Park(ctx context.Context, task TaskRef) error {
+	return s.park(ctx, task, s.chain.Height)
+}
+
+// ParkNow is Park for an order just generated. It does not ask the chain for the
+// height, which the delivery would wait for: the bundle is noted with height 0, and
+// the caller raises it (NoteParkedHeight).
+func (s *Service) ParkNow(ctx context.Context, task TaskRef) error {
+	return s.park(ctx, task, func(context.Context) (uint64, error) { return 0, nil })
+}
+
+func (s *Service) park(ctx context.Context, task TaskRef, heightNow func(context.Context) (uint64, error)) error {
 	keys := s.cfg.Keys
 	if _, ok := keys.ParkedTask(task.TaskID); ok {
 		return nil
@@ -264,11 +395,12 @@ func (s *Service) Park(ctx context.Context, task TaskRef) error {
 	if !keys.CanPark() {
 		return ErrNoDiskCopy
 	}
-	height, err := s.chain.Height(ctx)
+	height, err := heightNow(ctx)
 	if err != nil {
 		return err
 	}
-	packed, err := s.plaintext(ctx, task)
+	var t saveTimes
+	packed, err := s.plaintextTimed(ctx, task, &t)
 	if err != nil {
 		return err
 	}
@@ -276,13 +408,15 @@ func (s *Service) Park(ctx context.Context, task TaskRef) error {
 	if uint64(len(packed)) > MaxBundlePlainBytes {
 		return fmt.Errorf("%w: the bundle exceeds %d bytes", ErrUnsupportedProfile, MaxBundlePlainBytes)
 	}
-	keys.parkMu.Lock()
-	defer keys.parkMu.Unlock()
+	defer keys.lockParked(task.TaskID)()
 	if _, ok := keys.ParkedTask(task.TaskID); ok {
 		return nil
 	}
-	if err := keys.disk.park(Parked{TaskID: task.TaskID, Builder: task.Builder, Height: height}, packed); err != nil {
+	if err := keys.disk.parkTimed(Parked{TaskID: task.TaskID, Builder: task.Builder, Height: height}, packed, &t); err != nil {
 		return fmt.Errorf("%w: task %s: %w", ErrNotParked, hex.EncodeToString(task.TaskID[:]), err)
 	}
+	s.cfg.Log.Info("audit material parked", "task", hex.EncodeToString(task.TaskID[:]), "bytes", len(packed),
+		"read_ms", t.read.Milliseconds(), "pack_ms", t.pack.Milliseconds(), "seal_ms", t.seal.Milliseconds(),
+		"write_ms", t.write.Milliseconds(), "sync_ms", t.sync.Milliseconds(), "names_ms", t.names.Milliseconds())
 	return nil
 }

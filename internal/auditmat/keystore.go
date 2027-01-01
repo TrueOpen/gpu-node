@@ -77,9 +77,12 @@ type Usage struct {
 type KeyStore struct {
 	dir    string
 	limits Limits
-	// parkMu guards the parked bundles (parked.go), which are on disk only.
-	parkMu sync.Mutex
-	mu     sync.Mutex
+	// parkMu guards the parked bundles (parked.go), which are on disk only: held
+	// for reading with one task's bundle (lockParked), for writing to list them.
+	parkMu    sync.RWMutex
+	parkingMu sync.Mutex
+	parking   map[[32]byte]chan struct{} // tasks whose bundle is being changed
+	mu        sync.Mutex
 	used   int64
 	sizes  map[[32]byte]int64
 	brake  atomic.Bool

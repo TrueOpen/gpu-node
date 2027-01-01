@@ -127,6 +127,9 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 	if err != nil {
 		return nil, err
 	}
+	if diffusion != nil {
+		slog.Info("audit material of image, video and speech orders", "save_before_delivery", bool(a.SaveBeforeDelivery))
+	}
 	// A key directory near its limit stops new orders through the handraise
 	// capability gate; the material already retained still fits.
 	if rt.CapabilityGate != nil {

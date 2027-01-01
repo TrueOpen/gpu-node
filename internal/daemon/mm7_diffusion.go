@@ -855,6 +855,7 @@ func (g diffusionGenerator) generateMM7Loopback(
 			room.Resize(id, auditMaterialEnvelopeBound(uint64(len(task.Input))+uint64(len(generated.File))+openingReserve))
 		}
 	}
+	d.startMaterialSave(ctx, record)
 
 	return worker.DiffusionDelivery{
 		File:                    generated.File,
@@ -1276,7 +1277,7 @@ func (d *DiffusionWorker) retryVideoPark(ctx context.Context, record diffusionTa
 		return nil
 	}
 	id, err := decodeHexHash32(record.TaskID)
-	if err != nil || vk.hasParked(id) {
+	if err != nil || vk.hasParked(id) || d.saves.under(record.TaskID) != nil {
 		return nil
 	}
 	_, lost, err := vk.parkVideo(ctx, id, 0)
@@ -1286,6 +1287,7 @@ func (d *DiffusionWorker) retryVideoPark(ctx context.Context, record diffusionTa
 	if lost {
 		d.markMaterialLost(record.TaskID)
 	}
+	d.saves.settled(record.TaskID)
 	return nil
 }
 

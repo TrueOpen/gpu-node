@@ -643,6 +643,10 @@ func (s *Service) material(ctx context.Context, st *taskState, task TaskRef, pha
 // at first may have its bundle parked on disk (parked.go). Otherwise the bundle
 // is built from the sources. The caller zeroes the result.
 func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
+	return s.plaintextTimed(ctx, task, &saveTimes{})
+}
+
+func (s *Service) plaintextTimed(ctx context.Context, task TaskRef, t *saveTimes) ([]byte, error) {
 	if _, key, envelope, ok, err := s.cfg.Keys.RetainedMaterial(s.cfg.ChainID, task.TaskID); err != nil {
 		return nil, err
 	} else if ok {
@@ -660,7 +664,9 @@ func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
 		s.cfg.Log.Error("ALARM: the audit material kept on disk does not open; building the bundle again",
 			"task", fmt.Sprintf("%x", task.TaskID), "error", err)
 	}
+	at := time.Now()
 	bundle, err := s.source.Bundle(ctx, task)
+	lap(&at, &t.read)
 	if err != nil {
 		if errors.Is(err, ErrUnsupportedProfile) {
 			return nil, err
@@ -669,6 +675,7 @@ func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
 	}
 	packed, err := auditmaterial.Pack(bundle)
 	bundle.Zero()
+	lap(&at, &t.pack)
 	return packed, err
 }
 

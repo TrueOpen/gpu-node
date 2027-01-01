@@ -970,8 +970,14 @@ parameter `recheck_unpaid_orders`; 0 never does it). The node keeps the material
 until the chain says that it is no longer needed:
 
 - Text orders: `cortexctl evidence cleanup` leaves the evidence of such an order.
-- Image and speech orders: the bundle is encrypted and written to
-  `<disk_copy_dir>/parked`, and then the staged files are released. This needs
+- Image and speech orders: the bundle of every order is encrypted and written to
+  `<disk_copy_dir>/parked` at delivery, beside the upload, and the staged files
+  are released after the draw. The delivery does not wait for that write, and a
+  write that fails is tried again after the draw. With
+  `audit_material.save_before_delivery: true` (default false; any other value
+  counts as false) the end of the file and the receipt go out only once the bundle
+  of an image, speech or video order is on disk, and a disk that is slow or takes
+  no writes stops new orders. This needs
   the disk copy described below. Without it the node logs an alarm, and such an
   order is refunded to the user if it is audited. The node pauses taking new
   orders (both on the standing handraise and when answering offers) when a write

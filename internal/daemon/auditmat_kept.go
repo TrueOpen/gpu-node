@@ -78,12 +78,44 @@ func (*AuditMaterialPlane) materialNotKept(at int64) bool {
 }
 
 // videoMaterialKeeper is the AuditMaterialPlane surface DiffusionWorker uses to
-// park video orders on disk at delivery and raise their parked height to the
+// park orders on disk at delivery and raise their parked height to the
 // draw height before releasing the engine's copy.
 type videoMaterialKeeper interface {
 	diskConfigured() bool
 	hasParked(id [32]byte) bool
 	parkVideo(ctx context.Context, id [32]byte, minHeight uint64) (parked, lost bool, err error)
+	saveEarly(ctx context.Context, id [32]byte) error
+	noteHeight(ctx context.Context, id [32]byte) error
+	raiseHeight(id [32]byte, height uint64) error
+}
+
+// saveEarly parks an order's material before its draw. Nothing depends on it: a
+// failure neither stops orders nor says that the material is lost, and the order is
+// kept after the draw as if this had not been tried.
+func (p *AuditMaterialPlane) saveEarly(ctx context.Context, id [32]byte) error {
+	if p.keys.DiskLow() {
+		return errors.New("the disk is low on space")
+	}
+	return p.svc.ParkNow(withUnsampled(ctx), auditmat.TaskRef{TaskID: id, Builder: p.dispatchBuilder(ctx, id)})
+}
+
+// noteHeight notes the chain's height with a parked bundle.
+func (p *AuditMaterialPlane) noteHeight(ctx context.Context, id [32]byte) error {
+	height, err := p.cfg.Keeper.CommittedHeight(ctx)
+	if err != nil {
+		return err
+	}
+	return p.keys.NoteParkedHeight(id, height)
+}
+
+func (p *AuditMaterialPlane) raiseHeight(id [32]byte, height uint64) error {
+	return p.keys.NoteParkedHeight(id, height)
+}
+
+// sealed reports whether the key directory has a key of the task: it was sampled.
+func (p *AuditMaterialPlane) sealed(id [32]byte) bool {
+	fps, err := p.keys.Fingerprints(id)
+	return err == nil && len(fps) > 0
 }
 
 func (p *AuditMaterialPlane) hasParked(id [32]byte) bool {
@@ -154,11 +186,16 @@ func (p *AuditMaterialPlane) HeldTaskIDs() ([][32]byte, error) {
 	return out, nil
 }
 
-// parkVideo parks a video order's audit material on disk and, when minHeight is
-// non-zero, raises the parked bundle's height to at least minHeight before the
-// diffusion task record is dropped. When no disk copy is configured it logs the
-// rate-limited alarm and returns (false, false, nil) so the caller keeps the
-// engine's copy until the order can no longer be rechecked.
+// parkVideo parks an order's audit material on disk, for any kind of order. With
+// minHeight 0, on a node that saves before it delivers, it does not ask the chain
+// for the height, which the caller notes later (ParkNow). Otherwise it
+// raises the parked bundle's height to at least minHeight before the diffusion task
+// record is dropped. The material of an order already sampled is taken from the key
+// directory (Service.plaintext), not from the engine, which may have dropped it;
+// while that directory has a key for the order, its material is never called lost.
+// When no disk copy is configured it logs the rate-limited alarm and returns
+// (false, false, nil) so the caller keeps the engine's copy until the order can no
+// longer be rechecked.
 func (p *AuditMaterialPlane) parkVideo(ctx context.Context, id [32]byte, minHeight uint64) (parked, lost bool, err error) {
 	task := hex.EncodeToString(id[:])
 	if !p.diskConfigured() {
@@ -171,16 +208,22 @@ func (p *AuditMaterialPlane) parkVideo(ctx context.Context, id [32]byte, minHeig
 		}
 		return false, false, nil
 	}
-	err = p.svc.Park(withUnsampled(ctx), auditmat.TaskRef{TaskID: id, Builder: p.dispatchBuilder(ctx, id)})
+	park := p.svc.Park
+	if minHeight == 0 && p.cfg.Diffusion.savesFirst() {
+		park = p.svc.ParkNow
+	}
+	err = park(withUnsampled(ctx), auditmat.TaskRef{TaskID: id, Builder: p.dispatchBuilder(ctx, id)})
 	switch {
 	case err == nil:
 		p.notKeptAt.Store(0)
 		if minHeight > 0 {
 			if hErr := p.keys.NoteParkedHeight(id, minHeight); hErr != nil {
-				return false, false, fmt.Errorf("raise parked height for video order: %w", hErr)
+				return false, false, fmt.Errorf("raise parked height: %w", hErr)
 			}
 		}
 		return true, false, nil
+	case errors.Is(err, auditmat.ErrSourceLost) && p.sealed(id):
+		// Sampled and sealed while this read its sources: the next try finds it.
 	case errors.Is(err, auditmat.ErrUnsupportedProfile), errors.Is(err, auditmat.ErrSourceLost):
 		p.log.Error("ALARM: the audit material of an order that was not sampled is lost: the order is refunded if the chain audits it", "task", task, "error", err)
 		return false, true, nil
@@ -189,7 +232,7 @@ func (p *AuditMaterialPlane) parkVideo(ctx context.Context, id [32]byte, minHeig
 			p.log.Error("ALARM: no new orders are taken: the audit material of an order that was not sampled cannot be kept on disk", "task", task, "error", err)
 		}
 	}
-	return false, false, fmt.Errorf("keep the audit material of a video order: %w", err)
+	return false, false, fmt.Errorf("keep the audit material of an order: %w", err)
 }
 
 // keepsUnsampled reports whether this node keeps the material of every order it takes
@@ -387,7 +430,14 @@ func (d *DiffusionWorker) keepUnsampled(ctx context.Context, id [32]byte, view *
 	if keep == nil || view.GetDrawHeight() == 0 || view.GetSampled() || !view.GetRecheckPossible() {
 		return nil
 	}
-	return (*keep)(ctx, id)
+	if err := (*keep)(ctx, id); err != nil {
+		return err
+	}
+	// Saved at delivery, before the draw: its record goes now.
+	if vk := d.videoMaterialKeeper(); vk != nil {
+		return vk.raiseHeight(id, view.GetDrawHeight())
+	}
+	return nil
 }
 
 func (d *DiffusionWorker) keepUnsampledTask(ctx context.Context, taskID string) error {

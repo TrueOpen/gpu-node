@@ -423,6 +423,8 @@ type AuditMaterialPlane struct {
 	// notKeptAt is when the material of an order that was not sampled could last
 	// not be kept on disk, 0 once one was (keepUnsampled).
 	notKeptAt atomic.Int64
+	// probing: a test write is out (auditmat_probe.go).
+	probing atomic.Bool
 	// diskLow tracks whether free disk space for parked audit material is at or
 	// below MinFreeDisk plus reserved bytes, for transition logging.
 	diskLow      atomic.Bool
@@ -556,7 +558,7 @@ func NewAuditMaterialPlane(cfg AuditMaterialPlaneConfig) (*AuditMaterialPlane, e
 }
 
 // AdmissionBrake reports a key directory at its admission threshold, material that
-// cannot be kept on disk, or a
+// cannot be kept on disk or is slow to get there, or a
 // material endpoint that is not published while material_lock_rule 1 is on; the
 // handraise capability gate reads it so the node takes no new orders.
 func (p *AuditMaterialPlane) AdmissionBrake() interface{ AdmissionBrakeActive() bool } {
@@ -568,6 +570,7 @@ type planeBrake struct{ p *AuditMaterialPlane }
 func (b planeBrake) AdmissionBrakeActive() bool {
 	return b.p.unreachable.Load() || b.p.materialNotKept(b.p.notKeptAt.Load()) ||
 		b.p.keys.AdmissionBrakeActive() || b.p.diskLowActive() ||
+		(b.p.cfg.Diffusion.savesFirst() && (b.p.keys.DiskStuck() || b.p.cfg.Diffusion.saves.stopsOrders())) ||
 		(b.p.relay != nil && b.p.relay.AdmissionBrakeActive())
 }
 

@@ -8,7 +8,17 @@ import (
 	"strings"
 
 	"github.com/TrueOpen/cortex/internal/outboundrelay"
+	"gopkg.in/yaml.v3"
 )
+
+// OnlyTrue is a switch that is on for a plain true alone: any other value leaves it
+// off, and the node says at the start which it is.
+type OnlyTrue bool
+
+func (b *OnlyTrue) UnmarshalYAML(node *yaml.Node) error {
+	*b = OnlyTrue(node.Tag == "!!bool" && node.Value == "true")
+	return nil
+}
 
 // OutboundRelayEndpointConfig names one relay server's control/data TLS
 // endpoint and its pinned SPKI SHA-256.
@@ -59,6 +69,10 @@ type AuditMaterialConfig struct {
 	// orders are taken. The material of orders already taken is still written.
 	// Default 20 GiB.
 	MinFreeDiskBytes uint64 `yaml:"min_free_disk_bytes"`
+	// SaveBeforeDelivery holds the end of the file and the receipt of an image,
+	// video or speech order back until its material is on disk. Off, the default,
+	// the material is written beside the delivery, which does not wait for it.
+	SaveBeforeDelivery OnlyTrue `yaml:"save_before_delivery"`
 	// PollIntervalMS spaces the passes over the sampled tasks this node is
 	// driving (an upload to retry, a held receipt to rescue at the margin).
 	// Tasks are added by the chain's sampling events, not by scanning the
