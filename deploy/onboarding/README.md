@@ -24,7 +24,7 @@ It does not start the node, never asks for the operator's private key, and never
 | `1-register.json` | bond (or top-up), role, environment class, the first coins of the service address | now; one signature, all or nothing |
 | `2-declare-models.json` | the models this node serves | from the next epoch, because a new bond counts only then |
 
-Where the chain admits nodes without a bond, or a model asks for no stake, there is only the first file. `next-steps` looks at the chain and writes the files again with what is still missing (including top-ups if a bond fell below the minimum). Use `noded` to sign them; browser wallets can sign only one message at a time on this chain.
+Where the chain admits nodes without a bond, or a model asks for no stake, there is only the first file. Because an unregistered account's first transaction is capped at 950,000 gas (below the chain's 1,000,000 first-transaction limit), start with one or two models in `1-register.json` and declare any additional models afterwards. `next-steps` looks at the chain and writes the files again with what is still missing (including top-ups if a bond fell below the minimum). Use `noded` to sign them; browser wallets can sign only one message at a time on this chain.
 
 **Verify before signing**: because `1-register.json` and `2-declare-models.json` are generated on the GPU machine (which may be rented), copy them to your own computer that holds the operator key and inspect the entire file (`cat 1-register.json`) before running `noded tx sign`. Confirm that:
 - the message count and message types match exactly what `next-steps` listed (no extra or missing messages);

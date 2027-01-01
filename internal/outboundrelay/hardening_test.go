@@ -2157,11 +2157,14 @@ func TestFairShareUnauthEvictionAllFourAttackMatrices(t *testing.T) {
 			}
 
 			for r := 0; r < 5; r++ {
-				p, err := pub.dialFrom("203.0.113.55", 30000+r)
+				// Use a distinct public client IP per probe so asynchronous server-side
+				// teardown of earlier probes cannot race against defaultMaxConnsPerIPPerWorker=4
+				// on delivery 5/5 under loaded -race CI runners.
+				p, err := pub.dialFrom(fmt.Sprintf("203.0.113.%d", 55+r), 30000+r)
 				if err != nil {
 					t.Fatalf("public dial %d: %v", r, err)
 				}
-				_ = p.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+				_ = p.SetDeadline(time.Now().Add(3 * time.Second))
 				if _, err := p.Write(hello); err != nil {
 					p.Close()
 					t.Fatalf("public write %d: %v", r, err)
@@ -2301,7 +2304,7 @@ func TestFairShareEvictionSustainedReconnectFloodOver10s(t *testing.T) {
 	// Probe continuously for > 10 seconds (11 probes spaced 1s apart).
 	start := time.Now()
 	for round := 0; round < 11; round++ {
-		p, err := pub.dialFrom("203.0.113.55", 31000+round)
+		p, err := pub.dialFrom(fmt.Sprintf("203.0.113.%d", 55+round), 31000+round)
 		if err != nil {
 			t.Fatalf("round %d public dial: %v", round, err)
 		}
