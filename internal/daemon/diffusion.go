@@ -134,6 +134,10 @@ type DiffusionWorker struct {
 	// v1Flag holds the chain's v1_protocol_enabled (v1ProtocolOff).
 	v1FlagOnce sync.Once
 	v1Flag     *heldAnswer[v1ProtocolFlag]
+
+	// engineGate coordinates waiting for the media engine to stop on withdrawn
+	// or failed orders and gating the intake of new orders until idle.
+	engineGate engineIdleGate
 }
 
 // DiffusionAuditChain is the chain read the opening watcher needs.
@@ -214,8 +218,15 @@ type DiffusionWorkerConfig struct {
 	// single-copy MM7 RAM cache limits (defaults: 64 tasks, 256 MiB, R3-13 M-4).
 	MM7CacheMaxEntries int
 	MM7CacheMaxBytes   int64
-	Now                func() time.Time
-	Logger             *slog.Logger
+	// EngineStopLimit bounds how long a withdrawn or failed generation waits for
+	// the local media engine to confirm idle before closing the intake of new
+	// orders and logging an ALARM; zero means DefaultEngineStopLimit (5m).
+	EngineStopLimit time.Duration
+	// EngineIdlePoll paces engine-idle checks while waiting for a stopped or
+	// recovering engine; zero means DefaultEngineIdlePoll (500ms).
+	EngineIdlePoll time.Duration
+	Now            func() time.Time
+	Logger         *slog.Logger
 }
 
 // ErrASRPaidDurationCapExceeded marks an ASR input whose audio duration exceeds the
@@ -902,9 +913,17 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 	// R5-CX-01: Recompute generation timeout AFTER CAS / LoRA downloads finish so GPU generation
 	// is bounded by the true remaining time to `InferDeadlineHeight`, not pre-download wall time.
 	timeout := g.d.generateTimeout(ctx, task.WorkUnits(), recorded)
+	_, preRecErr := g.d.tasks.get(request.RequestID)
+	hadRecord := preRecErr == nil
 	g.d.log.Info("generating a diffusion order", "task_id", task.TaskID, "work_units", task.WorkUnits(),
 		"infer_deadline_height", recorded, "timeout", timeout)
-	commitment, err := g.d.cfg.Service.GenerateWithDirectories(ctx, request, task.Input, casRoot, workerLoraReadDir, timeout)
+	engineCtx, stopDeadline, cancelEngine := g.d.newEngineRequestContext(ctx)
+	commitment, err := g.d.cfg.Service.GenerateWithDirectories(engineCtx, request, task.Input, casRoot, workerLoraReadDir, timeout)
+	cancelEngine()
+	if isOrderWithdrawn(ctx) {
+		g.d.afterWithdrawnServiceOrder(ctx, request.RequestID, request.Model, hadRecord, stopDeadline(), err)
+		return worker.DiffusionDelivery{}, ctx.Err()
+	}
 	if err != nil {
 		if len(request.Loras) > 0 && imgvid.IsLoraUnavailable(err) && g.d.lorasHeld(request) {
 			// Every file is in diffusion.lora_dir with the right hash, yet the
@@ -917,6 +936,7 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 		if imgvid.IsServiceRefusal(err) {
 			return worker.DiffusionDelivery{}, err
 		}
+		g.d.afterFailedServiceOrder(ctx, request.RequestID, request.Model, hadRecord, err)
 		return worker.DiffusionDelivery{}, builderclient.Retryable(err)
 	}
 	file, err := g.d.cfg.Service.File(ctx, task.TaskID)
@@ -2034,6 +2054,7 @@ func (d *DiffusionWorker) ServeData(ctx context.Context, listen string) error {
 
 // Run watches the audits of the recorded tasks until ctx ends.
 func (d *DiffusionWorker) Run(ctx context.Context) error {
+	defer d.CloseEngineGate()
 	var wg sync.WaitGroup
 	if d.isMM7Loopback() {
 		wg.Add(1)

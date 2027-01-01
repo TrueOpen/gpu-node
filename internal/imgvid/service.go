@@ -204,6 +204,8 @@ type ServiceHealth struct {
 	ModelID     string          `json:"model_id"`
 	Specs       json.RawMessage `json:"specs"`
 	DeleteOrder bool            `json:"delete_order,omitempty"`
+	Busy        bool            `json:"busy,omitempty"`
+	InFlight    int             `json:"in_flight,omitempty"`
 }
 
 // Health reads the service's health answer.
@@ -220,6 +222,40 @@ func (s *Service) Health(ctx context.Context) (ServiceHealth, error) {
 		return health, errors.New("the ivc service reports it is not ok")
 	}
 	return health, nil
+}
+
+// Idle reports whether the worker service is healthy and no longer running
+// uncommittedTaskID (when non-empty and delete_order is supported). A 404 on
+// /v1/health from a minimal test stub returns (true, false, nil).
+func (s *Service) Idle(ctx context.Context, uncommittedTaskID string) (idle, supported bool, err error) {
+	reqCtx, cancel := context.WithTimeout(ctx, min(orDefault(s.FetchTimeout, DefaultFetchTimeout), 5*time.Second))
+	health, err := s.Health(reqCtx)
+	cancel()
+	if err != nil {
+		var svcErr *ServiceError
+		if errors.As(err, &svcErr) && svcErr.Status == http.StatusNotFound {
+			return true, false, nil
+		}
+		return false, true, err
+	}
+	if health.Busy || health.InFlight > 0 {
+		return false, true, nil
+	}
+	if uncommittedTaskID != "" && health.DeleteOrder {
+		if _, dErr := s.DeleteOrder(ctx, uncommittedTaskID); dErr != nil {
+			var svcErr *ServiceError
+			if errors.As(dErr, &svcErr) {
+				if svcErr.Status == http.StatusConflict {
+					return false, true, nil
+				}
+				if svcErr.Status == http.StatusNotFound {
+					return true, true, nil
+				}
+			}
+			return false, true, dErr
+		}
+	}
+	return true, true, nil
 }
 
 // Generate hands one full request and the order's exact input bytes to the

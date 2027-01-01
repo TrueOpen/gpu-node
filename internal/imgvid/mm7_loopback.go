@@ -838,6 +838,50 @@ func (c *MM7LoopbackClient) Healthz(ctx context.Context) error {
 	return nil
 }
 
+// Idle probes GET /healthz across BaseURL and any mapped ModelBaseURLs and
+// reports whether every configured MM7 worker process is healthy and idle
+// (!busy && queue_depth == 0). A 404 answer from a minimal test server that
+// does not expose /healthz leaves supported false and idle true.
+func (c *MM7LoopbackClient) Idle(ctx context.Context) (idle, supported bool, err error) {
+	if _, _, _, err := c.ValidateConfig(); err != nil {
+		return false, false, err
+	}
+	timeout := min(orDefault(c.FetchTimeout, MM7DefaultFetchTimeout), 5*time.Second)
+	for _, baseURL := range c.AllBaseURLs() {
+		sub := *c
+		sub.BaseURL = baseURL
+		sub.ModelBaseURLs = nil
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		body, _, _, reqErr := sub.doRequest(reqCtx, http.MethodGet, "/healthz", nil, nil, maxServiceJSONBytes, false, true)
+		cancel()
+		if reqErr != nil {
+			var svcErr *ServiceError
+			if errors.As(reqErr, &svcErr) && svcErr.Status == http.StatusNotFound {
+				continue
+			}
+			return false, true, reqErr
+		}
+		supported = true
+		var snap struct {
+			Status     string `json:"status"`
+			Hung       bool   `json:"hung"`
+			Reason     string `json:"reason"`
+			Busy       *bool  `json:"busy"`
+			QueueDepth *int   `json:"queue_depth"`
+		}
+		if err := json.Unmarshal(body, &snap); err != nil {
+			return false, true, fmt.Errorf("decode mm7 /healthz (%s): %w", baseURL, err)
+		}
+		if snap.Hung || (snap.Status != "" && snap.Status != "ok") {
+			return false, true, fmt.Errorf("mm7 worker unhealthy (%s): status=%q hung=%v reason=%q", baseURL, snap.Status, snap.Hung, snap.Reason)
+		}
+		if (snap.Busy != nil && *snap.Busy) || (snap.QueueDepth != nil && *snap.QueueDepth > 0) {
+			return false, true, nil
+		}
+	}
+	return true, supported, nil
+}
+
 // MM7URLReadyz holds the detailed readiness and capability state reported by one
 // authenticated MM7 worker URL on GET /internal/ivc/readyz (D-9, E-1, E-5, E-8).
 type MM7URLReadyz struct {
