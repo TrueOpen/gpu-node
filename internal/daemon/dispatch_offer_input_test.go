@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/dispatchwire"
+	"github.com/TrueOpen/cortex/internal/imgvid"
 	"github.com/TrueOpen/cortex/internal/store/layout"
 	nexusv1 "github.com/TrueOpen/cortex/proto/nexus/v1"
 	sharedv1 "github.com/TrueOpen/cortex/proto/shared/v1"
@@ -226,6 +228,33 @@ func TestOfferStageCheckRefusesBadInputAndWrongBytes(t *testing.T) {
 	h.deliver(t, wrong)
 	if rec := h.answered(t); rec.State != layout.DispatchRejected || !strings.Contains(rec.StateReason, "does not match") {
 		t.Fatalf("record = %s (%s)", rec.State, rec.StateReason)
+	}
+}
+
+// A prompt of white space only is refused before the accept, by this node's own rules.
+func TestOfferStageCheckRefusesABlankPrompt(t *testing.T) {
+	good := newOfferInputHarness(t, nil).fx.input
+	var order map[string]any
+	if err := json.Unmarshal(good, &order); err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := json.Marshal(order["prompt"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank := bytes.Replace(good, prompt, []byte(`" "`), 1)
+	if bytes.Equal(blank, good) {
+		t.Fatal("the fixture's prompt was not replaced")
+	}
+	h := newOfferInputHarness(t, blank)
+	h.offered(t)
+	h.deliver(t, h.fx.input)
+	if rec := h.answered(t); rec.State != layout.DispatchRejected || rec.RejectReason != int32(reasonInvalid) ||
+		!strings.Contains(rec.StateReason, imgvid.ReasonPromptEmpty) {
+		t.Fatalf("record = %s reason %d (%s)", rec.State, rec.RejectReason, rec.StateReason)
+	}
+	if h.diff.service.assembled != 0 || h.leaseHeld(t) || len(h.infer.starts()) != 0 {
+		t.Fatal("a refused offer reached the service, kept its lease or started")
 	}
 }
 
