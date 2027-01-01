@@ -1098,8 +1098,13 @@ type VerificationParamsV1 struct {
 	// hold then ends with the penalty withdrawn; one that a brake froze or that
 	// failed to execute then holds only its own amount. 0: no limit, and the slash
 	// is computed at execution as before.
+	// Under freeze_rule 1: how long a manual hold lasts. Governance can extend it once.
+	// The penalty is then withdrawn.
 	WithdrawHoldMaxBlocks uint64 `protobuf:"varint,236,opt,name=withdraw_hold_max_blocks,json=withdrawHoldMaxBlocks,proto3" json:"withdraw_hold_max_blocks,omitempty"`
 	// Longest time a penalty of the whole bond holds it. Positive exactly when 236 is.
+	// Under freeze_rule 1, and then at least twice 236: how long a brake or failed tries
+	// to execute hold a penalty back. It cannot be extended. The penalty is then
+	// withdrawn; when its execution had begun, the rest of the slash is given up instead.
 	PenaltyLockMaxBlocks uint64 `protobuf:"varint,237,opt,name=penalty_lock_max_blocks,json=penaltyLockMaxBlocks,proto3" json:"penalty_lock_max_blocks,omitempty"`
 	// A receipt the Worker submitted after the Task Builders' window waits this
 	// many blocks for the recording Task Builder's check; without one the user is
@@ -1149,7 +1154,7 @@ type VerificationParamsV1 struct {
 	// the dispatch weight. It needs late_unsubmitted_rule 1 with every consequence
 	// zero. The bits 2 and 4 of objective_fault_ladder_kinds and fields 233-235 have to
 	// be 0 with it: they charge or stop for the same faults. It cannot be set back
-	// to 0.
+	// to 0. The pauses of fault_pause_rules apply on top of it.
 	TimeoutFaultRule uint32 `protobuf:"varint,246,opt,name=timeout_fault_rule,json=timeoutFaultRule,proto3" json:"timeout_fault_rule,omitempty"`
 	// Under rule 1: how long a Worker gets no new orders after audit material that
 	// came late or not at all. A further one within material_pause_window_blocks
@@ -1168,8 +1173,51 @@ type VerificationParamsV1 struct {
 	// after every other optional group, led by the uint32 251, only when it is set;
 	// frozen per task. 0: nothing is recorded, as before. At most 1000.
 	MaxRefusedReceiptRecordsPerPeriod uint32 `protobuf:"varint,251,opt,name=max_refused_receipt_records_per_period,json=maxRefusedReceiptRecordsPerPeriod,proto3" json:"max_refused_receipt_records_per_period,omitempty"`
-	unknownFields                     protoimpl.UnknownFields
-	sizeCache                         protoimpl.SizeCache
+	// Pauses after repeated faults of being late or silent, one rule per kind,
+	// ascending by kind. A kind without a rule pauses nobody. Not empty only with
+	// timeout_fault_rule 1. Framed in the params hash after every other optional group,
+	// led by the uint32 252, only when it is not empty. A fault is counted under the
+	// rule of the block it is found in.
+	FaultPauseRules []*FaultPauseRuleV1 `protobuf:"bytes,252,rep,name=fault_pause_rules,json=faultPauseRules,proto3" json:"fault_pause_rules,omitempty"`
+	// Holding all unpaid orders of a Worker while a fault of it is looked into, and the
+	// review by people of what is left (v1_freeze.proto). Fields 253-264 are framed in
+	// the params hash after every other optional group, led by the uint32 253, only when
+	// at least one of them is set. They are all unset with freeze_rule 0.
+	// 0: as before. 1: the rules of v1_freeze.proto. It is fixed by the genesis and needs
+	// the V1 protocol with batch settlement, material_lock_rule 1, must_audit_orders,
+	// recheck_unpaid_orders, timeout_fault_rule 1, withdraw_hold_max_blocks and
+	// penalty_lock_max_blocks, and objective_fault_ladder_kinds 0.
+	FreezeRule uint32 `protobuf:"varint,253,opt,name=freeze_rule,json=freezeRule,proto3" json:"freeze_rule,omitempty"`
+	// Shortest freeze when a cause was looked into. Times are measured with
+	// FreezeClockState.
+	FreezeMinSeconds uint64 `protobuf:"varint,254,opt,name=freeze_min_seconds,json=freezeMinSeconds,proto3" json:"freeze_min_seconds,omitempty"`
+	// Longest freeze.
+	FreezeMaxSeconds uint64 `protobuf:"varint,255,opt,name=freeze_max_seconds,json=freezeMaxSeconds,proto3" json:"freeze_max_seconds,omitempty"`
+	// New orders stop this long before freeze_max_seconds. Together with
+	// freeze_min_seconds it is not more than freeze_max_seconds.
+	FreezeStopDispatchLeadSeconds uint64 `protobuf:"varint,256,opt,name=freeze_stop_dispatch_lead_seconds,json=freezeStopDispatchLeadSeconds,proto3" json:"freeze_stop_dispatch_lead_seconds,omitempty"`
+	// Open orders a Worker may have that were dispatched during its freeze or review.
+	FreezeInflightCap uint32 `protobuf:"varint,257,opt,name=freeze_inflight_cap,json=freezeInflightCap,proto3" json:"freeze_inflight_cap,omitempty"`
+	// A longer time between two blocks does not count. Fixed by the genesis.
+	FreezeBlockGapMaxSeconds uint64 `protobuf:"varint,258,opt,name=freeze_block_gap_max_seconds,json=freezeBlockGapMaxSeconds,proto3" json:"freeze_block_gap_max_seconds,omitempty"`
+	// The most time of a network outage that is taken off one freeze or one review.
+	FreezeOutageCreditMaxSeconds uint64 `protobuf:"varint,259,opt,name=freeze_outage_credit_max_seconds,json=freezeOutageCreditMaxSeconds,proto3" json:"freeze_outage_credit_max_seconds,omitempty"`
+	// Orders that expired freezes, executed penalties and decided reviews handle per
+	// block together; one Worker takes at most a quarter of them. At least 4.
+	FreezeSweepOrdersPerBlock uint32 `protobuf:"varint,260,opt,name=freeze_sweep_orders_per_block,json=freezeSweepOrdersPerBlock,proto3" json:"freeze_sweep_orders_per_block,omitempty"`
+	// Confirmed cheats that tombstone a Worker, 1..3.
+	CheatTombstoneAt uint32 `protobuf:"varint,261,opt,name=cheat_tombstone_at,json=cheatTombstoneAt,proto3" json:"cheat_tombstone_at,omitempty"`
+	// Time for a review. What nobody decided is then paid to the Worker, or refunded when
+	// nobody but the Worker says how much is billed. An order whose audit is still
+	// running waits for its conclusion.
+	SettlementReviewSeconds uint64 `protobuf:"varint,262,opt,name=settlement_review_seconds,json=settlementReviewSeconds,proto3" json:"settlement_review_seconds,omitempty"`
+	// Times after the start of a review at which it is reported as undecided; ascending,
+	// at most 8, each below settlement_review_seconds.
+	SettlementReviewWarningSeconds []uint64 `protobuf:"varint,263,rep,packed,name=settlement_review_warning_seconds,json=settlementReviewWarningSeconds,proto3" json:"settlement_review_warning_seconds,omitempty"`
+	// Signs MsgResolveSettlementReview.
+	SettlementReviewAuthority string `protobuf:"bytes,264,opt,name=settlement_review_authority,json=settlementReviewAuthority,proto3" json:"settlement_review_authority,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *VerificationParamsV1) Reset() {
@@ -2209,6 +2257,97 @@ func (x *VerificationParamsV1) GetMaxRefusedReceiptRecordsPerPeriod() uint32 {
 	return 0
 }
 
+func (x *VerificationParamsV1) GetFaultPauseRules() []*FaultPauseRuleV1 {
+	if x != nil {
+		return x.FaultPauseRules
+	}
+	return nil
+}
+
+func (x *VerificationParamsV1) GetFreezeRule() uint32 {
+	if x != nil {
+		return x.FreezeRule
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetFreezeMinSeconds() uint64 {
+	if x != nil {
+		return x.FreezeMinSeconds
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetFreezeMaxSeconds() uint64 {
+	if x != nil {
+		return x.FreezeMaxSeconds
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetFreezeStopDispatchLeadSeconds() uint64 {
+	if x != nil {
+		return x.FreezeStopDispatchLeadSeconds
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetFreezeInflightCap() uint32 {
+	if x != nil {
+		return x.FreezeInflightCap
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetFreezeBlockGapMaxSeconds() uint64 {
+	if x != nil {
+		return x.FreezeBlockGapMaxSeconds
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetFreezeOutageCreditMaxSeconds() uint64 {
+	if x != nil {
+		return x.FreezeOutageCreditMaxSeconds
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetFreezeSweepOrdersPerBlock() uint32 {
+	if x != nil {
+		return x.FreezeSweepOrdersPerBlock
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetCheatTombstoneAt() uint32 {
+	if x != nil {
+		return x.CheatTombstoneAt
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetSettlementReviewSeconds() uint64 {
+	if x != nil {
+		return x.SettlementReviewSeconds
+	}
+	return 0
+}
+
+func (x *VerificationParamsV1) GetSettlementReviewWarningSeconds() []uint64 {
+	if x != nil {
+		return x.SettlementReviewWarningSeconds
+	}
+	return nil
+}
+
+func (x *VerificationParamsV1) GetSettlementReviewAuthority() string {
+	if x != nil {
+		return x.SettlementReviewAuthority
+	}
+	return ""
+}
+
 // EvidenceLimitParamsV1 bounds evidence payloads and supported version catalogs.
 type EvidenceLimitParamsV1 struct {
 	state                                 protoimpl.MessageState `protogen:"open.v1"`
@@ -3094,8 +3233,20 @@ type DispatchParamsV1 struct {
 	// chain reads the current values.
 	WorkerClaimWindowBlocks  uint64 `protobuf:"varint,34,opt,name=worker_claim_window_blocks,json=workerClaimWindowBlocks,proto3" json:"worker_claim_window_blocks,omitempty"`
 	MaxWorkerClaimsPerWindow uint32 `protobuf:"varint,35,opt,name=max_worker_claims_per_window,json=maxWorkerClaimsPerWindow,proto3" json:"max_worker_claims_per_window,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Limits of what upheld OMISSION challenges against one order cost its Task
+	// Builder, however many members and rounds they are about. The penalties of the
+	// order add up to at most max_omission_penalties_per_order times the OMISSION
+	// amount of dispatch_fault_penalty_by_kind, and the compensations to at most
+	// max_omission_compensations_per_order times the most one Worker can earn from the
+	// order. What was in fact taken and paid counts, first come first served. A
+	// challenge beyond a limit is still upheld and recorded, with the amount that is
+	// left or zero. Zero: no limit. As with the penalty amounts, the values frozen for
+	// the task apply. Fields 36 and 37 are framed together in the params hash, only
+	// when at least one of them is set.
+	MaxOmissionPenaltiesPerOrder     uint32 `protobuf:"varint,36,opt,name=max_omission_penalties_per_order,json=maxOmissionPenaltiesPerOrder,proto3" json:"max_omission_penalties_per_order,omitempty"`
+	MaxOmissionCompensationsPerOrder uint32 `protobuf:"varint,37,opt,name=max_omission_compensations_per_order,json=maxOmissionCompensationsPerOrder,proto3" json:"max_omission_compensations_per_order,omitempty"`
+	unknownFields                    protoimpl.UnknownFields
+	sizeCache                        protoimpl.SizeCache
 }
 
 func (x *DispatchParamsV1) Reset() {
@@ -3334,6 +3485,20 @@ func (x *DispatchParamsV1) GetWorkerClaimWindowBlocks() uint64 {
 func (x *DispatchParamsV1) GetMaxWorkerClaimsPerWindow() uint32 {
 	if x != nil {
 		return x.MaxWorkerClaimsPerWindow
+	}
+	return 0
+}
+
+func (x *DispatchParamsV1) GetMaxOmissionPenaltiesPerOrder() uint32 {
+	if x != nil {
+		return x.MaxOmissionPenaltiesPerOrder
+	}
+	return 0
+}
+
+func (x *DispatchParamsV1) GetMaxOmissionCompensationsPerOrder() uint32 {
+	if x != nil {
+		return x.MaxOmissionCompensationsPerOrder
 	}
 	return 0
 }
@@ -3586,7 +3751,7 @@ var File_task_v1_params_proto protoreflect.FileDescriptor
 
 const file_task_v1_params_proto_rawDesc = "" +
 	"\n" +
-	"\x14task/v1/params.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x16task/v1/dispatch.proto\x1a\x15task/v1/session.proto\"\xa5\a\n" +
+	"\x14task/v1/params.proto\x12\atask.v1\x1a\x11amino/amino.proto\x1a\x19cosmos_proto/cosmos.proto\x1a\x14gogoproto/gogo.proto\x1a\x16shared/v1/amount.proto\x1a\x16shared/v1/common.proto\x1a\x1dshared/v1/rest_encoding.proto\x1a\x16task/v1/dispatch.proto\x1a\x19task/v1/fault_pause.proto\x1a\x15task/v1/session.proto\"\xa5\a\n" +
 	"\fTaskParamsV1\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x128\n" +
 	"\asession\x18\x02 \x01(\v2\x18.task.v1.SessionParamsV1B\x04\xc8\xde\x1f\x00R\asession\x12A\n" +
@@ -3657,7 +3822,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\ak_stake\x18\t \x01(\rR\x06kStake\x127\n" +
 	"\x18candidate_weight_ppm_max\x18\n" +
 	" \x01(\rR\x15candidateWeightPpmMax\x12U\n" +
-	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\xebH\n" +
+	"(max_weighted_draw_attempts_per_selection\x18\v \x01(\rR#maxWeightedDrawAttemptsPerSelection:\x04\xe8\xa0\x1f\x01\"\x8fO\n" +
 	"\x14VerificationParamsV1\x12B\n" +
 	"\x1eworker_infer_timeout_slash_bps\x18\x01 \x01(\rR\x1aworkerInferTimeoutSlashBps\x12D\n" +
 	"\x1fresult_reveal_missing_slash_bps\x18\x04 \x01(\rR\x1bresultRevealMissingSlashBps\x125\n" +
@@ -3802,7 +3967,21 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x15material_pause_blocks\x18\xf7\x01 \x01(\x04R\x13materialPauseBlocks\x12@\n" +
 	"\x1cmaterial_pause_window_blocks\x18\xf8\x01 \x01(\x04R\x19materialPauseWindowBlocks\x12:\n" +
 	"\x19material_pause_max_blocks\x18\xf9\x01 \x01(\x04R\x16materialPauseMaxBlocks\x12R\n" +
-	"&max_refused_receipt_records_per_period\x18\xfb\x01 \x01(\rR!maxRefusedReceiptRecordsPerPeriod:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
+	"&max_refused_receipt_records_per_period\x18\xfb\x01 \x01(\rR!maxRefusedReceiptRecordsPerPeriod\x12F\n" +
+	"\x11fault_pause_rules\x18\xfc\x01 \x03(\v2\x19.task.v1.FaultPauseRuleV1R\x0ffaultPauseRules\x12 \n" +
+	"\vfreeze_rule\x18\xfd\x01 \x01(\rR\n" +
+	"freezeRule\x12-\n" +
+	"\x12freeze_min_seconds\x18\xfe\x01 \x01(\x04R\x10freezeMinSeconds\x12-\n" +
+	"\x12freeze_max_seconds\x18\xff\x01 \x01(\x04R\x10freezeMaxSeconds\x12I\n" +
+	"!freeze_stop_dispatch_lead_seconds\x18\x80\x02 \x01(\x04R\x1dfreezeStopDispatchLeadSeconds\x12/\n" +
+	"\x13freeze_inflight_cap\x18\x81\x02 \x01(\rR\x11freezeInflightCap\x12?\n" +
+	"\x1cfreeze_block_gap_max_seconds\x18\x82\x02 \x01(\x04R\x18freezeBlockGapMaxSeconds\x12G\n" +
+	" freeze_outage_credit_max_seconds\x18\x83\x02 \x01(\x04R\x1cfreezeOutageCreditMaxSeconds\x12A\n" +
+	"\x1dfreeze_sweep_orders_per_block\x18\x84\x02 \x01(\rR\x19freezeSweepOrdersPerBlock\x12-\n" +
+	"\x12cheat_tombstone_at\x18\x85\x02 \x01(\rR\x10cheatTombstoneAt\x12;\n" +
+	"\x19settlement_review_seconds\x18\x86\x02 \x01(\x04R\x17settlementReviewSeconds\x12J\n" +
+	"!settlement_review_warning_seconds\x18\x87\x02 \x03(\x04R\x1esettlementReviewWarningSeconds\x12Y\n" +
+	"\x1bsettlement_review_authority\x18\x88\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x19settlementReviewAuthority:\x04\xe8\xa0\x1f\x01J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x06\x10\aR\x19verifier_miss_jail_blocksR#verifier_result_missing_jail_blocksR!verifier_miss_clear_success_count\"\xc6\b\n" +
 	"\x15EvidenceLimitParamsV1\x12A\n" +
 	"\x1dmax_evidence_retention_blocks\x18\x02 \x01(\x04R\x1amaxEvidenceRetentionBlocks\x12Y\n" +
 	"*max_infer_evidence_commitments_per_receipt\x18\x03 \x01(\rR%maxInferEvidenceCommitmentsPerReceipt\x12J\n" +
@@ -3878,7 +4057,7 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x14commit_window_blocks\x18\n" +
 	" \x01(\x04R\x12commitWindowBlocks\x120\n" +
 	"\x14reveal_window_blocks\x18\v \x01(\x04R\x12revealWindowBlocks\x12E\n" +
-	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\xe0\x10\n" +
+	" max_round_effect_items_per_block\x18\f \x01(\rR\x1bmaxRoundEffectItemsPerBlock:\x04\xe8\xa0\x1f\x01\"\xf8\x11\n" +
 	"\x10DispatchParamsV1\x124\n" +
 	"\x16record_deadline_blocks\x18\x01 \x01(\x04R\x14recordDeadlineBlocks\x12D\n" +
 	"\x1fmax_dispatch_entries_per_record\x18\x02 \x01(\rR\x1bmaxDispatchEntriesPerRecord\x129\n" +
@@ -3910,7 +4089,9 @@ const file_task_v1_params_proto_rawDesc = "" +
 	"\x1ainput_attestation_schedule\x18  \x03(\v2\x1e.task.v1.InputAttestationRowV1R\x18inputAttestationSchedule\x12G\n" +
 	" unbonding_claim_exclusion_height\x18! \x01(\x04R\x1dunbondingClaimExclusionHeight\x12;\n" +
 	"\x1aworker_claim_window_blocks\x18\" \x01(\x04R\x17workerClaimWindowBlocks\x12>\n" +
-	"\x1cmax_worker_claims_per_window\x18# \x01(\rR\x18maxWorkerClaimsPerWindow:\x04\xe8\xa0\x1f\x01\"\x86\x02\n" +
+	"\x1cmax_worker_claims_per_window\x18# \x01(\rR\x18maxWorkerClaimsPerWindow\x12F\n" +
+	" max_omission_penalties_per_order\x18$ \x01(\rR\x1cmaxOmissionPenaltiesPerOrder\x12N\n" +
+	"$max_omission_compensations_per_order\x18% \x01(\rR maxOmissionCompensationsPerOrder:\x04\xe8\xa0\x1f\x01\"\x86\x02\n" +
 	"\x15InputAttestationRowV1\x12)\n" +
 	"\x10effective_height\x18\x01 \x01(\x04R\x0feffectiveHeight\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\rR\x04mode\x122\n" +
@@ -3962,7 +4143,8 @@ var file_task_v1_params_proto_goTypes = []any{
 	(*DispatchChallengeGasCapV1)(nil), // 18: task.v1.DispatchChallengeGasCapV1
 	(*v1.Amount)(nil),                 // 19: shared.v1.Amount
 	(SessionFunderKindV1)(0),          // 20: task.v1.SessionFunderKindV1
-	(v1.DispatchChallengeKindV1)(0),   // 21: shared.v1.DispatchChallengeKindV1
+	(*FaultPauseRuleV1)(nil),          // 21: task.v1.FaultPauseRuleV1
+	(v1.DispatchChallengeKindV1)(0),   // 22: shared.v1.DispatchChallengeKindV1
 }
 var file_task_v1_params_proto_depIdxs = []int32{
 	2,  // 0: task.v1.TaskParamsV1.session:type_name -> task.v1.SessionParamsV1
@@ -3985,24 +4167,25 @@ var file_task_v1_params_proto_depIdxs = []int32{
 	19, // 17: task.v1.VerificationParamsV1.audit_pool_target_reserve:type_name -> shared.v1.Amount
 	19, // 18: task.v1.VerificationParamsV1.audit_pool_auto_topup_max_per_block:type_name -> shared.v1.Amount
 	19, // 19: task.v1.VerificationParamsV1.audit_pool_treasury_min_reserve:type_name -> shared.v1.Amount
-	19, // 20: task.v1.TaskFeeParamsV1.max_reimbursement_per_tx:type_name -> shared.v1.Amount
-	19, // 21: task.v1.TaskFeeParamsV1.max_reimbursement_per_task:type_name -> shared.v1.Amount
-	19, // 22: task.v1.TaskFeeParamsV1.renewal_max_amount:type_name -> shared.v1.Amount
-	19, // 23: task.v1.ChallengeParamsV1.challenge_open_bond:type_name -> shared.v1.Amount
-	16, // 24: task.v1.DispatchParamsV1.prefill_compensation_by_model_tier:type_name -> task.v1.PrefillCompensationV1
-	17, // 25: task.v1.DispatchParamsV1.dispatch_fault_penalty_by_kind:type_name -> task.v1.DispatchFaultPenaltyV1
-	18, // 26: task.v1.DispatchParamsV1.dispatch_challenge_gas_cap_by_kind:type_name -> task.v1.DispatchChallengeGasCapV1
-	19, // 27: task.v1.DispatchParamsV1.builder_compensation_account_min_balance:type_name -> shared.v1.Amount
-	15, // 28: task.v1.DispatchParamsV1.input_attestation_schedule:type_name -> task.v1.InputAttestationRowV1
-	19, // 29: task.v1.PrefillCompensationV1.amount:type_name -> shared.v1.Amount
-	21, // 30: task.v1.DispatchFaultPenaltyV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
-	19, // 31: task.v1.DispatchFaultPenaltyV1.amount:type_name -> shared.v1.Amount
-	21, // 32: task.v1.DispatchChallengeGasCapV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
-	33, // [33:33] is the sub-list for method output_type
-	33, // [33:33] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	21, // 20: task.v1.VerificationParamsV1.fault_pause_rules:type_name -> task.v1.FaultPauseRuleV1
+	19, // 21: task.v1.TaskFeeParamsV1.max_reimbursement_per_tx:type_name -> shared.v1.Amount
+	19, // 22: task.v1.TaskFeeParamsV1.max_reimbursement_per_task:type_name -> shared.v1.Amount
+	19, // 23: task.v1.TaskFeeParamsV1.renewal_max_amount:type_name -> shared.v1.Amount
+	19, // 24: task.v1.ChallengeParamsV1.challenge_open_bond:type_name -> shared.v1.Amount
+	16, // 25: task.v1.DispatchParamsV1.prefill_compensation_by_model_tier:type_name -> task.v1.PrefillCompensationV1
+	17, // 26: task.v1.DispatchParamsV1.dispatch_fault_penalty_by_kind:type_name -> task.v1.DispatchFaultPenaltyV1
+	18, // 27: task.v1.DispatchParamsV1.dispatch_challenge_gas_cap_by_kind:type_name -> task.v1.DispatchChallengeGasCapV1
+	19, // 28: task.v1.DispatchParamsV1.builder_compensation_account_min_balance:type_name -> shared.v1.Amount
+	15, // 29: task.v1.DispatchParamsV1.input_attestation_schedule:type_name -> task.v1.InputAttestationRowV1
+	19, // 30: task.v1.PrefillCompensationV1.amount:type_name -> shared.v1.Amount
+	22, // 31: task.v1.DispatchFaultPenaltyV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
+	19, // 32: task.v1.DispatchFaultPenaltyV1.amount:type_name -> shared.v1.Amount
+	22, // 33: task.v1.DispatchChallengeGasCapV1.kind:type_name -> shared.v1.DispatchChallengeKindV1
+	34, // [34:34] is the sub-list for method output_type
+	34, // [34:34] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_params_proto_init() }
@@ -4011,6 +4194,7 @@ func file_task_v1_params_proto_init() {
 		return
 	}
 	file_task_v1_dispatch_proto_init()
+	file_task_v1_fault_pause_proto_init()
 	file_task_v1_session_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{

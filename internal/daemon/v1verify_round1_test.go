@@ -311,15 +311,43 @@ func (b bankFake) Balance(context.Context, string, string) (*big.Int, error) {
 	return big.NewInt(b.have), nil
 }
 
-// Round 1 问题 21: the balance alarm fires below 20 fee caps.
+// priceFake is the chain's gas price, or a price that cannot be read.
+type priceFake struct{ price *big.Rat }
+
+func (p priceFake) ChainGasPrice(context.Context, string) (*big.Rat, bool) {
+	return p.price, p.price != nil
+}
+
+// Round 1 问题 21: the balance alarm fires below what 20 paid transactions cost
+// at the gas price, whatever the fee cap is.
 func TestV1VerifyLowBalance(t *testing.T) {
 	op, _ := nodewire.CanonicalOperatorAddressString("trueopen", bytes.Repeat([]byte{8}, 20))
-	rt := &Runtime{cfg: config.Config{Tx: config.TxConfig{MaxFeeAmount: 100, FeeDenom: "uusdc"}}}
-	rt.WorkloadTx, rt.ServiceAddress = &captureTx{}, op
-	if _, low, err := V1VerifyLowBalance(rt, bankFake{have: 1999})(context.Background()); err != nil || !low {
-		t.Fatal("1999 < 20 x 100 must alarm")
+	tx := config.TxConfig{MaxFeeAmount: 2_000_000, FeeDenom: "uusdc", GasLimit: 2_000_000}
+	alarm := func(price *big.Rat, have int64) (bool, error) {
+		rt := &Runtime{cfg: config.Config{Tx: tx}}
+		rt.WorkloadTx, rt.ServiceAddress = &captureTx{}, op
+		rt.paidTxFee = func(ctx context.Context) (txclient.Coin, error) { return fullFee(ctx, priceFake{price}, tx) }
+		_, low, err := V1VerifyLowBalance(rt, bankFake{have: have})(context.Background())
+		return low, err
 	}
-	if _, low, _ := V1VerifyLowBalance(rt, bankFake{have: 2000})(context.Background()); low {
-		t.Fatal("2000 is enough")
+	price := big.NewRat(5, 1000) // 10,000 uusdc a transaction
+	for _, c := range []struct {
+		name  string
+		price *big.Rat
+		have  int64
+		low   bool
+	}{
+		{"one below 20 transactions", price, 199_999, true},
+		{"20 transactions", price, 200_000, false},
+		{"far below 20 fee caps, enough to pay", price, 997_476, false},
+		{"empty", price, 0, true},
+		{"a chain that charges nothing", new(big.Rat), 0, false},
+	} {
+		if low, err := alarm(c.price, c.have); err != nil || low != c.low {
+			t.Errorf("%s: low=%v err=%v", c.name, low, err)
+		}
+	}
+	if low, err := alarm(nil, 0); err == nil || low {
+		t.Errorf("a price that cannot be read must be an error, not an alarm: low=%v err=%v", low, err)
 	}
 }

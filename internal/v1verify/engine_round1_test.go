@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -313,6 +315,42 @@ func TestReconcileFindsMissedSeatsAndAlarms(t *testing.T) {
 	if s.ReconciledSeats != 1 || s.PollerLagAlarms != 2 || s.BalanceAlarms != 1 || s.SeatListTruncated != 2 ||
 		!e.Known(context.Background(), hex.EncodeToString(standing[:])) {
 		t.Fatalf("stats %+v", s)
+	}
+}
+
+// A reference place found by the reconcile pass before the task goes to the
+// reference group is tracked without an alarm; one whose turn has come, and a
+// seat of the panel, whoever holds it, alarm.
+func TestReconcileAlarmsOnlyOnPlacesWithWorkToDo(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		seat  SeatRef
+		role  Role
+		alarm bool
+	}{
+		{"seat", SeatRef{Seated: true}, RoleSeat, true},
+		{"seat held by a reference Verifier", SeatRef{Reference: true, Seated: true}, RoleReference, true},
+		{"reference place, not its turn", SeatRef{Reference: true}, RoleReference, false},
+		{"reference place, its turn", SeatRef{Reference: true, ReferenceStage: true}, RoleReference, true},
+	} {
+		f := newFixture(t)
+		c.seat.TaskID = f.taskHex
+		var out bytes.Buffer
+		e, err := New(Config{ChainID: testChain, Operator: f.me, Reference: true, ReportMarginBlocks: 10},
+			chainWithSeats{fakeChain: f.chain, seats: []SeatRef{c.seat}}, f.fetch, f.compute, fakeIdentity{}, f.tx,
+			NewRecords(f.kv, func(err error) bool { return errors.Is(err, errMemNotFound) }), slog.New(slog.NewTextHandler(&out, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !e.reconcile(context.Background(), 110) {
+			t.Fatalf("%s: not tracked", c.name)
+		}
+		if rec := f.record(); rec.Role != c.role {
+			t.Errorf("%s: role %v", c.name, rec.Role)
+		}
+		if got := strings.Contains(out.String(), "ALARM"); got != c.alarm || (e.Stats().ReconciledSeats == 1) != c.alarm {
+			t.Errorf("%s: alarm=%v stats=%+v log:\n%s", c.name, got, e.Stats(), out.String())
+		}
 	}
 }
 

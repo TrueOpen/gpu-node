@@ -368,6 +368,9 @@ func TestRelayAuthRejectionsAndReconnectionTakeover(t *testing.T) {
 		AuthMode:    AuthModeServiceKey,
 		ChainID:     chainID,
 		RelayDomain: "relay.example.com",
+		// This test toggles the same operator's Active state false->true
+		// immediately; negative lookup caching is tested in hardening_test.go.
+		LookupNegativeCacheTTL: -1,
 		LookupKey: func(_ context.Context, op string) (ServiceKeyRecord, error) {
 			mu.Lock()
 			act := activeKey

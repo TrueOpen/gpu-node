@@ -20,7 +20,7 @@ const (
 	MaxDisconnectBrakeGrace     = 120 * time.Second
 
 	defaultClaimDialTimeout = 5 * time.Second
-	defaultMaxInFlightClaim = 32
+	defaultMaxInFlightClaim = 64
 	defaultAcceptQueue      = 64
 	defaultReconnectMin     = 200 * time.Millisecond
 	defaultReconnectMax     = 10 * time.Second

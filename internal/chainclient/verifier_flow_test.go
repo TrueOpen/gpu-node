@@ -46,7 +46,7 @@ func TestPauseReasonNames(t *testing.T) {
 	if got := PauseReasonNames(0); got != nil {
 		t.Fatalf("no bits: %v", got)
 	}
-	if got, want := PauseReasonNames(1|4|8), []string{"late_submission", "jailed", "unknown(8)"}; !reflect.DeepEqual(got, want) {
+	if got, want := PauseReasonNames(1|4|8|16|32|64|128|256), []string{"late_submission", "jailed", "pending_penalty", "late_faults", "freeze_ending", "stopped_by_worker", "unknown(384)"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }

@@ -28,14 +28,20 @@ cortexctl: $(BIN_DIR) ## Build the cortexctl CLI.
 cortex-relay: $(BIN_DIR) ## Build the cortex-relay outbound SNI passthrough relay.
 	$(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/cortex-relay ./cmd/cortex-relay
 
-release: ## Build the linux/amd64 release archive and SHA256SUMS: make release VERSION=v0.1.0
+release: ## Build reproducible linux/amd64 binaries, tarball, and SHA256SUMS.txt: make release VERSION=v0.1.0
 	@case "$(VERSION)" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "VERSION must be a release tag like v0.1.0, got $(VERSION)"; exit 1;; esac
 	@case "$(VERSION)" in *-dirty|*-g*) echo "refusing to release $(VERSION): build from a clean checkout of the tag"; exit 1;; esac
+	rm -rf $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64
 	mkdir -p $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortexd ./cmd/cortexd
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -trimpath -ldflags "$(LDFLAGS)" -o $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortexctl ./cmd/cortexctl
-	tar -C $(RELEASE_DIR) -czf $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64.tar.gz cortex-$(VERSION)-linux-amd64
-	cd $(RELEASE_DIR) && shasum -a 256 cortex-$(VERSION)-linux-amd64.tar.gz > SHA256SUMS
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -mod=readonly -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" -o $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortexd ./cmd/cortexd
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -mod=readonly -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" -o $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortexctl ./cmd/cortexctl
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -mod=readonly -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" -o $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortex-relay ./cmd/cortex-relay
+	install -m 0755 $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortexd $(RELEASE_DIR)/cortexd-linux-amd64
+	install -m 0755 $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortexctl $(RELEASE_DIR)/cortexctl-linux-amd64
+	install -m 0755 $(RELEASE_DIR)/cortex-$(VERSION)-linux-amd64/cortex-relay $(RELEASE_DIR)/cortex-relay-linux-amd64
+	python3 -c 'import gzip, os, sys, tarfile; d, n = sys.argv[1], sys.argv[2]; root = os.path.join(d, n); \
+	exec("with open(os.path.join(d, n + \".tar.gz\"), \"wb\") as f, gzip.GzipFile(filename=\"\", mode=\"wb\", fileobj=f, mtime=0) as gz, tarfile.open(fileobj=gz, mode=\"w\", format=tarfile.PAX_FORMAT) as tf:\n di = tarfile.TarInfo(name=n); di.type = tarfile.DIRTYPE; di.mode = 0o755; di.mtime = 0; di.uid = di.gid = 0; di.uname = di.gname = \"\"; tf.addfile(di)\n for fn in sorted(os.listdir(root)):\n  p = os.path.join(root, fn); ti = tarfile.TarInfo(name=f\"{n}/{fn}\"); ti.mode = 0o755; ti.mtime = 0; ti.uid = ti.gid = 0; ti.uname = ti.gname = \"\"; ti.size = os.path.getsize(p)\n  with open(p, \"rb\") as src: tf.addfile(ti, src)\n")' "$(RELEASE_DIR)" "cortex-$(VERSION)-linux-amd64"
+	cd $(RELEASE_DIR) && LC_ALL=C shasum -a 256 cortex-$(VERSION)-linux-amd64.tar.gz cortex-relay-linux-amd64 cortexctl-linux-amd64 cortexd-linux-amd64 > SHA256SUMS.txt
 
 install: build ## Install command binaries to $(DESTDIR)$(BINDIR).
 	install -d $(DESTDIR)$(BINDIR)

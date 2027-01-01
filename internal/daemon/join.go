@@ -106,7 +106,7 @@ func (c *JoinChain) FullFee(ctx context.Context) (gas uint64, fee txclient.Coin,
 	return c.tx.GasLimit, fee, err
 }
 
-func fullFee(ctx context.Context, rpc *txclient.CosmosHTTPClient, tx config.TxConfig) (txclient.Coin, error) {
+func fullFee(ctx context.Context, rpc txclient.ChainGasPricer, tx config.TxConfig) (txclient.Coin, error) {
 	fee := txclient.Coin{Denom: tx.FeeDenom}
 	price, known := rpc.ChainGasPrice(ctx, fee.Denom)
 	if own := tx.GasPriceRat(); own != nil && (!known || price == nil || own.Cmp(price) > 0) {

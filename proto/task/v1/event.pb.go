@@ -83,6 +83,61 @@ func (RevealPhaseTrigger) EnumDescriptor() ([]byte, []int) {
 	return file_task_v1_event_proto_rawDescGZIP(), []int{0}
 }
 
+// VerificationFeeRefundSourceV1 is where the coins of a refunded verification fee
+// came from. One refund is paid from one source.
+type VerificationFeeRefundSourceV1 int32
+
+const (
+	// Never emitted.
+	VerificationFeeRefundSourceV1_VERIFICATION_FEE_REFUND_SOURCE_V1_UNSPECIFIED VerificationFeeRefundSourceV1 = 0
+	// The audit pool: it owed no arrears and covered the refund, or it paid the refund
+	// later out of its arrears queue. arrears_seq tells the two apart.
+	VerificationFeeRefundSourceV1_VERIFICATION_FEE_REFUND_SOURCE_V1_AUDIT_POOL VerificationFeeRefundSourceV1 = 1
+	// The audit pool owed arrears or did not cover the refund.
+	VerificationFeeRefundSourceV1_VERIFICATION_FEE_REFUND_SOURCE_V1_SECURITY_FUND VerificationFeeRefundSourceV1 = 2
+)
+
+// Enum value maps for VerificationFeeRefundSourceV1.
+var (
+	VerificationFeeRefundSourceV1_name = map[int32]string{
+		0: "VERIFICATION_FEE_REFUND_SOURCE_V1_UNSPECIFIED",
+		1: "VERIFICATION_FEE_REFUND_SOURCE_V1_AUDIT_POOL",
+		2: "VERIFICATION_FEE_REFUND_SOURCE_V1_SECURITY_FUND",
+	}
+	VerificationFeeRefundSourceV1_value = map[string]int32{
+		"VERIFICATION_FEE_REFUND_SOURCE_V1_UNSPECIFIED":   0,
+		"VERIFICATION_FEE_REFUND_SOURCE_V1_AUDIT_POOL":    1,
+		"VERIFICATION_FEE_REFUND_SOURCE_V1_SECURITY_FUND": 2,
+	}
+)
+
+func (x VerificationFeeRefundSourceV1) Enum() *VerificationFeeRefundSourceV1 {
+	p := new(VerificationFeeRefundSourceV1)
+	*p = x
+	return p
+}
+
+func (x VerificationFeeRefundSourceV1) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (VerificationFeeRefundSourceV1) Descriptor() protoreflect.EnumDescriptor {
+	return file_task_v1_event_proto_enumTypes[1].Descriptor()
+}
+
+func (VerificationFeeRefundSourceV1) Type() protoreflect.EnumType {
+	return &file_task_v1_event_proto_enumTypes[1]
+}
+
+func (x VerificationFeeRefundSourceV1) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use VerificationFeeRefundSourceV1.Descriptor instead.
+func (VerificationFeeRefundSourceV1) EnumDescriptor() ([]byte, []int) {
+	return file_task_v1_event_proto_rawDescGZIP(), []int{1}
+}
+
 // EventSessionCreated is event code 1, emitted once after the first StreamState
 // commit.
 // EventSessionCreated defines the EventSessionCreated wire type.
@@ -3888,21 +3943,115 @@ func (x *EventVerifierFeePaid) GetArrearsSeq() uint64 {
 	return 0
 }
 
-// EventVerifierArrearsRecorded is emitted when the audit pool cannot pay a fee that fell due.
+// EventVerificationFeeRefunded is emitted once for every order whose verification
+// fee is paid back to its user after a recheck, when the coins move: with the end of
+// the audit, or later out of the arrears. An order without a fee has no event.
+type EventVerificationFeeRefunded struct {
+	state     protoimpl.MessageState        `protogen:"open.v1"`
+	TaskId    []byte                        `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	SessionId []byte                        `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Amount    *v1.Amount                    `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	Source    VerificationFeeRefundSourceV1 `protobuf:"varint,4,opt,name=source,proto3,enum=task.v1.VerificationFeeRefundSourceV1" json:"source,omitempty"`
+	// Zero when paid at once; the arrears sequence when paid late.
+	ArrearsSeq uint64 `protobuf:"varint,5,opt,name=arrears_seq,json=arrearsSeq,proto3" json:"arrears_seq,omitempty"`
+	// True when it went to the balance of the session, false when the session was
+	// closed and it went to the session's refund target.
+	ToSessionBalance bool `protobuf:"varint,6,opt,name=to_session_balance,json=toSessionBalance,proto3" json:"to_session_balance,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *EventVerificationFeeRefunded) Reset() {
+	*x = EventVerificationFeeRefunded{}
+	mi := &file_task_v1_event_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventVerificationFeeRefunded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventVerificationFeeRefunded) ProtoMessage() {}
+
+func (x *EventVerificationFeeRefunded) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_event_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventVerificationFeeRefunded.ProtoReflect.Descriptor instead.
+func (*EventVerificationFeeRefunded) Descriptor() ([]byte, []int) {
+	return file_task_v1_event_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *EventVerificationFeeRefunded) GetTaskId() []byte {
+	if x != nil {
+		return x.TaskId
+	}
+	return nil
+}
+
+func (x *EventVerificationFeeRefunded) GetSessionId() []byte {
+	if x != nil {
+		return x.SessionId
+	}
+	return nil
+}
+
+func (x *EventVerificationFeeRefunded) GetAmount() *v1.Amount {
+	if x != nil {
+		return x.Amount
+	}
+	return nil
+}
+
+func (x *EventVerificationFeeRefunded) GetSource() VerificationFeeRefundSourceV1 {
+	if x != nil {
+		return x.Source
+	}
+	return VerificationFeeRefundSourceV1_VERIFICATION_FEE_REFUND_SOURCE_V1_UNSPECIFIED
+}
+
+func (x *EventVerificationFeeRefunded) GetArrearsSeq() uint64 {
+	if x != nil {
+		return x.ArrearsSeq
+	}
+	return 0
+}
+
+func (x *EventVerificationFeeRefunded) GetToSessionBalance() bool {
+	if x != nil {
+		return x.ToSessionBalance
+	}
+	return false
+}
+
+// EventVerifierArrearsRecorded is emitted when the audit pool cannot pay a fee that
+// fell due, or the verification fee of a rechecked order cannot be paid back to its
+// user at once.
 type EventVerifierArrearsRecorded struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
-	TaskId        []byte                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	Verifier      string                 `protobuf:"bytes,3,opt,name=verifier,proto3" json:"verifier,omitempty"`
-	NetDue        *v1.Amount             `protobuf:"bytes,4,opt,name=net_due,json=netDue,proto3" json:"net_due,omitempty"`
-	MaintDue      *v1.Amount             `protobuf:"bytes,5,opt,name=maint_due,json=maintDue,proto3" json:"maint_due,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Seq      uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	TaskId   []byte                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Verifier string                 `protobuf:"bytes,3,opt,name=verifier,proto3" json:"verifier,omitempty"`
+	NetDue   *v1.Amount             `protobuf:"bytes,4,opt,name=net_due,json=netDue,proto3" json:"net_due,omitempty"`
+	MaintDue *v1.Amount             `protobuf:"bytes,5,opt,name=maint_due,json=maintDue,proto3" json:"maint_due,omitempty"`
+	// For a user refund verifier is empty and maint_due is zero.
+	Kind          ArrearsKindV1 `protobuf:"varint,6,opt,name=kind,proto3,enum=task.v1.ArrearsKindV1" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EventVerifierArrearsRecorded) Reset() {
 	*x = EventVerifierArrearsRecorded{}
-	mi := &file_task_v1_event_proto_msgTypes[38]
+	mi := &file_task_v1_event_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3914,7 +4063,7 @@ func (x *EventVerifierArrearsRecorded) String() string {
 func (*EventVerifierArrearsRecorded) ProtoMessage() {}
 
 func (x *EventVerifierArrearsRecorded) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_event_proto_msgTypes[38]
+	mi := &file_task_v1_event_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3927,7 +4076,7 @@ func (x *EventVerifierArrearsRecorded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventVerifierArrearsRecorded.ProtoReflect.Descriptor instead.
 func (*EventVerifierArrearsRecorded) Descriptor() ([]byte, []int) {
-	return file_task_v1_event_proto_rawDescGZIP(), []int{38}
+	return file_task_v1_event_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *EventVerifierArrearsRecorded) GetSeq() uint64 {
@@ -3965,6 +4114,13 @@ func (x *EventVerifierArrearsRecorded) GetMaintDue() *v1.Amount {
 	return nil
 }
 
+func (x *EventVerifierArrearsRecorded) GetKind() ArrearsKindV1 {
+	if x != nil {
+		return x.Kind
+	}
+	return ArrearsKindV1_ARREARS_KIND_V1_UNSPECIFIED
+}
+
 // EventBillingHoldExpiredRefunded is emitted when a settlement held for a
 // missing Task Builder billing check is refunded to the user in full.
 type EventBillingHoldExpiredRefunded struct {
@@ -3978,7 +4134,7 @@ type EventBillingHoldExpiredRefunded struct {
 
 func (x *EventBillingHoldExpiredRefunded) Reset() {
 	*x = EventBillingHoldExpiredRefunded{}
-	mi := &file_task_v1_event_proto_msgTypes[39]
+	mi := &file_task_v1_event_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3990,7 +4146,7 @@ func (x *EventBillingHoldExpiredRefunded) String() string {
 func (*EventBillingHoldExpiredRefunded) ProtoMessage() {}
 
 func (x *EventBillingHoldExpiredRefunded) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_event_proto_msgTypes[39]
+	mi := &file_task_v1_event_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4003,7 +4159,7 @@ func (x *EventBillingHoldExpiredRefunded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBillingHoldExpiredRefunded.ProtoReflect.Descriptor instead.
 func (*EventBillingHoldExpiredRefunded) Descriptor() ([]byte, []int) {
-	return file_task_v1_event_proto_rawDescGZIP(), []int{39}
+	return file_task_v1_event_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *EventBillingHoldExpiredRefunded) GetTaskId() []byte {
@@ -4045,7 +4201,7 @@ type EventV1QueueItemQuarantined struct {
 
 func (x *EventV1QueueItemQuarantined) Reset() {
 	*x = EventV1QueueItemQuarantined{}
-	mi := &file_task_v1_event_proto_msgTypes[40]
+	mi := &file_task_v1_event_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4057,7 +4213,7 @@ func (x *EventV1QueueItemQuarantined) String() string {
 func (*EventV1QueueItemQuarantined) ProtoMessage() {}
 
 func (x *EventV1QueueItemQuarantined) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_event_proto_msgTypes[40]
+	mi := &file_task_v1_event_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4070,7 +4226,7 @@ func (x *EventV1QueueItemQuarantined) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventV1QueueItemQuarantined.ProtoReflect.Descriptor instead.
 func (*EventV1QueueItemQuarantined) Descriptor() ([]byte, []int) {
-	return file_task_v1_event_proto_rawDescGZIP(), []int{40}
+	return file_task_v1_event_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *EventV1QueueItemQuarantined) GetQueue() V1QueueKindV1 {
@@ -4137,7 +4293,7 @@ type EventV1QuarantineRetried struct {
 
 func (x *EventV1QuarantineRetried) Reset() {
 	*x = EventV1QuarantineRetried{}
-	mi := &file_task_v1_event_proto_msgTypes[41]
+	mi := &file_task_v1_event_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4149,7 +4305,7 @@ func (x *EventV1QuarantineRetried) String() string {
 func (*EventV1QuarantineRetried) ProtoMessage() {}
 
 func (x *EventV1QuarantineRetried) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_event_proto_msgTypes[41]
+	mi := &file_task_v1_event_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4162,7 +4318,7 @@ func (x *EventV1QuarantineRetried) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventV1QuarantineRetried.ProtoReflect.Descriptor instead.
 func (*EventV1QuarantineRetried) Descriptor() ([]byte, []int) {
-	return file_task_v1_event_proto_rawDescGZIP(), []int{41}
+	return file_task_v1_event_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *EventV1QuarantineRetried) GetQueue() V1QueueKindV1 {
@@ -4219,7 +4375,7 @@ type EventV1QuarantinedTaskClosed struct {
 
 func (x *EventV1QuarantinedTaskClosed) Reset() {
 	*x = EventV1QuarantinedTaskClosed{}
-	mi := &file_task_v1_event_proto_msgTypes[42]
+	mi := &file_task_v1_event_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4231,7 +4387,7 @@ func (x *EventV1QuarantinedTaskClosed) String() string {
 func (*EventV1QuarantinedTaskClosed) ProtoMessage() {}
 
 func (x *EventV1QuarantinedTaskClosed) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_event_proto_msgTypes[42]
+	mi := &file_task_v1_event_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4244,7 +4400,7 @@ func (x *EventV1QuarantinedTaskClosed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventV1QuarantinedTaskClosed.ProtoReflect.Descriptor instead.
 func (*EventV1QuarantinedTaskClosed) Descriptor() ([]byte, []int) {
-	return file_task_v1_event_proto_rawDescGZIP(), []int{42}
+	return file_task_v1_event_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *EventV1QuarantinedTaskClosed) GetQueue() V1QueueKindV1 {
@@ -4305,7 +4461,7 @@ type EventWorkerReceiptRefused struct {
 
 func (x *EventWorkerReceiptRefused) Reset() {
 	*x = EventWorkerReceiptRefused{}
-	mi := &file_task_v1_event_proto_msgTypes[43]
+	mi := &file_task_v1_event_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4317,7 +4473,7 @@ func (x *EventWorkerReceiptRefused) String() string {
 func (*EventWorkerReceiptRefused) ProtoMessage() {}
 
 func (x *EventWorkerReceiptRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_event_proto_msgTypes[43]
+	mi := &file_task_v1_event_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4330,7 +4486,7 @@ func (x *EventWorkerReceiptRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventWorkerReceiptRefused.ProtoReflect.Descriptor instead.
 func (*EventWorkerReceiptRefused) Descriptor() ([]byte, []int) {
-	return file_task_v1_event_proto_rawDescGZIP(), []int{43}
+	return file_task_v1_event_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *EventWorkerReceiptRefused) GetTaskId() []byte {
@@ -4383,7 +4539,7 @@ type EventWorkerRefusedReceiptExpired struct {
 
 func (x *EventWorkerRefusedReceiptExpired) Reset() {
 	*x = EventWorkerRefusedReceiptExpired{}
-	mi := &file_task_v1_event_proto_msgTypes[44]
+	mi := &file_task_v1_event_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4395,7 +4551,7 @@ func (x *EventWorkerRefusedReceiptExpired) String() string {
 func (*EventWorkerRefusedReceiptExpired) ProtoMessage() {}
 
 func (x *EventWorkerRefusedReceiptExpired) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_event_proto_msgTypes[44]
+	mi := &file_task_v1_event_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4408,7 +4564,7 @@ func (x *EventWorkerRefusedReceiptExpired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventWorkerRefusedReceiptExpired.ProtoReflect.Descriptor instead.
 func (*EventWorkerRefusedReceiptExpired) Descriptor() ([]byte, []int) {
-	return file_task_v1_event_proto_rawDescGZIP(), []int{44}
+	return file_task_v1_event_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *EventWorkerRefusedReceiptExpired) GetTaskId() []byte {
@@ -4767,13 +4923,23 @@ const file_task_v1_event_proto_rawDesc = "" +
 	"\x03net\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x03net\x129\n" +
 	"\vmaintenance\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\vmaintenance\x12\x1f\n" +
 	"\varrears_seq\x18\x06 \x01(\x04R\n" +
-	"arrearsSeq\"\xed\x01\n" +
+	"arrearsSeq\"\xa2\x02\n" +
+	"\x1cEventVerificationFeeRefunded\x12\x1d\n" +
+	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x12#\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\tsessionId\x12/\n" +
+	"\x06amount\x18\x03 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06amount\x12>\n" +
+	"\x06source\x18\x04 \x01(\x0e2&.task.v1.VerificationFeeRefundSourceV1R\x06source\x12\x1f\n" +
+	"\varrears_seq\x18\x05 \x01(\x04R\n" +
+	"arrearsSeq\x12,\n" +
+	"\x12to_session_balance\x18\x06 \x01(\bR\x10toSessionBalance\"\x99\x02\n" +
 	"\x1cEventVerifierArrearsRecorded\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1d\n" +
 	"\atask_id\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x124\n" +
 	"\bverifier\x18\x03 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\bverifier\x120\n" +
 	"\anet_due\x18\x04 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\x06netDue\x124\n" +
-	"\tmaint_due\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\bmaintDue\"\xa0\x01\n" +
+	"\tmaint_due\x18\x05 \x01(\v2\x11.shared.v1.AmountB\x04\xc8\xde\x1f\x00R\bmaintDue\x12*\n" +
+	"\x04kind\x18\x06 \x01(\x0e2\x16.task.v1.ArrearsKindV1R\x04kind\"\xa0\x01\n" +
 	"\x1fEventBillingHoldExpiredRefunded\x12\x1d\n" +
 	"\atask_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\x06taskId\x120\n" +
 	"\x06worker\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\x06worker\x12,\n" +
@@ -4815,7 +4981,11 @@ const file_task_v1_event_proto_rawDesc = "" +
 	"\x12RevealPhaseTrigger\x12$\n" +
 	" REVEAL_PHASE_TRIGGER_UNSPECIFIED\x10\x00\x12$\n" +
 	" REVEAL_PHASE_TRIGGER_ALL_COMMITS\x10\x01\x12(\n" +
-	"$REVEAL_PHASE_TRIGGER_COMMIT_DEADLINE\x10\x02B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"$REVEAL_PHASE_TRIGGER_COMMIT_DEADLINE\x10\x02*\xb9\x01\n" +
+	"\x1dVerificationFeeRefundSourceV1\x121\n" +
+	"-VERIFICATION_FEE_REFUND_SOURCE_V1_UNSPECIFIED\x10\x00\x120\n" +
+	",VERIFICATION_FEE_REFUND_SOURCE_V1_AUDIT_POOL\x10\x01\x123\n" +
+	"/VERIFICATION_FEE_REFUND_SOURCE_V1_SECURITY_FUND\x10\x02B'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_event_proto_rawDescOnce sync.Once
@@ -4829,171 +4999,177 @@ func file_task_v1_event_proto_rawDescGZIP() []byte {
 	return file_task_v1_event_proto_rawDescData
 }
 
-var file_task_v1_event_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_task_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
+var file_task_v1_event_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_task_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
 var file_task_v1_event_proto_goTypes = []any{
 	(RevealPhaseTrigger)(0),                    // 0: task.v1.RevealPhaseTrigger
-	(*EventSessionCreated)(nil),                // 1: task.v1.EventSessionCreated
-	(*EventOrderCancelled)(nil),                // 2: task.v1.EventOrderCancelled
-	(*EventRevealPhaseStarted)(nil),            // 3: task.v1.EventRevealPhaseStarted
-	(*EventTaskFailureClassUpdated)(nil),       // 4: task.v1.EventTaskFailureClassUpdated
-	(*EventInferReceiptAccepted)(nil),          // 5: task.v1.EventInferReceiptAccepted
-	(*EventVerifierAssignmentFinalized)(nil),   // 6: task.v1.EventVerifierAssignmentFinalized
-	(*EventDataUnavailableReported)(nil),       // 7: task.v1.EventDataUnavailableReported
-	(*EventBuilderDataUnavailable)(nil),        // 8: task.v1.EventBuilderDataUnavailable
-	(*EventCommitAccepted)(nil),                // 9: task.v1.EventCommitAccepted
-	(*EventResultAccepted)(nil),                // 10: task.v1.EventResultAccepted
-	(*EventTaskSettled)(nil),                   // 11: task.v1.EventTaskSettled
-	(*EventDeadlineSwept)(nil),                 // 12: task.v1.EventDeadlineSwept
-	(*EventWorkerTimeout)(nil),                 // 13: task.v1.EventWorkerTimeout
-	(*EventVerifyOpenTimeout)(nil),             // 14: task.v1.EventVerifyOpenTimeout
-	(*EventCommitDeadlineClosed)(nil),          // 15: task.v1.EventCommitDeadlineClosed
-	(*EventChallengeRoundOpened)(nil),          // 16: task.v1.EventChallengeRoundOpened
-	(*EventVerificationRoundClosed)(nil),       // 17: task.v1.EventVerificationRoundClosed
-	(*EventTaskGasReimbursementRecorded)(nil),  // 18: task.v1.EventTaskGasReimbursementRecorded
-	(*EventWorkerEvidenceAccepted)(nil),        // 19: task.v1.EventWorkerEvidenceAccepted
-	(*EventVerifierHandraisesAccepted)(nil),    // 20: task.v1.EventVerifierHandraisesAccepted
-	(*EventTaskParamsUpdated)(nil),             // 21: task.v1.EventTaskParamsUpdated
-	(*TaskProtocolEventPayloadV1)(nil),         // 22: task.v1.TaskProtocolEventPayloadV1
-	(*EventSessionKeyUpdated)(nil),             // 23: task.v1.EventSessionKeyUpdated
-	(*EventAnchorVerdictFinalized)(nil),        // 24: task.v1.EventAnchorVerdictFinalized
-	(*EventAnchorAuditSelected)(nil),           // 25: task.v1.EventAnchorAuditSelected
-	(*EventAnchorCommitmentListRecorded)(nil),  // 26: task.v1.EventAnchorCommitmentListRecorded
-	(*EventAnchorPositionsDrawn)(nil),          // 27: task.v1.EventAnchorPositionsDrawn
-	(*EventAutoInfraOutageTriggered)(nil),      // 28: task.v1.EventAutoInfraOutageTriggered
-	(*EventAutoInfraOutageCleared)(nil),        // 29: task.v1.EventAutoInfraOutageCleared
-	(*EventManualInfraOutageUpdated)(nil),      // 30: task.v1.EventManualInfraOutageUpdated
-	(*EventManualInfraOutageExpired)(nil),      // 31: task.v1.EventManualInfraOutageExpired
-	(*EventAuditDrawBeaconDegraded)(nil),       // 32: task.v1.EventAuditDrawBeaconDegraded
-	(*EventTaskUnselectedSettled)(nil),         // 33: task.v1.EventTaskUnselectedSettled
-	(*EventTaskSampledForAudit)(nil),           // 34: task.v1.EventTaskSampledForAudit
-	(*EventTaskAuditConcluded)(nil),            // 35: task.v1.EventTaskAuditConcluded
-	(*EventAuditPoolFunded)(nil),               // 36: task.v1.EventAuditPoolFunded
-	(*EventAuditPoolAutoReplenished)(nil),      // 37: task.v1.EventAuditPoolAutoReplenished
-	(*EventVerifierFeePaid)(nil),               // 38: task.v1.EventVerifierFeePaid
-	(*EventVerifierArrearsRecorded)(nil),       // 39: task.v1.EventVerifierArrearsRecorded
-	(*EventBillingHoldExpiredRefunded)(nil),    // 40: task.v1.EventBillingHoldExpiredRefunded
-	(*EventV1QueueItemQuarantined)(nil),        // 41: task.v1.EventV1QueueItemQuarantined
-	(*EventV1QuarantineRetried)(nil),           // 42: task.v1.EventV1QuarantineRetried
-	(*EventV1QuarantinedTaskClosed)(nil),       // 43: task.v1.EventV1QuarantinedTaskClosed
-	(*EventWorkerReceiptRefused)(nil),          // 44: task.v1.EventWorkerReceiptRefused
-	(*EventWorkerRefusedReceiptExpired)(nil),   // 45: task.v1.EventWorkerRefusedReceiptExpired
-	(*SessionFunderV1)(nil),                    // 46: task.v1.SessionFunderV1
-	(*SessionRefundTargetV1)(nil),              // 47: task.v1.SessionRefundTargetV1
-	(*v1.Amount)(nil),                          // 48: shared.v1.Amount
-	(TaskFailureClass)(0),                      // 49: task.v1.TaskFailureClass
-	(v1.FailureClassificationSource)(0),        // 50: shared.v1.FailureClassificationSource
-	(TaskVerdict)(0),                           // 51: task.v1.TaskVerdict
-	(*SettlementItemV1)(nil),                   // 52: task.v1.SettlementItemV1
-	(DeadlineKindV1)(0),                        // 53: task.v1.DeadlineKindV1
-	(DeadlineTransitionCode)(0),                // 54: task.v1.DeadlineTransitionCode
-	(v1.RoundOutcomeV1)(0),                     // 55: shared.v1.RoundOutcomeV1
-	(TaskReimbursementKindV1)(0),               // 56: task.v1.TaskReimbursementKindV1
-	(*EventVerifierValueEvidenceAccepted)(nil), // 57: task.v1.EventVerifierValueEvidenceAccepted
-	(*EventDispatchRecorded)(nil),              // 58: task.v1.EventDispatchRecorded
-	(*EventSessionBuilderBound)(nil),           // 59: task.v1.EventSessionBuilderBound
-	(*EventSessionTakeoverRegistered)(nil),     // 60: task.v1.EventSessionTakeoverRegistered
-	(*EventSessionTakeoverVoided)(nil),         // 61: task.v1.EventSessionTakeoverVoided
-	(*EventDispatchCompensationClaimed)(nil),   // 62: task.v1.EventDispatchCompensationClaimed
-	(*EventDispatchCompensationPaid)(nil),      // 63: task.v1.EventDispatchCompensationPaid
-	(*EventDispatchCompensationRebutted)(nil),  // 64: task.v1.EventDispatchCompensationRebutted
-	(*EventDispatchChallengeOpened)(nil),       // 65: task.v1.EventDispatchChallengeOpened
-	(*EventDispatchChallengeResolved)(nil),     // 66: task.v1.EventDispatchChallengeResolved
-	(*EventBuilderDispatchFaultRecorded)(nil),  // 67: task.v1.EventBuilderDispatchFaultRecorded
-	(*EventSessionDeposited)(nil),              // 68: task.v1.EventSessionDeposited
-	(*EventSessionWithdrawRequested)(nil),      // 69: task.v1.EventSessionWithdrawRequested
-	(*EventSessionWithdrawEffective)(nil),      // 70: task.v1.EventSessionWithdrawEffective
-	(*EventSessionKeyChangeRequested)(nil),     // 71: task.v1.EventSessionKeyChangeRequested
-	(*EventOrderCancelRequested)(nil),          // 72: task.v1.EventOrderCancelRequested
-	(AnchorVerdictV1)(0),                       // 73: task.v1.AnchorVerdictV1
-	(AnchorResultSourceV1)(0),                  // 74: task.v1.AnchorResultSourceV1
-	(AuditConclusionV1)(0),                     // 75: task.v1.AuditConclusionV1
-	(V1QueueKindV1)(0),                         // 76: task.v1.V1QueueKindV1
+	(VerificationFeeRefundSourceV1)(0),         // 1: task.v1.VerificationFeeRefundSourceV1
+	(*EventSessionCreated)(nil),                // 2: task.v1.EventSessionCreated
+	(*EventOrderCancelled)(nil),                // 3: task.v1.EventOrderCancelled
+	(*EventRevealPhaseStarted)(nil),            // 4: task.v1.EventRevealPhaseStarted
+	(*EventTaskFailureClassUpdated)(nil),       // 5: task.v1.EventTaskFailureClassUpdated
+	(*EventInferReceiptAccepted)(nil),          // 6: task.v1.EventInferReceiptAccepted
+	(*EventVerifierAssignmentFinalized)(nil),   // 7: task.v1.EventVerifierAssignmentFinalized
+	(*EventDataUnavailableReported)(nil),       // 8: task.v1.EventDataUnavailableReported
+	(*EventBuilderDataUnavailable)(nil),        // 9: task.v1.EventBuilderDataUnavailable
+	(*EventCommitAccepted)(nil),                // 10: task.v1.EventCommitAccepted
+	(*EventResultAccepted)(nil),                // 11: task.v1.EventResultAccepted
+	(*EventTaskSettled)(nil),                   // 12: task.v1.EventTaskSettled
+	(*EventDeadlineSwept)(nil),                 // 13: task.v1.EventDeadlineSwept
+	(*EventWorkerTimeout)(nil),                 // 14: task.v1.EventWorkerTimeout
+	(*EventVerifyOpenTimeout)(nil),             // 15: task.v1.EventVerifyOpenTimeout
+	(*EventCommitDeadlineClosed)(nil),          // 16: task.v1.EventCommitDeadlineClosed
+	(*EventChallengeRoundOpened)(nil),          // 17: task.v1.EventChallengeRoundOpened
+	(*EventVerificationRoundClosed)(nil),       // 18: task.v1.EventVerificationRoundClosed
+	(*EventTaskGasReimbursementRecorded)(nil),  // 19: task.v1.EventTaskGasReimbursementRecorded
+	(*EventWorkerEvidenceAccepted)(nil),        // 20: task.v1.EventWorkerEvidenceAccepted
+	(*EventVerifierHandraisesAccepted)(nil),    // 21: task.v1.EventVerifierHandraisesAccepted
+	(*EventTaskParamsUpdated)(nil),             // 22: task.v1.EventTaskParamsUpdated
+	(*TaskProtocolEventPayloadV1)(nil),         // 23: task.v1.TaskProtocolEventPayloadV1
+	(*EventSessionKeyUpdated)(nil),             // 24: task.v1.EventSessionKeyUpdated
+	(*EventAnchorVerdictFinalized)(nil),        // 25: task.v1.EventAnchorVerdictFinalized
+	(*EventAnchorAuditSelected)(nil),           // 26: task.v1.EventAnchorAuditSelected
+	(*EventAnchorCommitmentListRecorded)(nil),  // 27: task.v1.EventAnchorCommitmentListRecorded
+	(*EventAnchorPositionsDrawn)(nil),          // 28: task.v1.EventAnchorPositionsDrawn
+	(*EventAutoInfraOutageTriggered)(nil),      // 29: task.v1.EventAutoInfraOutageTriggered
+	(*EventAutoInfraOutageCleared)(nil),        // 30: task.v1.EventAutoInfraOutageCleared
+	(*EventManualInfraOutageUpdated)(nil),      // 31: task.v1.EventManualInfraOutageUpdated
+	(*EventManualInfraOutageExpired)(nil),      // 32: task.v1.EventManualInfraOutageExpired
+	(*EventAuditDrawBeaconDegraded)(nil),       // 33: task.v1.EventAuditDrawBeaconDegraded
+	(*EventTaskUnselectedSettled)(nil),         // 34: task.v1.EventTaskUnselectedSettled
+	(*EventTaskSampledForAudit)(nil),           // 35: task.v1.EventTaskSampledForAudit
+	(*EventTaskAuditConcluded)(nil),            // 36: task.v1.EventTaskAuditConcluded
+	(*EventAuditPoolFunded)(nil),               // 37: task.v1.EventAuditPoolFunded
+	(*EventAuditPoolAutoReplenished)(nil),      // 38: task.v1.EventAuditPoolAutoReplenished
+	(*EventVerifierFeePaid)(nil),               // 39: task.v1.EventVerifierFeePaid
+	(*EventVerificationFeeRefunded)(nil),       // 40: task.v1.EventVerificationFeeRefunded
+	(*EventVerifierArrearsRecorded)(nil),       // 41: task.v1.EventVerifierArrearsRecorded
+	(*EventBillingHoldExpiredRefunded)(nil),    // 42: task.v1.EventBillingHoldExpiredRefunded
+	(*EventV1QueueItemQuarantined)(nil),        // 43: task.v1.EventV1QueueItemQuarantined
+	(*EventV1QuarantineRetried)(nil),           // 44: task.v1.EventV1QuarantineRetried
+	(*EventV1QuarantinedTaskClosed)(nil),       // 45: task.v1.EventV1QuarantinedTaskClosed
+	(*EventWorkerReceiptRefused)(nil),          // 46: task.v1.EventWorkerReceiptRefused
+	(*EventWorkerRefusedReceiptExpired)(nil),   // 47: task.v1.EventWorkerRefusedReceiptExpired
+	(*SessionFunderV1)(nil),                    // 48: task.v1.SessionFunderV1
+	(*SessionRefundTargetV1)(nil),              // 49: task.v1.SessionRefundTargetV1
+	(*v1.Amount)(nil),                          // 50: shared.v1.Amount
+	(TaskFailureClass)(0),                      // 51: task.v1.TaskFailureClass
+	(v1.FailureClassificationSource)(0),        // 52: shared.v1.FailureClassificationSource
+	(TaskVerdict)(0),                           // 53: task.v1.TaskVerdict
+	(*SettlementItemV1)(nil),                   // 54: task.v1.SettlementItemV1
+	(DeadlineKindV1)(0),                        // 55: task.v1.DeadlineKindV1
+	(DeadlineTransitionCode)(0),                // 56: task.v1.DeadlineTransitionCode
+	(v1.RoundOutcomeV1)(0),                     // 57: shared.v1.RoundOutcomeV1
+	(TaskReimbursementKindV1)(0),               // 58: task.v1.TaskReimbursementKindV1
+	(*EventVerifierValueEvidenceAccepted)(nil), // 59: task.v1.EventVerifierValueEvidenceAccepted
+	(*EventDispatchRecorded)(nil),              // 60: task.v1.EventDispatchRecorded
+	(*EventSessionBuilderBound)(nil),           // 61: task.v1.EventSessionBuilderBound
+	(*EventSessionTakeoverRegistered)(nil),     // 62: task.v1.EventSessionTakeoverRegistered
+	(*EventSessionTakeoverVoided)(nil),         // 63: task.v1.EventSessionTakeoverVoided
+	(*EventDispatchCompensationClaimed)(nil),   // 64: task.v1.EventDispatchCompensationClaimed
+	(*EventDispatchCompensationPaid)(nil),      // 65: task.v1.EventDispatchCompensationPaid
+	(*EventDispatchCompensationRebutted)(nil),  // 66: task.v1.EventDispatchCompensationRebutted
+	(*EventDispatchChallengeOpened)(nil),       // 67: task.v1.EventDispatchChallengeOpened
+	(*EventDispatchChallengeResolved)(nil),     // 68: task.v1.EventDispatchChallengeResolved
+	(*EventBuilderDispatchFaultRecorded)(nil),  // 69: task.v1.EventBuilderDispatchFaultRecorded
+	(*EventSessionDeposited)(nil),              // 70: task.v1.EventSessionDeposited
+	(*EventSessionWithdrawRequested)(nil),      // 71: task.v1.EventSessionWithdrawRequested
+	(*EventSessionWithdrawEffective)(nil),      // 72: task.v1.EventSessionWithdrawEffective
+	(*EventSessionKeyChangeRequested)(nil),     // 73: task.v1.EventSessionKeyChangeRequested
+	(*EventOrderCancelRequested)(nil),          // 74: task.v1.EventOrderCancelRequested
+	(AnchorVerdictV1)(0),                       // 75: task.v1.AnchorVerdictV1
+	(AnchorResultSourceV1)(0),                  // 76: task.v1.AnchorResultSourceV1
+	(AuditConclusionV1)(0),                     // 77: task.v1.AuditConclusionV1
+	(ArrearsKindV1)(0),                         // 78: task.v1.ArrearsKindV1
+	(V1QueueKindV1)(0),                         // 79: task.v1.V1QueueKindV1
 }
 var file_task_v1_event_proto_depIdxs = []int32{
-	46, // 0: task.v1.EventSessionCreated.funder:type_name -> task.v1.SessionFunderV1
-	47, // 1: task.v1.EventSessionCreated.refund_target:type_name -> task.v1.SessionRefundTargetV1
-	48, // 2: task.v1.EventSessionCreated.admin_reserve:type_name -> shared.v1.Amount
+	48, // 0: task.v1.EventSessionCreated.funder:type_name -> task.v1.SessionFunderV1
+	49, // 1: task.v1.EventSessionCreated.refund_target:type_name -> task.v1.SessionRefundTargetV1
+	50, // 2: task.v1.EventSessionCreated.admin_reserve:type_name -> shared.v1.Amount
 	0,  // 3: task.v1.EventRevealPhaseStarted.trigger:type_name -> task.v1.RevealPhaseTrigger
-	49, // 4: task.v1.EventTaskFailureClassUpdated.failure_class:type_name -> task.v1.TaskFailureClass
-	50, // 5: task.v1.EventTaskFailureClassUpdated.classification_source:type_name -> shared.v1.FailureClassificationSource
-	51, // 6: task.v1.EventTaskSettled.verdict:type_name -> task.v1.TaskVerdict
-	49, // 7: task.v1.EventTaskSettled.failure_class:type_name -> task.v1.TaskFailureClass
-	52, // 8: task.v1.EventTaskSettled.items:type_name -> task.v1.SettlementItemV1
-	53, // 9: task.v1.EventDeadlineSwept.deadline_kind:type_name -> task.v1.DeadlineKindV1
-	54, // 10: task.v1.EventDeadlineSwept.transition_code:type_name -> task.v1.DeadlineTransitionCode
-	49, // 11: task.v1.EventDeadlineSwept.failure_class:type_name -> task.v1.TaskFailureClass
-	49, // 12: task.v1.EventWorkerTimeout.failure_class:type_name -> task.v1.TaskFailureClass
-	48, // 13: task.v1.EventWorkerTimeout.refund_amount:type_name -> shared.v1.Amount
-	49, // 14: task.v1.EventVerifyOpenTimeout.failure_class:type_name -> task.v1.TaskFailureClass
-	48, // 15: task.v1.EventVerifyOpenTimeout.refund_amount:type_name -> shared.v1.Amount
-	48, // 16: task.v1.EventChallengeRoundOpened.bond:type_name -> shared.v1.Amount
-	48, // 17: task.v1.EventChallengeRoundOpened.verifier_budget:type_name -> shared.v1.Amount
-	55, // 18: task.v1.EventVerificationRoundClosed.round_outcome:type_name -> shared.v1.RoundOutcomeV1
-	51, // 19: task.v1.EventVerificationRoundClosed.verdict:type_name -> task.v1.TaskVerdict
-	56, // 20: task.v1.EventTaskGasReimbursementRecorded.reimbursement_kind:type_name -> task.v1.TaskReimbursementKindV1
-	48, // 21: task.v1.EventTaskGasReimbursementRecorded.reimbursed_amount:type_name -> shared.v1.Amount
-	1,  // 22: task.v1.TaskProtocolEventPayloadV1.session_created:type_name -> task.v1.EventSessionCreated
-	2,  // 23: task.v1.TaskProtocolEventPayloadV1.order_cancelled:type_name -> task.v1.EventOrderCancelled
-	3,  // 24: task.v1.TaskProtocolEventPayloadV1.reveal_phase_started:type_name -> task.v1.EventRevealPhaseStarted
-	4,  // 25: task.v1.TaskProtocolEventPayloadV1.task_failure_class_updated:type_name -> task.v1.EventTaskFailureClassUpdated
-	5,  // 26: task.v1.TaskProtocolEventPayloadV1.infer_receipt_accepted:type_name -> task.v1.EventInferReceiptAccepted
-	6,  // 27: task.v1.TaskProtocolEventPayloadV1.verifier_assignment_finalized:type_name -> task.v1.EventVerifierAssignmentFinalized
-	7,  // 28: task.v1.TaskProtocolEventPayloadV1.data_unavailable_reported:type_name -> task.v1.EventDataUnavailableReported
-	8,  // 29: task.v1.TaskProtocolEventPayloadV1.builder_data_unavailable:type_name -> task.v1.EventBuilderDataUnavailable
-	9,  // 30: task.v1.TaskProtocolEventPayloadV1.commit_accepted:type_name -> task.v1.EventCommitAccepted
-	10, // 31: task.v1.TaskProtocolEventPayloadV1.result_accepted:type_name -> task.v1.EventResultAccepted
-	11, // 32: task.v1.TaskProtocolEventPayloadV1.task_settled:type_name -> task.v1.EventTaskSettled
-	12, // 33: task.v1.TaskProtocolEventPayloadV1.deadline_swept:type_name -> task.v1.EventDeadlineSwept
-	13, // 34: task.v1.TaskProtocolEventPayloadV1.worker_timeout:type_name -> task.v1.EventWorkerTimeout
-	14, // 35: task.v1.TaskProtocolEventPayloadV1.verify_open_timeout:type_name -> task.v1.EventVerifyOpenTimeout
-	15, // 36: task.v1.TaskProtocolEventPayloadV1.commit_deadline_closed:type_name -> task.v1.EventCommitDeadlineClosed
-	16, // 37: task.v1.TaskProtocolEventPayloadV1.challenge_round_opened:type_name -> task.v1.EventChallengeRoundOpened
-	17, // 38: task.v1.TaskProtocolEventPayloadV1.verification_round_closed:type_name -> task.v1.EventVerificationRoundClosed
-	18, // 39: task.v1.TaskProtocolEventPayloadV1.task_gas_reimbursement_recorded:type_name -> task.v1.EventTaskGasReimbursementRecorded
-	19, // 40: task.v1.TaskProtocolEventPayloadV1.worker_evidence_accepted:type_name -> task.v1.EventWorkerEvidenceAccepted
-	57, // 41: task.v1.TaskProtocolEventPayloadV1.verifier_value_evidence_accepted:type_name -> task.v1.EventVerifierValueEvidenceAccepted
-	20, // 42: task.v1.TaskProtocolEventPayloadV1.verifier_handraises_accepted:type_name -> task.v1.EventVerifierHandraisesAccepted
-	23, // 43: task.v1.TaskProtocolEventPayloadV1.session_key_updated:type_name -> task.v1.EventSessionKeyUpdated
-	21, // 44: task.v1.TaskProtocolEventPayloadV1.task_params_updated:type_name -> task.v1.EventTaskParamsUpdated
-	58, // 45: task.v1.TaskProtocolEventPayloadV1.dispatch_recorded:type_name -> task.v1.EventDispatchRecorded
-	59, // 46: task.v1.TaskProtocolEventPayloadV1.session_builder_bound:type_name -> task.v1.EventSessionBuilderBound
-	60, // 47: task.v1.TaskProtocolEventPayloadV1.session_takeover_registered:type_name -> task.v1.EventSessionTakeoverRegistered
-	61, // 48: task.v1.TaskProtocolEventPayloadV1.session_takeover_voided:type_name -> task.v1.EventSessionTakeoverVoided
-	62, // 49: task.v1.TaskProtocolEventPayloadV1.dispatch_compensation_claimed:type_name -> task.v1.EventDispatchCompensationClaimed
-	63, // 50: task.v1.TaskProtocolEventPayloadV1.dispatch_compensation_paid:type_name -> task.v1.EventDispatchCompensationPaid
-	64, // 51: task.v1.TaskProtocolEventPayloadV1.dispatch_compensation_rebutted:type_name -> task.v1.EventDispatchCompensationRebutted
-	65, // 52: task.v1.TaskProtocolEventPayloadV1.dispatch_challenge_opened:type_name -> task.v1.EventDispatchChallengeOpened
-	66, // 53: task.v1.TaskProtocolEventPayloadV1.dispatch_challenge_resolved:type_name -> task.v1.EventDispatchChallengeResolved
-	67, // 54: task.v1.TaskProtocolEventPayloadV1.builder_dispatch_fault_recorded:type_name -> task.v1.EventBuilderDispatchFaultRecorded
-	68, // 55: task.v1.TaskProtocolEventPayloadV1.session_deposited:type_name -> task.v1.EventSessionDeposited
-	69, // 56: task.v1.TaskProtocolEventPayloadV1.session_withdraw_requested:type_name -> task.v1.EventSessionWithdrawRequested
-	70, // 57: task.v1.TaskProtocolEventPayloadV1.session_withdraw_effective:type_name -> task.v1.EventSessionWithdrawEffective
-	71, // 58: task.v1.TaskProtocolEventPayloadV1.session_key_change_requested:type_name -> task.v1.EventSessionKeyChangeRequested
-	72, // 59: task.v1.TaskProtocolEventPayloadV1.order_cancel_requested:type_name -> task.v1.EventOrderCancelRequested
-	48, // 60: task.v1.EventSessionKeyUpdated.spend_cap:type_name -> shared.v1.Amount
-	48, // 61: task.v1.EventSessionKeyUpdated.spent:type_name -> shared.v1.Amount
-	73, // 62: task.v1.EventAnchorVerdictFinalized.verdict:type_name -> task.v1.AnchorVerdictV1
-	74, // 63: task.v1.EventAnchorVerdictFinalized.source:type_name -> task.v1.AnchorResultSourceV1
-	75, // 64: task.v1.EventTaskAuditConcluded.conclusion:type_name -> task.v1.AuditConclusionV1
-	48, // 65: task.v1.EventAuditPoolFunded.verify_share:type_name -> shared.v1.Amount
-	48, // 66: task.v1.EventAuditPoolFunded.network_fee_share:type_name -> shared.v1.Amount
-	48, // 67: task.v1.EventAuditPoolFunded.pool_balance:type_name -> shared.v1.Amount
-	48, // 68: task.v1.EventAuditPoolAutoReplenished.amount:type_name -> shared.v1.Amount
-	48, // 69: task.v1.EventAuditPoolAutoReplenished.pool_balance:type_name -> shared.v1.Amount
-	48, // 70: task.v1.EventAuditPoolAutoReplenished.arrears_total:type_name -> shared.v1.Amount
-	48, // 71: task.v1.EventVerifierFeePaid.net:type_name -> shared.v1.Amount
-	48, // 72: task.v1.EventVerifierFeePaid.maintenance:type_name -> shared.v1.Amount
-	48, // 73: task.v1.EventVerifierArrearsRecorded.net_due:type_name -> shared.v1.Amount
-	48, // 74: task.v1.EventVerifierArrearsRecorded.maint_due:type_name -> shared.v1.Amount
-	76, // 75: task.v1.EventV1QueueItemQuarantined.queue:type_name -> task.v1.V1QueueKindV1
-	76, // 76: task.v1.EventV1QuarantineRetried.queue:type_name -> task.v1.V1QueueKindV1
-	76, // 77: task.v1.EventV1QuarantinedTaskClosed.queue:type_name -> task.v1.V1QueueKindV1
-	78, // [78:78] is the sub-list for method output_type
-	78, // [78:78] is the sub-list for method input_type
-	78, // [78:78] is the sub-list for extension type_name
-	78, // [78:78] is the sub-list for extension extendee
-	0,  // [0:78] is the sub-list for field type_name
+	51, // 4: task.v1.EventTaskFailureClassUpdated.failure_class:type_name -> task.v1.TaskFailureClass
+	52, // 5: task.v1.EventTaskFailureClassUpdated.classification_source:type_name -> shared.v1.FailureClassificationSource
+	53, // 6: task.v1.EventTaskSettled.verdict:type_name -> task.v1.TaskVerdict
+	51, // 7: task.v1.EventTaskSettled.failure_class:type_name -> task.v1.TaskFailureClass
+	54, // 8: task.v1.EventTaskSettled.items:type_name -> task.v1.SettlementItemV1
+	55, // 9: task.v1.EventDeadlineSwept.deadline_kind:type_name -> task.v1.DeadlineKindV1
+	56, // 10: task.v1.EventDeadlineSwept.transition_code:type_name -> task.v1.DeadlineTransitionCode
+	51, // 11: task.v1.EventDeadlineSwept.failure_class:type_name -> task.v1.TaskFailureClass
+	51, // 12: task.v1.EventWorkerTimeout.failure_class:type_name -> task.v1.TaskFailureClass
+	50, // 13: task.v1.EventWorkerTimeout.refund_amount:type_name -> shared.v1.Amount
+	51, // 14: task.v1.EventVerifyOpenTimeout.failure_class:type_name -> task.v1.TaskFailureClass
+	50, // 15: task.v1.EventVerifyOpenTimeout.refund_amount:type_name -> shared.v1.Amount
+	50, // 16: task.v1.EventChallengeRoundOpened.bond:type_name -> shared.v1.Amount
+	50, // 17: task.v1.EventChallengeRoundOpened.verifier_budget:type_name -> shared.v1.Amount
+	57, // 18: task.v1.EventVerificationRoundClosed.round_outcome:type_name -> shared.v1.RoundOutcomeV1
+	53, // 19: task.v1.EventVerificationRoundClosed.verdict:type_name -> task.v1.TaskVerdict
+	58, // 20: task.v1.EventTaskGasReimbursementRecorded.reimbursement_kind:type_name -> task.v1.TaskReimbursementKindV1
+	50, // 21: task.v1.EventTaskGasReimbursementRecorded.reimbursed_amount:type_name -> shared.v1.Amount
+	2,  // 22: task.v1.TaskProtocolEventPayloadV1.session_created:type_name -> task.v1.EventSessionCreated
+	3,  // 23: task.v1.TaskProtocolEventPayloadV1.order_cancelled:type_name -> task.v1.EventOrderCancelled
+	4,  // 24: task.v1.TaskProtocolEventPayloadV1.reveal_phase_started:type_name -> task.v1.EventRevealPhaseStarted
+	5,  // 25: task.v1.TaskProtocolEventPayloadV1.task_failure_class_updated:type_name -> task.v1.EventTaskFailureClassUpdated
+	6,  // 26: task.v1.TaskProtocolEventPayloadV1.infer_receipt_accepted:type_name -> task.v1.EventInferReceiptAccepted
+	7,  // 27: task.v1.TaskProtocolEventPayloadV1.verifier_assignment_finalized:type_name -> task.v1.EventVerifierAssignmentFinalized
+	8,  // 28: task.v1.TaskProtocolEventPayloadV1.data_unavailable_reported:type_name -> task.v1.EventDataUnavailableReported
+	9,  // 29: task.v1.TaskProtocolEventPayloadV1.builder_data_unavailable:type_name -> task.v1.EventBuilderDataUnavailable
+	10, // 30: task.v1.TaskProtocolEventPayloadV1.commit_accepted:type_name -> task.v1.EventCommitAccepted
+	11, // 31: task.v1.TaskProtocolEventPayloadV1.result_accepted:type_name -> task.v1.EventResultAccepted
+	12, // 32: task.v1.TaskProtocolEventPayloadV1.task_settled:type_name -> task.v1.EventTaskSettled
+	13, // 33: task.v1.TaskProtocolEventPayloadV1.deadline_swept:type_name -> task.v1.EventDeadlineSwept
+	14, // 34: task.v1.TaskProtocolEventPayloadV1.worker_timeout:type_name -> task.v1.EventWorkerTimeout
+	15, // 35: task.v1.TaskProtocolEventPayloadV1.verify_open_timeout:type_name -> task.v1.EventVerifyOpenTimeout
+	16, // 36: task.v1.TaskProtocolEventPayloadV1.commit_deadline_closed:type_name -> task.v1.EventCommitDeadlineClosed
+	17, // 37: task.v1.TaskProtocolEventPayloadV1.challenge_round_opened:type_name -> task.v1.EventChallengeRoundOpened
+	18, // 38: task.v1.TaskProtocolEventPayloadV1.verification_round_closed:type_name -> task.v1.EventVerificationRoundClosed
+	19, // 39: task.v1.TaskProtocolEventPayloadV1.task_gas_reimbursement_recorded:type_name -> task.v1.EventTaskGasReimbursementRecorded
+	20, // 40: task.v1.TaskProtocolEventPayloadV1.worker_evidence_accepted:type_name -> task.v1.EventWorkerEvidenceAccepted
+	59, // 41: task.v1.TaskProtocolEventPayloadV1.verifier_value_evidence_accepted:type_name -> task.v1.EventVerifierValueEvidenceAccepted
+	21, // 42: task.v1.TaskProtocolEventPayloadV1.verifier_handraises_accepted:type_name -> task.v1.EventVerifierHandraisesAccepted
+	24, // 43: task.v1.TaskProtocolEventPayloadV1.session_key_updated:type_name -> task.v1.EventSessionKeyUpdated
+	22, // 44: task.v1.TaskProtocolEventPayloadV1.task_params_updated:type_name -> task.v1.EventTaskParamsUpdated
+	60, // 45: task.v1.TaskProtocolEventPayloadV1.dispatch_recorded:type_name -> task.v1.EventDispatchRecorded
+	61, // 46: task.v1.TaskProtocolEventPayloadV1.session_builder_bound:type_name -> task.v1.EventSessionBuilderBound
+	62, // 47: task.v1.TaskProtocolEventPayloadV1.session_takeover_registered:type_name -> task.v1.EventSessionTakeoverRegistered
+	63, // 48: task.v1.TaskProtocolEventPayloadV1.session_takeover_voided:type_name -> task.v1.EventSessionTakeoverVoided
+	64, // 49: task.v1.TaskProtocolEventPayloadV1.dispatch_compensation_claimed:type_name -> task.v1.EventDispatchCompensationClaimed
+	65, // 50: task.v1.TaskProtocolEventPayloadV1.dispatch_compensation_paid:type_name -> task.v1.EventDispatchCompensationPaid
+	66, // 51: task.v1.TaskProtocolEventPayloadV1.dispatch_compensation_rebutted:type_name -> task.v1.EventDispatchCompensationRebutted
+	67, // 52: task.v1.TaskProtocolEventPayloadV1.dispatch_challenge_opened:type_name -> task.v1.EventDispatchChallengeOpened
+	68, // 53: task.v1.TaskProtocolEventPayloadV1.dispatch_challenge_resolved:type_name -> task.v1.EventDispatchChallengeResolved
+	69, // 54: task.v1.TaskProtocolEventPayloadV1.builder_dispatch_fault_recorded:type_name -> task.v1.EventBuilderDispatchFaultRecorded
+	70, // 55: task.v1.TaskProtocolEventPayloadV1.session_deposited:type_name -> task.v1.EventSessionDeposited
+	71, // 56: task.v1.TaskProtocolEventPayloadV1.session_withdraw_requested:type_name -> task.v1.EventSessionWithdrawRequested
+	72, // 57: task.v1.TaskProtocolEventPayloadV1.session_withdraw_effective:type_name -> task.v1.EventSessionWithdrawEffective
+	73, // 58: task.v1.TaskProtocolEventPayloadV1.session_key_change_requested:type_name -> task.v1.EventSessionKeyChangeRequested
+	74, // 59: task.v1.TaskProtocolEventPayloadV1.order_cancel_requested:type_name -> task.v1.EventOrderCancelRequested
+	50, // 60: task.v1.EventSessionKeyUpdated.spend_cap:type_name -> shared.v1.Amount
+	50, // 61: task.v1.EventSessionKeyUpdated.spent:type_name -> shared.v1.Amount
+	75, // 62: task.v1.EventAnchorVerdictFinalized.verdict:type_name -> task.v1.AnchorVerdictV1
+	76, // 63: task.v1.EventAnchorVerdictFinalized.source:type_name -> task.v1.AnchorResultSourceV1
+	77, // 64: task.v1.EventTaskAuditConcluded.conclusion:type_name -> task.v1.AuditConclusionV1
+	50, // 65: task.v1.EventAuditPoolFunded.verify_share:type_name -> shared.v1.Amount
+	50, // 66: task.v1.EventAuditPoolFunded.network_fee_share:type_name -> shared.v1.Amount
+	50, // 67: task.v1.EventAuditPoolFunded.pool_balance:type_name -> shared.v1.Amount
+	50, // 68: task.v1.EventAuditPoolAutoReplenished.amount:type_name -> shared.v1.Amount
+	50, // 69: task.v1.EventAuditPoolAutoReplenished.pool_balance:type_name -> shared.v1.Amount
+	50, // 70: task.v1.EventAuditPoolAutoReplenished.arrears_total:type_name -> shared.v1.Amount
+	50, // 71: task.v1.EventVerifierFeePaid.net:type_name -> shared.v1.Amount
+	50, // 72: task.v1.EventVerifierFeePaid.maintenance:type_name -> shared.v1.Amount
+	50, // 73: task.v1.EventVerificationFeeRefunded.amount:type_name -> shared.v1.Amount
+	1,  // 74: task.v1.EventVerificationFeeRefunded.source:type_name -> task.v1.VerificationFeeRefundSourceV1
+	50, // 75: task.v1.EventVerifierArrearsRecorded.net_due:type_name -> shared.v1.Amount
+	50, // 76: task.v1.EventVerifierArrearsRecorded.maint_due:type_name -> shared.v1.Amount
+	78, // 77: task.v1.EventVerifierArrearsRecorded.kind:type_name -> task.v1.ArrearsKindV1
+	79, // 78: task.v1.EventV1QueueItemQuarantined.queue:type_name -> task.v1.V1QueueKindV1
+	79, // 79: task.v1.EventV1QuarantineRetried.queue:type_name -> task.v1.V1QueueKindV1
+	79, // 80: task.v1.EventV1QuarantinedTaskClosed.queue:type_name -> task.v1.V1QueueKindV1
+	81, // [81:81] is the sub-list for method output_type
+	81, // [81:81] is the sub-list for method input_type
+	81, // [81:81] is the sub-list for extension type_name
+	81, // [81:81] is the sub-list for extension extendee
+	0,  // [0:81] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_event_proto_init() }
@@ -5059,8 +5235,8 @@ func file_task_v1_event_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_event_proto_rawDesc), len(file_task_v1_event_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   45,
+			NumEnums:      2,
+			NumMessages:   46,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

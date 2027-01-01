@@ -113,6 +113,9 @@ type Runtime struct {
 	// this node's chain (the reference Verifier's operator key, V1 package C);
 	// nil when this node cannot broadcast.
 	operatorBroadcaster func(txclient.Signer, string) txclient.Client
+	// paidTxFee is what a transaction that is not fee-exempt pays at most now: tx.gas_limit ×
+	// the gas price. nil when this node broadcasts nothing.
+	paidTxFee func(context.Context) (txclient.Coin, error)
 	// TxSequences is nil unless tx.shared_sequences is set.
 	TxSequences *txclient.AccountSequences
 	// v1Readiness is the V1 Verifier's judgeability check (round 2, N3).
@@ -462,6 +465,7 @@ func BuildRuntimeWithOptions(ctx context.Context, cfg config.Config, opts Runtim
 	var sequences *txclient.AccountSequences
 	var workloadTxFactory func(string) txclient.Client
 	var operatorBroadcaster func(txclient.Signer, string) txclient.Client
+	var paidTxFee func(context.Context) (txclient.Coin, error)
 	if txClient == nil && cfg.UsesRealDependencies() && cfg.Tx.Enabled {
 		if confirmationReader, ok := keeperClient.(txclient.KeeperConfirmationReader); ok {
 			// The broadcaster reads the chain height before it signs a
@@ -488,6 +492,7 @@ func BuildRuntimeWithOptions(ctx context.Context, cfg config.Config, opts Runtim
 				}))
 			}
 			operatorBroadcaster = newBroadcaster
+			paidTxFee = func(ctx context.Context) (txclient.Coin, error) { return fullFee(ctx, cosmosRPC, cfg.Tx) }
 			if signingClient != nil && signingClient.CanSignCosmosTx() {
 				workloadTxFactory = func(serviceAddress string) txclient.Client {
 					serviceSigner := txclient.NewCosmosSigner(txclient.CosmosSignerConfig{Client: signingClient, KeyRef: cfg.LocalIdentity.ServiceKeyRef, SignerAddress: serviceAddress})
@@ -743,6 +748,7 @@ func BuildRuntimeWithOptions(ctx context.Context, cfg config.Config, opts Runtim
 		trustInjectedSignerForTests: opts.TrustInjectedSignerForTests,
 		workloadTxFactory:           workloadTxFactory,
 		operatorBroadcaster:         operatorBroadcaster,
+		paidTxFee:                   paidTxFee,
 		TxSequences:                 sequences,
 		txProbe:                     firstReadinessProbe(opts.TxReadinessProbe, cosmosTxCapableProbe(signingClient, readinessProbeFrom(deps.Tx))),
 		diffusionProbe:              opts.DiffusionProbe,
