@@ -358,10 +358,10 @@ func TestEngineStopTimeoutClosesIntakeAlarmsAndReopensWhenEngineBecomesIdle(t *t
 			GenerateTimeout:                40 * time.Millisecond,
 			AllowInsecurePlainHTTPForTests: true,
 		},
-		Registry:        registry,
-		StateDir:        t.TempDir(),
-		Operator:        "trueopen1worker",
-		Chain:           newMM7FakeV1Chain(),
+		Registry: registry,
+		StateDir: t.TempDir(),
+		Operator: "trueopen1worker",
+		Chain:    newMM7FakeV1Chain(),
 		GenerateTimeouts: imgvid.GenerateTimeouts{
 			Fixed: 40 * time.Millisecond,
 		},
@@ -856,13 +856,14 @@ func TestEngineStopRetryCommitRacesBackgroundRecoveryWithoutDeletingCommittedMat
 			}
 
 			// 2. Engine recovers idle right before (or 12ms before, mid-watcher-cycle)
-			//    TaskRunner's Attempt 2 runs and commits.
+			//    TaskRunner's Attempt 2 runs and commits. Until its request reaches the
+			//    engine the order is uncommitted and the background cleanup may still
+			//    remove it, so DELETEs are counted from the engine's handler on.
 			failGenerate.Store(false)
 			busy.Store(false)
 			if preIdleDelay > 0 {
 				time.Sleep(preIdleDelay)
 			}
-			attempt2ActiveOrCommitted.Store(true)
 
 			if _, err := h.worker.Generator(h.registration).GenerateDiffusion(
 				worker.WithProcessStop(context.Background()),
@@ -1008,13 +1009,13 @@ func TestEngineStopRetryCommitRacesBackgroundRecoveryWithoutDeletingCommittedMat
 			}
 
 			// 2. Engine recovers idle right before (or 12ms before, mid-watcher-cycle)
-			//    Attempt 2 retries and commits.
+			//    Attempt 2 retries and commits. Stage DELETEs are counted from the
+			//    moment its request reaches the engine, as above.
 			failAttempt1.Store(false)
 			busy.Store(false)
 			if preIdleDelay > 0 {
 				time.Sleep(preIdleDelay)
 			}
-			attempt2ActiveOrCommitted.Store(true)
 
 			if _, err := dw.Generator(regHash).GenerateDiffusion(
 				worker.WithProcessStop(context.Background()),
