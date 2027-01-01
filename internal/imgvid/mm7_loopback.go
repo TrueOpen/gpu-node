@@ -1145,6 +1145,9 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 	if err := entry.checkRequestKind(request, taskType); err != nil {
 		return Generated{}, err
 	}
+	if entry.AboveBundleLimit(taskType, len(rawInput)) {
+		return Generated{}, &InputError{Reason: ReasonMaterialTooLarge}
+	}
 	mediaType, err := MediaTypeFor(taskType)
 	if err != nil {
 		return Generated{}, err
@@ -1438,6 +1441,10 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 		return Generated{}, fmt.Errorf("mm7 pre-sign opening structure check failed: %w", sErr)
 	}
 	clear(stagedOpening)
+	// The limit the Verifiers apply (v1verify), checked before the receipt is signed.
+	if entry.AboveBundleLimit(taskType, len(rawInput), len(file), len(stagedOpening)) {
+		return Generated{}, &InputError{Reason: ReasonMaterialTooLarge}
+	}
 
 	inputSHA256 := sha256.Sum256(rawInput)
 	anchorRoot, filePath, _, err := MM7AnchorTree(entry, request, file, commitmentSHA256, inputSHA256)

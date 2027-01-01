@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/TrueOpen/wire/dispatch"
@@ -92,6 +91,9 @@ type StepComputer struct {
 	// so a speech task is refused without it (no V1 speech before the chain
 	// serves W).
 	WorkUnits func(ctx context.Context, taskID [32]byte) (uint64, error)
+	// AboveBundleLimit reports whether an image task's files are together above the limit its
+	// registration names; nil applies none.
+	AboveBundleLimit func(registrationHash string, sizes ...int) bool
 }
 
 // StepPositions draws the task's raw positions (shared wire code,
@@ -172,11 +174,11 @@ func (c StepComputer) Compute(ctx context.Context, in ComputeInput) (Sample, err
 	if err != nil {
 		return Sample{}, err
 	}
-	profile, err := c.Profiles.CurrentModelProfile(ctx, hex.EncodeToString(f.ModelID), strconv.FormatUint(uint64(f.ProfileVersion), 10))
+	profile, err := c.profileOf(ctx, f)
 	if err != nil {
-		return Sample{}, fmt.Errorf("locked profile: %w", err)
+		return Sample{}, err
 	}
-	registration := strings.TrimSpace(profile.Profile.DiffusionRegistrationHash())
+	registration := strings.TrimSpace(profile.DiffusionRegistrationHash())
 	if registration == "" {
 		return Sample{}, fmt.Errorf("the task's profile names no step checker registration")
 	}
@@ -218,15 +220,14 @@ func (c StepComputer) Compute(ctx context.Context, in ComputeInput) (Sample, err
 			copy(anchorRoot[:], e.GetEvidenceHashOrRoot())
 		}
 	}
-	work := r.GetGeneratedTokenCount()
-	switch {
-	case c.WorkUnits != nil:
-		if work, err = c.WorkUnits(ctx, in.TaskID); err != nil {
-			return Sample{}, fmt.Errorf("order work units: %w", err)
-		}
-	case f.TaskType == sharedv1.TaskType_TASK_TYPE_SPEECH_GENERATION:
-		// A V1 speech receipt counts milliseconds, not the order's W.
-		return Sample{}, errors.New("a V1 speech task needs the order's W from the chain, which this node cannot read yet")
+	work, err := c.workUnits(ctx, in)
+	if err != nil {
+		return Sample{}, err
+	}
+	if limit := maxOpeningBytes(profile); limit != 0 && uint64(len(opening)) > limit || uint64(len(delivered)) > maxDeliveredBytes(f.TaskType) ||
+		f.TaskType == sharedv1.TaskType_TASK_TYPE_IMAGE_GENERATION && c.AboveBundleLimit != nil && c.AboveBundleLimit(registration, len(input), len(delivered), len(opening)) {
+		// Above the size limits of the model.
+		return rejectedSteps(in, work)
 	}
 	task := imgvid.PanelTask{TaskID: hex.EncodeToString(in.TaskID[:]), RegistrationHash: registration, WorkUnits: work,
 		TaskType: taskType, Positions: positions, InputHash: sha256.Sum256(input), OpeningHash: sha256.Sum256(opening),
@@ -245,6 +246,28 @@ func (c StepComputer) Compute(ctx context.Context, in ComputeInput) (Sample, err
 	if err != nil {
 		return Sample{}, err
 	}
+	return stepSample(in, work, values)
+}
+
+// workUnits is the order's W.
+func (c StepComputer) workUnits(ctx context.Context, in ComputeInput) (uint64, error) {
+	switch {
+	case c.WorkUnits != nil:
+		work, err := c.WorkUnits(ctx, in.TaskID)
+		if err != nil {
+			return 0, fmt.Errorf("order work units: %w", err)
+		}
+		return work, nil
+	case in.Facts.TaskType == sharedv1.TaskType_TASK_TYPE_SPEECH_GENERATION:
+		// A V1 speech receipt counts milliseconds, not the order's W.
+		return 0, errors.New("a V1 speech task needs the order's W from the chain, which this node cannot read yet")
+	}
+	return in.Facts.Receipt.GetGeneratedTokenCount(), nil
+}
+
+// stepSample is the sample of a step-sampled task with the given slot values.
+func stepSample(in ComputeInput, work uint64, values []uint32) (Sample, error) {
+	f, r := in.Facts, in.Facts.Receipt
 	verdict, err := BillingVerdict(f, work, true, nil)
 	if err != nil {
 		return Sample{}, err

@@ -340,7 +340,15 @@ func newV1StepComputer(cfg config.Config, rt *daemon.Runtime, chain daemon.V1Ver
 		}
 		return imgvid.Vote{}, fmt.Errorf("%w: %s", imgvid.ErrRegistrationNotHeld, task.RegistrationHash)
 	}
-	step := &v1verify.StepComputer{Decide: decide, Profiles: chain}
+	step := &v1verify.StepComputer{Decide: decide, Profiles: chain, AboveBundleLimit: func(registration string, sizes ...int) bool {
+		for _, h := range all {
+			if name, err := h.registry.EntryForRegistration(registration); err == nil {
+				entry, err := h.registry.Entry(name)
+				return err == nil && entry.AboveBundleLimit(imgvid.ImageGeneration, sizes...)
+			}
+		}
+		return false // not held: Decide says so
+	}}
 	if chain.ServesWorkUnits() {
 		step.WorkUnits = chain.WorkUnits // the order's W (CHAINFIX1 G6)
 	}

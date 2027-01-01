@@ -754,6 +754,19 @@ func (e *Engine) obtainSample(ctx context.Context, rec *Record, id [32]byte, vie
 			return err
 		}
 	}
+	if judge, ok := e.compute.(SizeJudge); ok && CommittedByWorker(view) {
+		// The Worker committed to this size: one above the model's limit is judged without a download.
+		s, err := judge.JudgeSize(ctx, ComputeInput{ChainID: e.cfg.ChainID, TaskID: id, Verifier: e.cfg.Operator, Facts: facts, View: view}, lock.GetSizeBytes())
+		if err != nil {
+			e.localFault(ctx, rec, height)
+			return fmt.Errorf("material size: %w", err)
+		}
+		if s != nil {
+			rec.Sample, rec.Stage = s, StageComputed
+			e.log.Warn("the committed material is above the model's size limit: rejected", "task", rec.TaskID, "size_bytes", lock.GetSizeBytes())
+			return e.save(ctx, rec, height)
+		}
+	}
 	limit := attemptLimit(height, deadline, e.cfg.ReportMarginBlocks)
 	attemptCtx, cancel := e.untilHeight(ctx, limit)
 	download, err := e.obtainMaterial(attemptCtx, id, view)
