@@ -343,6 +343,7 @@ func (r *recordingTxClient) Submit(_ context.Context, req txclient.Request) (txc
 		AccountSequence: req.AccountSequence,
 		DeadlineHeight:  req.DeadlineHeight,
 		MaterialDigest:  req.MaterialDigest,
+		CallerRetries:   req.CallerRetries,
 	})
 	if r.err != nil {
 		return txclient.Observation{}, r.err

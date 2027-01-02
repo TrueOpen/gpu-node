@@ -41,7 +41,12 @@ type TxSubmitterOptions struct {
 // AlertSupportFeeRefused: the service address cannot pay for the renewal of model support.
 const AlertSupportFeeRefused = "model_support_fee_refused"
 
-var errSupportFeeRefused = errors.New("model support tx refused for its fee")
+// ErrSupportFeeRefused: the chain did not take the renewal without a fee and the service address
+// cannot pay for it.
+var ErrSupportFeeRefused = errors.New("model support tx refused for its fee")
+
+// ErrSupportOutOfGas: the renewal ran out of gas in every block it was sent to.
+var ErrSupportOutOfGas = errors.New("model support tx ran out of gas")
 
 type TxSupportConfirmerOptions struct {
 	ChainID         string
@@ -215,7 +220,7 @@ func (c txSupportConfirmer) ConfirmSupport(ctx context.Context, material Support
 		// identity the tx is tracked under, not the model it was requested for.
 		taskID := "model-support-daily:" + c.options.OperatorAddress + ":" + strconv.FormatUint(material.EpochIndex, 10)
 		id, err := c.submitAndConfirm(ctx, material, taskID, txclient.MsgBatchConfirmModelSupport, message, digest)
-		if !errors.Is(err, errSupportFeeRefused) {
+		if !errors.Is(err, ErrSupportFeeRefused) {
 			return id, err
 		}
 		if c.options.Relay == nil {
@@ -344,16 +349,21 @@ func (c txSupportConfirmer) submitAndConfirm(ctx context.Context, material Suppo
 	if err != nil {
 		return "", err
 	}
-	obs, err := c.tx.Submit(ctx, txclient.Request{TaskID: taskID, Kind: kind, Payload: payload, GasPayer: c.options.GasPayer, FeeCap: c.options.FeeCap, FeeGrant: c.options.FeeGrant, MaterialDigest: materialDigest})
+	obs, err := c.tx.Submit(ctx, txclient.Request{TaskID: taskID, Kind: kind, Payload: payload, GasPayer: c.options.GasPayer, FeeCap: c.options.FeeCap, FeeGrant: c.options.FeeGrant, MaterialDigest: materialDigest,
+		// The renewer sends again, and a refusal for the fee goes to the relay at once.
+		CallerRetries: true})
 	if errors.Is(err, txclient.ErrNoAccount) {
-		return "", fmt.Errorf("%w: %w", errSupportFeeRefused, err)
+		return "", fmt.Errorf("%w: %w", ErrSupportFeeRefused, err)
 	}
 	if err != nil {
 		return "", err
 	}
 	confirmationID := SupportConfirmationID(material)
 	if obs.FeeRefused() {
-		return "", fmt.Errorf("%w: %s", errSupportFeeRefused, obs.RejectReason)
+		return "", fmt.Errorf("%w: %s", ErrSupportFeeRefused, obs.RejectReason)
+	}
+	if obs.Rejected && obs.OutOfGas {
+		return "", fmt.Errorf("%w: %s", ErrSupportOutOfGas, obs.RejectReason)
 	}
 	if obs.Rejected {
 		return "", fmt.Errorf("model support tx rejected: %s", obs.RejectReason)

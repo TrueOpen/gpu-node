@@ -158,6 +158,7 @@ func TestTxSupportConfirmerRelaysWhenItCannotPay(t *testing.T) {
 		"cannot pay, no Builder either": {broke, nil, &recordingSupportRelay{err: builderDown}, 1, []string{"trueopen1service", "insufficient funds", "every Builder refused"}},
 		"cannot pay, no relay":          {broke, nil, nil, 0, []string{"trueopen1service", "insufficient funds", "no Builder relay"}},
 		"refused for something else":    {other, nil, &recordingSupportRelay{}, 0, []string{"failed to execute message"}},
+		"out of gas in its block":       {txclient.Observation{Rejected: true, OutOfGas: true, RejectReason: "out of gas in location"}, nil, &recordingSupportRelay{}, 0, []string{ErrSupportOutOfGas.Error()}},
 		"no account":                    {txclient.Observation{}, fmt.Errorf("%w: 404", txclient.ErrNoAccount), &recordingSupportRelay{}, 1, nil},
 		"chain not reachable":           {txclient.Observation{}, errors.New("connection refused"), &recordingSupportRelay{}, 0, []string{"connection refused"}},
 	} {
@@ -186,7 +187,7 @@ func TestTxSupportConfirmerRelaysWhenItCannotPay(t *testing.T) {
 					t.Fatalf("err = %v, want %q in it", err, want)
 				}
 			}
-			if tc.relay != nil && len(tc.relay.calls) != tc.relays || len(tx.requests) != 1 || signatures != 1 {
+			if tc.relay != nil && len(tc.relay.calls) != tc.relays || len(tx.requests) != 1 || !tx.requests[0].CallerRetries || signatures != 1 {
 				t.Fatalf("relay = %+v, %d transactions, %d signatures", tc.relay, len(tx.requests), signatures)
 			}
 		})

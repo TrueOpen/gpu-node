@@ -603,7 +603,7 @@ func TestKeeperABCIClientReadsNodeV1HubParams(t *testing.T) {
 		t.Fatalf("Params() error = %v", err)
 	}
 	if params.ServiceUnbondingPeriodBlocks.Uint64() != 302_400 ||
-		params.DailySupportWindowBlocks.Uint64() != 14_400 || params.MaxManifestURIBytes != 2048 {
+		params.DailySupportWindowBlocks.Uint64() != 14_400 || params.EpochLengthBlocks.Uint64() != 720 || params.MaxManifestURIBytes != 2048 {
 		t.Fatalf("Params() = %#v", params)
 	}
 }
