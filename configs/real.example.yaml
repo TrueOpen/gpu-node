@@ -224,6 +224,24 @@ self_rescue:
   max_fee_amount: 1000000
 challenge_verifier:
   enabled: false
+# The V1 audit material of this Worker (README, "Audit material"). Uncomment the
+# block with your own key directory and endpoint to turn it on.
+# audit_material:
+#   enabled: true
+#   key_dir: /mnt/trueopen-ramfs/audit-keys
+#   key_service_listen: 0.0.0.0:9443
+#   key_service_endpoint: https://node.example:9443
+#   # How long material is kept at most. Not below the chain's
+#   # verification.max_audit_lifecycle_blocks: the node does not start then.
+#   lifecycle_cap_blocks: 275000
+#   # Write the material of an image or speech order to disk as soon as it is
+#   # generated, beside the delivery, and log the time it took. Off by default;
+#   # true is the recommended value.
+#   save_at_delivery: false
+#   # Hold the end of the file and the receipt back until the material is on disk.
+#   # Off by default; look at the times of save_at_delivery first.
+#   save_before_delivery: false
+
 # Phase 1 direct dispatch (ADR-0038; cortex 详细设计 §4.2.0, §15). Real mode
 # refuses to start without it. Nothing here names an address: each Builder's
 # endpoint and TLS pin come from its on-chain service descriptor only.

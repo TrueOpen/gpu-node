@@ -449,7 +449,10 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 	if auditRunner != nil {
 		runners = append(runners, auditRunner.Run)
 	}
-	auditMaterial, err := newAuditMaterialPlane(cfg, runtime, diffusion)
+	var auditMaterial *daemon.AuditMaterialPlane
+	if err = checkLifecycleCap(ctx, cfg, runtime); err == nil {
+		auditMaterial, err = newAuditMaterialPlane(cfg, runtime, diffusion)
+	}
 	if err != nil {
 		cleanupRuntime()
 		stopRuntime()

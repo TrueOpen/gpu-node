@@ -284,7 +284,7 @@ func TestResidentOrderIsOnDiskOnceGenerated(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				h := newResidentHarness(t)
-				h.worker.cfg.SaveBeforeDelivery = first
+				h.worker.cfg.SaveAtDelivery, h.worker.cfg.SaveBeforeDelivery = !first, first
 				taskID, id := h.generate(t, kind)
 				if !h.plane.hasParked(id) {
 					t.Fatalf("the generation left nothing on disk; log:\n%s", h.logs)
@@ -310,6 +310,31 @@ func TestResidentOrderIsOnDiskOnceGenerated(t *testing.T) {
 	}
 }
 
+// With neither switch the generation writes nothing to disk, nobody waits for it,
+// and the order is kept after its draw.
+func TestResidentOrderIsLeftForTheDrawByDefault(t *testing.T) {
+	for _, kind := range residentKinds {
+		t.Run(kind, func(t *testing.T) {
+			h := newResidentHarness(t)
+			taskID, id := h.generate(t, kind)
+			h.worker.saves.saving.Wait()
+			if h.plane.hasParked(id) || strings.Contains(h.logs.String(), "audit material saved") {
+				t.Fatalf("the generation saved the material:\n%s", h.logs)
+			}
+			if record, err := h.worker.tasks.get(taskID); err != nil || record.MaterialLost {
+				t.Fatalf("lost %v, %v", record.MaterialLost, err)
+			}
+			if h.worker.Generator(h.models[kind]).(worker.DiffusionMaterialSaver).SavesMaterialFirst() ||
+				h.plane.AdmissionBrake().AdmissionBrakeActive() || strings.Contains(h.logs.String(), "ALARM") {
+				t.Fatalf("the delivery waits, orders are stopped, or an alarm is raised:\n%s", h.logs)
+			}
+			if err := h.plane.keepUnsampled(t.Context(), id); err != nil || !h.plane.hasParked(id) {
+				t.Fatalf("not kept after the draw: %v", err)
+			}
+		})
+	}
+}
+
 // Without audit_material.save_before_delivery, a stage that cannot be read or a
 // disk that takes no write when the order is generated is told and nothing else:
 // the material is not called lost, orders are still taken, and the order is
@@ -319,6 +344,7 @@ func TestResidentOrderNotSavedAtGenerationIsKeptAfterTheDraw(t *testing.T) {
 		for _, why := range []string{"the disk", "the engine"} {
 			t.Run(kind+"/"+why, func(t *testing.T) {
 				h := newResidentHarness(t)
+				h.worker.cfg.SaveAtDelivery = true
 				parked := filepath.Join(h.plane.cfg.DiskDir, "parked")
 				if why == "the disk" {
 					// A file where the directory of the parked bundles goes.

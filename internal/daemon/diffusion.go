@@ -159,11 +159,13 @@ type DiffusionAuditChain interface {
 
 // DiffusionWorkerConfig configures a DiffusionWorker.
 type DiffusionWorkerConfig struct {
-	// SaveBeforeDelivery is audit_material.save_before_delivery.
+	// SaveAtDelivery and SaveBeforeDelivery are audit_material.save_at_delivery
+	// and audit_material.save_before_delivery.
+	SaveAtDelivery     bool
 	SaveBeforeDelivery bool
-	Service     *imgvid.Service
-	MM7Loopback *imgvid.MM7LoopbackClient
-	Registry    imgvid.Registry
+	Service            *imgvid.Service
+	MM7Loopback        *imgvid.MM7LoopbackClient
+	Registry           imgvid.Registry
 	// StateDir keeps the task records and the openings fetched for sampled
 	// tasks. It must survive restarts.
 	StateDir string

@@ -287,10 +287,11 @@ func untilTrue(t *testing.T, ok func() bool) {
 	}
 }
 
-// earlyRecord is an order of the kind that is saved early with the switch off: one
-// staged by the resident worker.
+// earlyRecord is an order of the kind that audit_material.save_at_delivery saves
+// early: one staged by the resident worker.
 func earlyRecord(t *testing.T, h *videoHarness) diffusionTaskRecord {
 	t.Helper()
+	h.worker.cfg.SaveAtDelivery = true
 	h.generateAnyway(t)
 	record, err := h.worker.tasks.get(h.taskID)
 	if err != nil {
@@ -300,7 +301,7 @@ func earlyRecord(t *testing.T, h *videoHarness) diffusionTaskRecord {
 	return record
 }
 
-// With the switch off the order is saved all the same, and noted with its height.
+// The order is saved beside its delivery, and noted with its height.
 func TestEarlySaveKeepsTheMaterial(t *testing.T) {
 	h := newVideoHarness(t, true, true)
 	record := earlyRecord(t, h)

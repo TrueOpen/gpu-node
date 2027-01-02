@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
@@ -60,6 +61,37 @@ func auditDiskCopy(cfg config.Config) (string, *auditmat.DiskSecret) {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// lifecycleCapRead bounds the read of the chain's longest audit at the start.
+const lifecycleCapRead = 15 * time.Second
+
+// checkLifecycleCap refuses to start a node that would drop the material of an
+// order while the chain can still audit it. An order is charged to the Worker that
+// cannot show its material, and the operator has a file to correct here, so this is
+// said before any order is taken and not in a log line. A chain that cannot be read
+// now refuses nothing: no material is dropped at the cap without that read
+// (auditmat.LifecycleCapReader), and the audit material plane looks again on its
+// passes.
+func checkLifecycleCap(ctx context.Context, cfg config.Config, rt *daemon.Runtime) error {
+	if !cfg.AuditMaterial.Enabled || rt == nil {
+		return nil
+	}
+	reader, ok := rt.Dependencies.Keeper.(auditmat.LifecycleCapReader)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, lifecycleCapRead)
+	defer cancel()
+	chain, err := reader.MaxAuditLifecycleBlocks(ctx)
+	if err != nil {
+		slog.Warn("the chain's longest audit could not be read; audit_material.lifecycle_cap_blocks is not checked yet", "error", err)
+		return nil
+	}
+	if own := cfg.AuditMaterial.WithDefaults().LifecycleCapBlocks; own < chain {
+		return fmt.Errorf("audit_material.lifecycle_cap_blocks is %d and the chain audits an order for up to %d blocks (verification.max_audit_lifecycle_blocks): set it to at least %d", own, chain, chain)
+	}
+	return nil
 }
 
 // newAuditMaterialPlane builds the Worker side of the V1 audit material plane
@@ -128,7 +160,7 @@ func newAuditMaterialPlane(cfg config.Config, rt *daemon.Runtime, diffusion *dae
 		return nil, err
 	}
 	if diffusion != nil {
-		slog.Info("audit material of image, video and speech orders", "save_before_delivery", bool(a.SaveBeforeDelivery))
+		slog.Info("audit material of image, video and speech orders", "save_at_delivery", bool(a.SaveAtDelivery), "save_before_delivery", bool(a.SaveBeforeDelivery))
 	}
 	// A key directory near its limit stops new orders through the handraise
 	// capability gate; the material already retained still fits.

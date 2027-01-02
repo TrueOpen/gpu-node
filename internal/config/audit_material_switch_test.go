@@ -23,3 +23,17 @@ func TestSaveBeforeDeliveryIsOnForAPlainTrueAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveAtDeliveryIsASwitchOfItsOwn(t *testing.T) {
+	for text, want := range map[string][2]bool{
+		"{}":                         {false, false},
+		"save_at_delivery: true":     {true, false},
+		"save_at_delivery: \"true\"": {false, false},
+		"save_before_delivery: true": {false, true},
+	} {
+		var c AuditMaterialConfig
+		if err := yaml.Unmarshal([]byte(text), &c); err != nil || [2]bool{bool(c.SaveAtDelivery), bool(c.SaveBeforeDelivery)} != want {
+			t.Errorf("%q: %v, %v, %v; want %v", text, c.SaveAtDelivery, c.SaveBeforeDelivery, err, want)
+		}
+	}
+}

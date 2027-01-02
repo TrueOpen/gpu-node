@@ -55,6 +55,16 @@ func (c auditMaterialChain) Height(ctx context.Context) (uint64, error) {
 	return c.keeper.CommittedHeight(ctx)
 }
 
+// MaxAuditLifecycleBlocks implements auditmat.LifecycleCapReader; a Keeper client
+// without the read states no limit.
+func (c auditMaterialChain) MaxAuditLifecycleBlocks(ctx context.Context) (uint64, error) {
+	reader, ok := c.keeper.(auditmat.LifecycleCapReader)
+	if !ok {
+		return 0, nil
+	}
+	return reader.MaxAuditLifecycleBlocks(ctx)
+}
+
 func (c auditMaterialChain) AuditMaterial(ctx context.Context, taskID [32]byte) (*taskv1.V1AuditMaterialViewV1, error) {
 	view, err := c.keeper.V1AuditMaterial(ctx, taskID[:])
 	if errors.Is(err, chainclient.ErrNotFound) {

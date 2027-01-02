@@ -12,15 +12,17 @@ import (
 	"github.com/TrueOpen/cortex/internal/worker"
 )
 
-// The audit material of an image, video or speech order is written to disk as
-// soon as the file is generated, beside the upload.
+// With audit_material.save_at_delivery the audit material of an image or speech
+// order is written to disk as soon as the file is generated, beside the upload, as
+// that of a video order always is.
 //
 // With audit_material.save_before_delivery the Worker lets the end of the file and
 // the receipt go only once it is there (worker.DiffusionMaterialSaver), and a disk
-// that does not take it stops new orders. Without it this write is early and no
-// more: the delivery neither waits for it nor asks how it went, a failure is only
+// that does not take it stops new orders. With save_at_delivery alone the write is
+// early and no more: the delivery neither waits for it nor asks how it went, a failure is only
 // told, and the material is kept after the draw as it always was. An ivc video
-// order is parked within its generation then, as before.
+// order is parked within its generation then, as before. With neither, an image or
+// speech order is written after its draw.
 
 // slowMaterialSave is how long one save may take before new orders stop.
 // materialSaveRetry spaces the tries after one that failed twice.
@@ -301,7 +303,7 @@ func (d *DiffusionWorker) startMaterialSave(ctx context.Context, record diffusio
 		_, _ = d.saveMaterial(record.TaskID)
 	case d.keepsVideo(record):
 		d.parkVideoAtDelivery(ctx, record)
-	default:
+	case d.cfg.SaveAtDelivery:
 		d.saveEarly(record)
 	}
 }
