@@ -62,6 +62,8 @@ func (d *Dispatcher) warmOnce(ctx context.Context) {
 		d.chain.warm.Store(nil)
 		return
 	}
+	// By time, not by height: these answers age while the chain stalls too.
+	d.cfg.Diffusion.KeepChainAnswers(ctx)
 	height, err := d.cfg.Chain.CommittedHeight(ctx)
 	if err != nil || height <= d.chain.WarmHeight() {
 		return

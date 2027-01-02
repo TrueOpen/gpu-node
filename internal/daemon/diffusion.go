@@ -142,6 +142,11 @@ type DiffusionWorker struct {
 	engineGate  engineIdleGate
 	taskLocksMu sync.Mutex
 	taskLocks   map[string]*taskExecLock
+
+	// envClasses holds, by model id, what the chain says about this operator's
+	// environment class (operatorEnvClassProblem).
+	envClassMu sync.Mutex
+	envClasses map[[32]byte]*heldAnswer[envClassAnswer]
 }
 
 // DiffusionAuditChain is the chain read the opening watcher needs.

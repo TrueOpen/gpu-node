@@ -528,6 +528,14 @@ func TestMM7ServesProfileFailClosedAndOperatorEnvClassOnChain(t *testing.T) {
 	}
 
 	// 4. E-8: VerifyOperatorEnvClassOnChain rejections (undeclared, wrong env_class_id, AllowedForModel=false)!
+	// Every step starts without a held answer; how soon a change shows is in
+	// env_class_held_test.go.
+	forget := func() {
+		dw.envClassMu.Lock()
+		dw.envClasses = nil
+		dw.envClassMu.Unlock()
+	}
+	forget()
 	chain.mu.Lock()
 	chain.allowedForModel = false
 	chain.mu.Unlock()
@@ -538,12 +546,14 @@ func TestMM7ServesProfileFailClosedAndOperatorEnvClassOnChain(t *testing.T) {
 	chain.allowedForModel = true
 	chain.envClassID = strings.Repeat("ee", 32)
 	chain.mu.Unlock()
+	forget()
 	if err := dw.ServesProfile(makeSnap(p1RegHash)); err == nil || !strings.Contains(err.Error(), "env_class_id") {
 		t.Fatalf("expected env_class_id mismatch rejection, got %v", err)
 	}
 	chain.mu.Lock()
 	chain.declared = false
 	chain.mu.Unlock()
+	forget()
 	if err := dw.ServesProfile(makeSnap(p1RegHash)); err == nil || !strings.Contains(err.Error(), "not declared") {
 		t.Fatalf("expected undeclared operator env_class rejection, got %v", err)
 	}
@@ -552,6 +562,7 @@ func TestMM7ServesProfileFailClosedAndOperatorEnvClassOnChain(t *testing.T) {
 	chain.envClassID = envID
 	chain.allowedForModel = true
 	chain.mu.Unlock()
+	forget()
 	if err := dw.ServesProfile(makeSnap(p1RegHash)); err != nil {
 		t.Fatalf("expected ServesProfile to succeed once OperatorEnvClass matches again: %v", err)
 	}
