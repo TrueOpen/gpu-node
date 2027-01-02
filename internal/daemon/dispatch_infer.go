@@ -57,6 +57,9 @@ func (r *TaskRunner) StartDispatchedInfer(ctx context.Context, e DispatchInferEn
 	if r == nil || r.cfg.Store == nil {
 		return fmt.Errorf("task runner store is required")
 	}
+	if early := r.earlyInfers(); early != nil {
+		early.keep(codec.Hash(e.TicketHash)) // a start that fails is settled by its deadline
+	}
 	// A repeated start (a redelivered last chunk after a crash) must not
 	// re-admit the record: that would reset the stage the runner reached
 	// (I5). Another ticket's responsibility for the task is a conflict.
@@ -106,6 +109,9 @@ func (r *TaskRunner) StartDispatchedInfer(ctx context.Context, e DispatchInferEn
 // Callers must not hold the runner lock (the Dispatcher never does). It does
 // not wait for the executor to return (S6 Q8).
 func (r *TaskRunner) StopDispatchedInfer(ctx context.Context, taskHash, ticketHash layout.StoredHash) error {
+	if early := r.earlyInfers(); early != nil {
+		early.drop(codec.Hash(ticketHash), nil, "the order was stopped")
+	}
 	if taskHash.IsZero() {
 		return nil
 	}

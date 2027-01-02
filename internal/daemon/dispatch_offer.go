@@ -272,6 +272,13 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 			return d.reject(ctx, enq, rec, t, ev.nonce, refuse(reasonNoCapacity, classMaterialRoom, "%v", rerr))
 		}
 	}
+	if len(inline) > 0 && !media {
+		// Every check has passed and the slot is held. Nothing the engine
+		// answers leaves the node before the writes below are durable
+		// (early_infer.go).
+		d.beginEarlyInfer(rec, inline)
+		defer d.settleEarlyInfer(ticket)
+	}
 	// The accept may say input_held for input at hand that is stored behind it.
 	heldInline := len(inline) > 0 && ev.attest.on && !d.cfg.StoreInputBeforeAccept
 	if heldInline && !media {

@@ -43,6 +43,11 @@ func loadDispatchedInfer(ctx context.Context, st *store.Store, task store.InferT
 	if hex.EncodeToString(rec.TaskID[:]) != task.TaskID {
 		return dispatchedInfer{}, fmt.Errorf("dispatch record %s is for task %s, not %s", task.DispatchTicketHash, rec.TaskID, task.TaskID)
 	}
+	return dispatchedInferOf(rec)
+}
+
+// dispatchedInferOf reads the facts of an inference off its dispatch record.
+func dispatchedInferOf(rec layout.DispatchRecord) (dispatchedInfer, error) {
 	var ticket taskv1.DispatchTicketV1
 	if err := proto.Unmarshal(rec.Ticket, &ticket); err != nil {
 		return dispatchedInfer{}, fmt.Errorf("stored ticket: %w", err)

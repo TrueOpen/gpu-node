@@ -581,11 +581,13 @@ func (w *Worker) requireInferDependencies() error {
 	return nil
 }
 
-func (w *Worker) runInferenceAndPersistArtifacts(ctx context.Context, event chainclient.AssignmentFinalized) (output, tokenIDs, positionValues []byte, descriptor outputDescriptor, err error) {
+// InferRequest is the generation request for event, whose Input is the order's
+// checked input.
+func (w *Worker) InferRequest(ctx context.Context, event chainclient.AssignmentFinalized) (modelservice.InferRequest, error) {
 	profileVersion := fmt.Sprintf("%d", event.ProfileVersion)
 	generation, generationDigest, err := w.taskGeneration(ctx, event)
 	if err != nil {
-		return nil, nil, nil, outputDescriptor{}, err
+		return modelservice.InferRequest{}, err
 	}
 	requestDigest := codec.HashWithDomain(
 		"TRUEOPEN_INFER_REQUEST_V1", []byte(event.TaskID), []byte(event.ModelID), []byte(profileVersion), event.Input,
@@ -593,7 +595,24 @@ func (w *Worker) runInferenceAndPersistArtifacts(ctx context.Context, event chai
 	if generation != nil {
 		requestDigest = codec.HashWithDomain("CORTEX_INFER_REQUEST_V2", requestDigest[:], generationDigest)
 	}
-	jobID := "worker-infer-" + event.TaskID
+	return modelservice.InferRequest{
+		RequestID: "infer-" + event.TaskID, ModelServiceID: w.cfg.ModelServiceID, JobID: "worker-infer-" + event.TaskID,
+		TaskID: event.TaskID, ModelID: event.ModelID, ProfileVersion: profileVersion,
+		RequestDigest: requestDigest[:], Capability: event.Capability, Input: append([]byte(nil), event.Input...),
+		Generation: generation, GenerationParamsDigest: generationDigest,
+		RequireAnchorCommit: builderclient.ProfileRequiresAnchorOpening(w.cfg.ProfileEvidenceRequirements),
+		ChainID:             w.cfg.ChainID,
+	}, nil
+}
+
+func (w *Worker) runInferenceAndPersistArtifacts(ctx context.Context, event chainclient.AssignmentFinalized) (output, tokenIDs, positionValues []byte, descriptor outputDescriptor, err error) {
+	request, err := w.InferRequest(ctx, event)
+	if err != nil {
+		return nil, nil, nil, outputDescriptor{}, err
+	}
+	profileVersion, jobID := request.ProfileVersion, request.JobID
+	generation, generationDigest := request.Generation, request.GenerationParamsDigest
+	requestDigest := codec.Hash(request.RequestDigest)
 	if err := w.persistModelServiceJob(ctx, jobID, event.TaskID, "running", "infer"); err != nil {
 		return nil, nil, nil, outputDescriptor{}, err
 	}
@@ -626,14 +645,7 @@ func (w *Worker) runInferenceAndPersistArtifacts(ctx context.Context, event chai
 		// at the last instant before the generation request leaves this node, so
 		// neither of them charges the engine for work this node did first.
 		recorder.inferStartedAt = time.Now()
-		resp, err = w.cfg.Model.Infer(modelservice.WithInferStreamObserver(ctx, recorder), modelservice.InferRequest{
-			RequestID: "infer-" + event.TaskID, ModelServiceID: w.cfg.ModelServiceID, JobID: jobID,
-			TaskID: event.TaskID, ModelID: event.ModelID, ProfileVersion: profileVersion,
-			RequestDigest: requestDigest[:], Capability: event.Capability, Input: append([]byte(nil), event.Input...),
-			Generation: generation, GenerationParamsDigest: generationDigest,
-			RequireAnchorCommit: builderclient.ProfileRequiresAnchorOpening(w.cfg.ProfileEvidenceRequirements),
-			ChainID:             w.cfg.ChainID,
-		})
+		resp, err = w.cfg.Model.Infer(modelservice.WithInferStreamObserver(ctx, recorder), request)
 		// The started marker was written beside the request. The engine has
 		// answered, so nothing is gained by leaving that write in flight: from
 		// here on this goroutine uses the persistence again, and it does so

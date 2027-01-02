@@ -203,6 +203,7 @@ func (d *Dispatcher) storeInputAsync(rec layout.DispatchRecord, input []byte) {
 	d.inputCommitWG.Add(1)
 	go func() {
 		defer d.inputCommitWG.Done()
+		defer d.settleEarlyInfer(rec.TicketHash)
 		ctx, cancel := context.WithTimeout(context.Background(), inlineInputCommitTimeout)
 		defer cancel()
 		defer d.syncInputCommit(rec.TicketHash)

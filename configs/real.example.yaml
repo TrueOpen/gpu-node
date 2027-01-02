@@ -285,6 +285,10 @@ dispatch:
   # 65536 (64 KiB) is the recommended value, 524288 the protocol ceiling. The
   # input is checked before the accept either way.
   # inline_media_input_max_bytes: 65536
+  # Ask the engine for an inline text order as soon as it has passed every
+  # check and holds its slot, beside the accept and input writes; nothing of
+  # the answer leaves the node until all of that is done. Off by default.
+  # early_text_inference: false
   # How many blocks the issue_height of a dispatch ticket may be from this
   # node's own height. 0 means the default, 50.
   # issue_height_tolerance_blocks: 50

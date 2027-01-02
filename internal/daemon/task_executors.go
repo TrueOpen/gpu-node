@@ -53,6 +53,9 @@ type productionInferExecutor struct {
 	now       func() time.Time
 	limitsTTL time.Duration
 
+	// early holds the requests made ahead of their Worker; nil when that is off.
+	early *earlyInfers
+
 	profileMu     sync.RWMutex
 	profileLoadMu sync.Mutex
 	profiles      map[lockedProfileCacheKey]chainclient.CurrentModelProfileSnapshot
@@ -240,19 +243,12 @@ func (e *productionInferExecutor) RunInfer(ctx context.Context, taskHash codec.H
 				}
 			}
 		}
-		requirements = make([]builderclient.InferEvidenceRequirement, len(profile.Profile.VerificationProfile.EvidenceSchema.RequiredInferEvidence))
-		for index, requirement := range profile.Profile.VerificationProfile.EvidenceSchema.RequiredInferEvidence {
-			requirements[index] = builderclient.InferEvidenceRequirement{
-				EvidenceKind:            nodewire.EvidenceKind(requirement.EvidenceKind),
-				CommitmentSchemaVersion: requirement.CommitmentSchemaVersion,
-				MaxEncodedSizeBytes:     requirement.MaxEncodedSizeBytes.Uint64(),
-			}
-		}
+		requirements = inferEvidenceRequirements(profile)
 	}
 	persistence := &evidenceWorkerPersistence{taskHash: taskHash, task: &task, evidence: e.cfg.Evidence, store: e.cfg.Store, persist: e.persist,
 		evidenceKey: codec.Hash(layout.DispatchEvidenceScope(layout.StoredHash(taskHash), layout.StoredHash(task.DispatchTicketHash)))}
 	signerAddress, signerPubkey := resolveSigningIdentity(e.cfg, e.cfg.LocalWorkerAddress)
-	wcfg := worker.Config{WorkerAddress: e.cfg.LocalWorkerAddress, ModelServiceID: e.cfg.ModelServiceID, Model: e.cfg.Model, Builder: e.cfg.Builder, TaskData: e.cfg.TaskData, TaskDataAuth: e.cfg.TaskDataAuth, Tx: e.cfg.Tx, Persistence: persistence, InferDeadlineDeltaHeights: e.cfg.InferDeadlineDeltaHeights, ChainID: e.cfg.ChainID, SignerAddress: signerAddress, SignerKeyRef: e.cfg.SignerKeyRef, SignerPubkey: signerPubkey, Signer: e.cfg.Signer, FakeOutput: e.cfg.FakeOutput, PackageStore: e.cfg.OutputPackages, ReceivingBuilder: e.cfg.ReceivingBuilder, TaskFacts: e.cfg.TaskFacts, EvidenceSchemaHash: evidenceSchemaHash, ProfileEvidenceRequirements: requirements, RequiredTopK: requiredTopK, CrashHook: e.cfg.CrashHook, Trace: e.cfg.Trace, DispatchTicketHash: task.DispatchTicketHash}
+	wcfg := worker.Config{WorkerAddress: e.cfg.LocalWorkerAddress, ModelServiceID: e.cfg.ModelServiceID, Model: e.workerModel(task.DispatchTicketHash), Builder: e.cfg.Builder, TaskData: e.cfg.TaskData, TaskDataAuth: e.cfg.TaskDataAuth, Tx: e.cfg.Tx, Persistence: persistence, InferDeadlineDeltaHeights: e.cfg.InferDeadlineDeltaHeights, ChainID: e.cfg.ChainID, SignerAddress: signerAddress, SignerKeyRef: e.cfg.SignerKeyRef, SignerPubkey: signerPubkey, Signer: e.cfg.Signer, FakeOutput: e.cfg.FakeOutput, PackageStore: e.cfg.OutputPackages, ReceivingBuilder: e.cfg.ReceivingBuilder, TaskFacts: e.cfg.TaskFacts, EvidenceSchemaHash: evidenceSchemaHash, ProfileEvidenceRequirements: requirements, RequiredTopK: requiredTopK, CrashHook: e.cfg.CrashHook, Trace: e.cfg.Trace, DispatchTicketHash: task.DispatchTicketHash}
 	// Phase 1: every pre-record fact comes from the accepted ticket and its
 	// signed order (S4 Q12); the record is checked against the chain once, by
 	// the Dispatcher. Delivery waits on the ticket's record (S5).
@@ -390,9 +386,8 @@ func (e *productionInferExecutor) RunInfer(ctx context.Context, taskHash codec.H
 	return task, false, nil
 }
 
-// workerEvidenceLimits reads the locked Profile's two Worker evidence
-// requirements, refusing any other shape.
-func workerEvidenceLimits(profile chainclient.CurrentModelProfileSnapshot) (map[nodewire.EvidenceKind]uint64, error) {
+// inferEvidenceRequirements is the Worker evidence the locked Profile asks for.
+func inferEvidenceRequirements(profile chainclient.CurrentModelProfileSnapshot) []builderclient.InferEvidenceRequirement {
 	raw := profile.Profile.VerificationProfile.EvidenceSchema.RequiredInferEvidence
 	requirements := make([]builderclient.InferEvidenceRequirement, len(raw))
 	for i, requirement := range raw {
@@ -401,6 +396,13 @@ func workerEvidenceLimits(profile chainclient.CurrentModelProfileSnapshot) (map[
 			MaxEncodedSizeBytes: requirement.MaxEncodedSizeBytes.Uint64(),
 		}
 	}
+	return requirements
+}
+
+// workerEvidenceLimits reads the locked Profile's two Worker evidence
+// requirements, refusing any other shape.
+func workerEvidenceLimits(profile chainclient.CurrentModelProfileSnapshot) (map[nodewire.EvidenceKind]uint64, error) {
+	requirements := inferEvidenceRequirements(profile)
 	if err := builderclient.ValidateWorkerEvidenceRequirementsV3(requirements); err != nil {
 		return nil, err
 	}
