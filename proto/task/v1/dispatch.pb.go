@@ -628,7 +628,9 @@ const (
 	// is paused for the reference backlog; retry after the resume event.
 	DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_BACKLOG_PAUSED DispatchRejectCodeV1 = 41
 	// No active reference Verifier covers the (model, environment class), or
-	// none ever did.
+	// none ever did. With verification.force_reference_majority off: fewer than
+	// verification.min_independent_verifiers_pure entities are eligible
+	// independent Verifiers of it, or never were as many.
 	DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_UNCOVERED DispatchRejectCodeV1 = 42
 	// The winner is locked to the Verifier role.
 	DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_ROLE_LOCKED DispatchRejectCodeV1 = 43
@@ -651,6 +653,13 @@ const (
 	// or a review of it. No fault of anybody: the ticket carries no compensation, and the
 	// order can be dispatched again.
 	DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT DispatchRejectCodeV1 = 49
+	// With verification.force_reference_majority off: the (model, environment class)
+	// has enough Verifier entities, but fewer than
+	// verification.min_independent_verifiers_pure of them are apart from the winner,
+	// with which the others share an address. Only this Worker is refused: the pair is
+	// not paused, and the order can be dispatched to another Worker
+	// (Query/V1VerifierCover).
+	DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED DispatchRejectCodeV1 = 50
 )
 
 // Enum value maps for DispatchRejectCodeV1.
@@ -704,6 +713,7 @@ var (
 		47: "DISPATCH_REJECT_CODE_V1_GATEWAY_STOPPED",
 		48: "DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT",
 		49: "DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT",
+		50: "DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED",
 	}
 	DispatchRejectCodeV1_value = map[string]int32{
 		"DISPATCH_REJECT_CODE_V1_UNSPECIFIED":                         0,
@@ -754,6 +764,7 @@ var (
 		"DISPATCH_REJECT_CODE_V1_GATEWAY_STOPPED":                     47,
 		"DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT":            48,
 		"DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT":                 49,
+		"DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED":             50,
 	}
 )
 
@@ -2796,7 +2807,7 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"/DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED\x10\x04\x12?\n" +
 	";DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL\x10\x05\x12/\n" +
 	"+DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED\x10\x06\x125\n" +
-	"1DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT\x10\a*\xe7\x13\n" +
+	"1DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT\x10\a*\x9c\x14\n" +
 	"\x14DispatchRejectCodeV1\x12'\n" +
 	"#DISPATCH_REJECT_CODE_V1_UNSPECIFIED\x10\x00\x12-\n" +
 	")DISPATCH_REJECT_CODE_V1_BUILDER_NOT_BOUND\x10\x01\x123\n" +
@@ -2846,7 +2857,8 @@ const file_task_v1_dispatch_proto_rawDesc = "" +
 	"2DISPATCH_REJECT_CODE_V1_MODEL_V1_AUDIT_UNSUPPORTED\x10.\x12+\n" +
 	"'DISPATCH_REJECT_CODE_V1_GATEWAY_STOPPED\x10/\x124\n" +
 	"0DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT\x100\x12/\n" +
-	"+DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT\x101\"\x04\b%\x10%*4DISPATCH_REJECT_CODE_V1_SERVICE_KEY_ROTATION_PENDINGB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
+	"+DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT\x101\x123\n" +
+	"/DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED\x102\"\x04\b%\x10%*4DISPATCH_REJECT_CODE_V1_SERVICE_KEY_ROTATION_PENDINGB'Z%github.com/TrueOpen/node/x/task/typesb\x06proto3"
 
 var (
 	file_task_v1_dispatch_proto_rawDescOnce sync.Once

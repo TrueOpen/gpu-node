@@ -778,6 +778,291 @@ func (x *QueryV1DispatchPausesResponse) GetTruncated() bool {
 	return false
 }
 
+// QueryV1PanelDrawRoundRequest names a (model, environment class).
+type QueryV1PanelDrawRoundRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       []byte                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	EnvClassId    string                 `protobuf:"bytes,2,opt,name=env_class_id,json=envClassId,proto3" json:"env_class_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryV1PanelDrawRoundRequest) Reset() {
+	*x = QueryV1PanelDrawRoundRequest{}
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryV1PanelDrawRoundRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryV1PanelDrawRoundRequest) ProtoMessage() {}
+
+func (x *QueryV1PanelDrawRoundRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryV1PanelDrawRoundRequest.ProtoReflect.Descriptor instead.
+func (*QueryV1PanelDrawRoundRequest) Descriptor() ([]byte, []int) {
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *QueryV1PanelDrawRoundRequest) GetModelId() []byte {
+	if x != nil {
+		return x.ModelId
+	}
+	return nil
+}
+
+func (x *QueryV1PanelDrawRoundRequest) GetEnvClassId() string {
+	if x != nil {
+		return x.EnvClassId
+	}
+	return ""
+}
+
+// QueryV1PanelDrawRoundResponse returns the open draw round of the pair.
+type QueryV1PanelDrawRoundResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when the pair has no open round; round is then empty.
+	Found bool                   `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	Round *V1PanelDrawRoundState `protobuf:"bytes,2,opt,name=round,proto3" json:"round,omitempty"`
+	// Height of the state the answer was read at.
+	Height        uint64 `protobuf:"varint,3,opt,name=height,proto3" json:"height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryV1PanelDrawRoundResponse) Reset() {
+	*x = QueryV1PanelDrawRoundResponse{}
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryV1PanelDrawRoundResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryV1PanelDrawRoundResponse) ProtoMessage() {}
+
+func (x *QueryV1PanelDrawRoundResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryV1PanelDrawRoundResponse.ProtoReflect.Descriptor instead.
+func (*QueryV1PanelDrawRoundResponse) Descriptor() ([]byte, []int) {
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *QueryV1PanelDrawRoundResponse) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *QueryV1PanelDrawRoundResponse) GetRound() *V1PanelDrawRoundState {
+	if x != nil {
+		return x.Round
+	}
+	return nil
+}
+
+func (x *QueryV1PanelDrawRoundResponse) GetHeight() uint64 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+// QueryV1VerifierCoverRequest names a model and a Worker. The environment
+// class is the one the Worker declared.
+type QueryV1VerifierCoverRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       []byte                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	WorkerAddress string                 `protobuf:"bytes,2,opt,name=worker_address,json=workerAddress,proto3" json:"worker_address,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryV1VerifierCoverRequest) Reset() {
+	*x = QueryV1VerifierCoverRequest{}
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryV1VerifierCoverRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryV1VerifierCoverRequest) ProtoMessage() {}
+
+func (x *QueryV1VerifierCoverRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryV1VerifierCoverRequest.ProtoReflect.Descriptor instead.
+func (*QueryV1VerifierCoverRequest) Descriptor() ([]byte, []int) {
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *QueryV1VerifierCoverRequest) GetModelId() []byte {
+	if x != nil {
+		return x.ModelId
+	}
+	return nil
+}
+
+func (x *QueryV1VerifierCoverRequest) GetWorkerAddress() string {
+	if x != nil {
+		return x.WorkerAddress
+	}
+	return ""
+}
+
+// QueryV1VerifierCoverResponse is what the admission of a dispatch record to
+// the Worker would find. The entities are those of the latest pool snapshot
+// of the pair, taken at most every 64 blocks while orders are admitted; none
+// is taken for the query, so a pair without an order so far has none.
+type QueryV1VerifierCoverResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The environment class the Worker declared; empty if none.
+	EnvClassId string `protobuf:"bytes,1,opt,name=env_class_id,json=envClassId,proto3" json:"env_class_id,omitempty"`
+	// verification.force_reference_majority. The counts decide nothing while
+	// it is on.
+	ForceReferenceMajority bool `protobuf:"varint,2,opt,name=force_reference_majority,json=forceReferenceMajority,proto3" json:"force_reference_majority,omitempty"`
+	// verification.min_independent_verifiers_pure.
+	RequiredEntities uint32 `protobuf:"varint,3,opt,name=required_entities,json=requiredEntities,proto3" json:"required_entities,omitempty"`
+	// Independent Verifier entities of the snapshot.
+	Entities uint32 `protobuf:"varint,4,opt,name=entities,proto3" json:"entities,omitempty"`
+	// Those that share no address with the Worker, directly or through others.
+	EntitiesApartFromWorker uint32 `protobuf:"varint,5,opt,name=entities_apart_from_worker,json=entitiesApartFromWorker,proto3" json:"entities_apart_from_worker,omitempty"`
+	// A record to this Worker would be refused with WORKER_VERIFIERS_LINKED:
+	// entities >= required_entities > entities_apart_from_worker, with
+	// force_reference_majority off.
+	WorkerRefused bool `protobuf:"varint,6,opt,name=worker_refused,json=workerRefused,proto3" json:"worker_refused,omitempty"`
+	// Height of the snapshot; 0 if the pair has none.
+	SnapshotHeight uint64 `protobuf:"varint,7,opt,name=snapshot_height,json=snapshotHeight,proto3" json:"snapshot_height,omitempty"`
+	// Height of the state the answer was read at.
+	Height        uint64 `protobuf:"varint,8,opt,name=height,proto3" json:"height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryV1VerifierCoverResponse) Reset() {
+	*x = QueryV1VerifierCoverResponse{}
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryV1VerifierCoverResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryV1VerifierCoverResponse) ProtoMessage() {}
+
+func (x *QueryV1VerifierCoverResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryV1VerifierCoverResponse.ProtoReflect.Descriptor instead.
+func (*QueryV1VerifierCoverResponse) Descriptor() ([]byte, []int) {
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *QueryV1VerifierCoverResponse) GetEnvClassId() string {
+	if x != nil {
+		return x.EnvClassId
+	}
+	return ""
+}
+
+func (x *QueryV1VerifierCoverResponse) GetForceReferenceMajority() bool {
+	if x != nil {
+		return x.ForceReferenceMajority
+	}
+	return false
+}
+
+func (x *QueryV1VerifierCoverResponse) GetRequiredEntities() uint32 {
+	if x != nil {
+		return x.RequiredEntities
+	}
+	return 0
+}
+
+func (x *QueryV1VerifierCoverResponse) GetEntities() uint32 {
+	if x != nil {
+		return x.Entities
+	}
+	return 0
+}
+
+func (x *QueryV1VerifierCoverResponse) GetEntitiesApartFromWorker() uint32 {
+	if x != nil {
+		return x.EntitiesApartFromWorker
+	}
+	return 0
+}
+
+func (x *QueryV1VerifierCoverResponse) GetWorkerRefused() bool {
+	if x != nil {
+		return x.WorkerRefused
+	}
+	return false
+}
+
+func (x *QueryV1VerifierCoverResponse) GetSnapshotHeight() uint64 {
+	if x != nil {
+		return x.SnapshotHeight
+	}
+	return 0
+}
+
+func (x *QueryV1VerifierCoverResponse) GetHeight() uint64 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
 // QueryV1VerifierTasksRequest names a Verifier (CHAINFIX1, package C G2).
 type QueryV1VerifierTasksRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -791,7 +1076,7 @@ type QueryV1VerifierTasksRequest struct {
 
 func (x *QueryV1VerifierTasksRequest) Reset() {
 	*x = QueryV1VerifierTasksRequest{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[12]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -803,7 +1088,7 @@ func (x *QueryV1VerifierTasksRequest) String() string {
 func (*QueryV1VerifierTasksRequest) ProtoMessage() {}
 
 func (x *QueryV1VerifierTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[12]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -816,7 +1101,7 @@ func (x *QueryV1VerifierTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1VerifierTasksRequest.ProtoReflect.Descriptor instead.
 func (*QueryV1VerifierTasksRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{12}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *QueryV1VerifierTasksRequest) GetVerifier() string {
@@ -853,7 +1138,7 @@ type V1VerifierTaskEntryV1 struct {
 
 func (x *V1VerifierTaskEntryV1) Reset() {
 	*x = V1VerifierTaskEntryV1{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[13]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -865,7 +1150,7 @@ func (x *V1VerifierTaskEntryV1) String() string {
 func (*V1VerifierTaskEntryV1) ProtoMessage() {}
 
 func (x *V1VerifierTaskEntryV1) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[13]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -878,7 +1163,7 @@ func (x *V1VerifierTaskEntryV1) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use V1VerifierTaskEntryV1.ProtoReflect.Descriptor instead.
 func (*V1VerifierTaskEntryV1) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{13}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *V1VerifierTaskEntryV1) GetTaskId() []byte {
@@ -929,7 +1214,7 @@ type QueryV1VerifierTasksResponse struct {
 
 func (x *QueryV1VerifierTasksResponse) Reset() {
 	*x = QueryV1VerifierTasksResponse{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[14]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -941,7 +1226,7 @@ func (x *QueryV1VerifierTasksResponse) String() string {
 func (*QueryV1VerifierTasksResponse) ProtoMessage() {}
 
 func (x *QueryV1VerifierTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[14]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -954,7 +1239,7 @@ func (x *QueryV1VerifierTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1VerifierTasksResponse.ProtoReflect.Descriptor instead.
 func (*QueryV1VerifierTasksResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{14}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *QueryV1VerifierTasksResponse) GetTasks() []*V1VerifierTaskEntryV1 {
@@ -996,7 +1281,7 @@ type QueryV1PanelVoteRequest struct {
 
 func (x *QueryV1PanelVoteRequest) Reset() {
 	*x = QueryV1PanelVoteRequest{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[15]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1008,7 +1293,7 @@ func (x *QueryV1PanelVoteRequest) String() string {
 func (*QueryV1PanelVoteRequest) ProtoMessage() {}
 
 func (x *QueryV1PanelVoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[15]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1021,7 +1306,7 @@ func (x *QueryV1PanelVoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1PanelVoteRequest.ProtoReflect.Descriptor instead.
 func (*QueryV1PanelVoteRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{15}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *QueryV1PanelVoteRequest) GetTaskId() []byte {
@@ -1051,7 +1336,7 @@ type QueryV1PanelVoteResponse struct {
 
 func (x *QueryV1PanelVoteResponse) Reset() {
 	*x = QueryV1PanelVoteResponse{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[16]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1063,7 +1348,7 @@ func (x *QueryV1PanelVoteResponse) String() string {
 func (*QueryV1PanelVoteResponse) ProtoMessage() {}
 
 func (x *QueryV1PanelVoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[16]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1076,7 +1361,7 @@ func (x *QueryV1PanelVoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1PanelVoteResponse.ProtoReflect.Descriptor instead.
 func (*QueryV1PanelVoteResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{16}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *QueryV1PanelVoteResponse) GetFound() bool {
@@ -1104,7 +1389,7 @@ type QueryV1TaskBillingInputsRequest struct {
 
 func (x *QueryV1TaskBillingInputsRequest) Reset() {
 	*x = QueryV1TaskBillingInputsRequest{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[17]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1116,7 +1401,7 @@ func (x *QueryV1TaskBillingInputsRequest) String() string {
 func (*QueryV1TaskBillingInputsRequest) ProtoMessage() {}
 
 func (x *QueryV1TaskBillingInputsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[17]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1129,7 +1414,7 @@ func (x *QueryV1TaskBillingInputsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1TaskBillingInputsRequest.ProtoReflect.Descriptor instead.
 func (*QueryV1TaskBillingInputsRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{17}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *QueryV1TaskBillingInputsRequest) GetTaskId() []byte {
@@ -1159,7 +1444,7 @@ type QueryV1TaskBillingInputsResponse struct {
 
 func (x *QueryV1TaskBillingInputsResponse) Reset() {
 	*x = QueryV1TaskBillingInputsResponse{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[18]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1171,7 +1456,7 @@ func (x *QueryV1TaskBillingInputsResponse) String() string {
 func (*QueryV1TaskBillingInputsResponse) ProtoMessage() {}
 
 func (x *QueryV1TaskBillingInputsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[18]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1184,7 +1469,7 @@ func (x *QueryV1TaskBillingInputsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1TaskBillingInputsResponse.ProtoReflect.Descriptor instead.
 func (*QueryV1TaskBillingInputsResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{18}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *QueryV1TaskBillingInputsResponse) GetInputTokenCountKnown() bool {
@@ -1224,7 +1509,7 @@ type QueryV1OutageClockRequest struct {
 
 func (x *QueryV1OutageClockRequest) Reset() {
 	*x = QueryV1OutageClockRequest{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[19]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1236,7 +1521,7 @@ func (x *QueryV1OutageClockRequest) String() string {
 func (*QueryV1OutageClockRequest) ProtoMessage() {}
 
 func (x *QueryV1OutageClockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[19]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1249,7 +1534,7 @@ func (x *QueryV1OutageClockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1OutageClockRequest.ProtoReflect.Descriptor instead.
 func (*QueryV1OutageClockRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{19}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{23}
 }
 
 // QueryV1OutageClockResponse returns the global outage clock, so that a Task
@@ -1273,7 +1558,7 @@ type QueryV1OutageClockResponse struct {
 
 func (x *QueryV1OutageClockResponse) Reset() {
 	*x = QueryV1OutageClockResponse{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[20]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1285,7 +1570,7 @@ func (x *QueryV1OutageClockResponse) String() string {
 func (*QueryV1OutageClockResponse) ProtoMessage() {}
 
 func (x *QueryV1OutageClockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[20]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1298,7 +1583,7 @@ func (x *QueryV1OutageClockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryV1OutageClockResponse.ProtoReflect.Descriptor instead.
 func (*QueryV1OutageClockResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{20}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *QueryV1OutageClockResponse) GetKnown() bool {
@@ -1346,7 +1631,7 @@ type QueryGatewayStandingRequest struct {
 
 func (x *QueryGatewayStandingRequest) Reset() {
 	*x = QueryGatewayStandingRequest{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[21]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1358,7 +1643,7 @@ func (x *QueryGatewayStandingRequest) String() string {
 func (*QueryGatewayStandingRequest) ProtoMessage() {}
 
 func (x *QueryGatewayStandingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[21]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1371,7 +1656,7 @@ func (x *QueryGatewayStandingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryGatewayStandingRequest.ProtoReflect.Descriptor instead.
 func (*QueryGatewayStandingRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{21}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *QueryGatewayStandingRequest) GetBuilderAddress() string {
@@ -1391,7 +1676,7 @@ type QueryGatewayStandingResponse struct {
 
 func (x *QueryGatewayStandingResponse) Reset() {
 	*x = QueryGatewayStandingResponse{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[22]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1403,7 +1688,7 @@ func (x *QueryGatewayStandingResponse) String() string {
 func (*QueryGatewayStandingResponse) ProtoMessage() {}
 
 func (x *QueryGatewayStandingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[22]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1416,7 +1701,7 @@ func (x *QueryGatewayStandingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryGatewayStandingResponse.ProtoReflect.Descriptor instead.
 func (*QueryGatewayStandingResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{22}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *QueryGatewayStandingResponse) GetStanding() *GatewayStandingState {
@@ -1436,7 +1721,7 @@ type QueryGatewayReceiptCountsRequest struct {
 
 func (x *QueryGatewayReceiptCountsRequest) Reset() {
 	*x = QueryGatewayReceiptCountsRequest{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[23]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1448,7 +1733,7 @@ func (x *QueryGatewayReceiptCountsRequest) String() string {
 func (*QueryGatewayReceiptCountsRequest) ProtoMessage() {}
 
 func (x *QueryGatewayReceiptCountsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[23]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1461,7 +1746,7 @@ func (x *QueryGatewayReceiptCountsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryGatewayReceiptCountsRequest.ProtoReflect.Descriptor instead.
 func (*QueryGatewayReceiptCountsRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{23}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *QueryGatewayReceiptCountsRequest) GetBuilderAddress() string {
@@ -1481,7 +1766,7 @@ type QueryGatewayReceiptCountsResponse struct {
 
 func (x *QueryGatewayReceiptCountsResponse) Reset() {
 	*x = QueryGatewayReceiptCountsResponse{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[24]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1493,7 +1778,7 @@ func (x *QueryGatewayReceiptCountsResponse) String() string {
 func (*QueryGatewayReceiptCountsResponse) ProtoMessage() {}
 
 func (x *QueryGatewayReceiptCountsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[24]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1506,7 +1791,7 @@ func (x *QueryGatewayReceiptCountsResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use QueryGatewayReceiptCountsResponse.ProtoReflect.Descriptor instead.
 func (*QueryGatewayReceiptCountsResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{24}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *QueryGatewayReceiptCountsResponse) GetCounts() []*GatewayReceiptCountState {
@@ -1526,7 +1811,7 @@ type QueryWorkerRefusedReceiptsRequest struct {
 
 func (x *QueryWorkerRefusedReceiptsRequest) Reset() {
 	*x = QueryWorkerRefusedReceiptsRequest{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[25]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1538,7 +1823,7 @@ func (x *QueryWorkerRefusedReceiptsRequest) String() string {
 func (*QueryWorkerRefusedReceiptsRequest) ProtoMessage() {}
 
 func (x *QueryWorkerRefusedReceiptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[25]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1551,7 +1836,7 @@ func (x *QueryWorkerRefusedReceiptsRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use QueryWorkerRefusedReceiptsRequest.ProtoReflect.Descriptor instead.
 func (*QueryWorkerRefusedReceiptsRequest) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{25}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *QueryWorkerRefusedReceiptsRequest) GetWorker() string {
@@ -1571,7 +1856,7 @@ type QueryWorkerRefusedReceiptsResponse struct {
 
 func (x *QueryWorkerRefusedReceiptsResponse) Reset() {
 	*x = QueryWorkerRefusedReceiptsResponse{}
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[26]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1583,7 +1868,7 @@ func (x *QueryWorkerRefusedReceiptsResponse) String() string {
 func (*QueryWorkerRefusedReceiptsResponse) ProtoMessage() {}
 
 func (x *QueryWorkerRefusedReceiptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_v1_query_v1_material_proto_msgTypes[26]
+	mi := &file_task_v1_query_v1_material_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1596,7 +1881,7 @@ func (x *QueryWorkerRefusedReceiptsResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use QueryWorkerRefusedReceiptsResponse.ProtoReflect.Descriptor instead.
 func (*QueryWorkerRefusedReceiptsResponse) Descriptor() ([]byte, []int) {
-	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{26}
+	return file_task_v1_query_v1_material_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *QueryWorkerRefusedReceiptsResponse) GetCounts() []*WorkerRefusedReceiptCountState {
@@ -1661,7 +1946,28 @@ const file_task_v1_query_v1_material_proto_rawDesc = "" +
 	"\x1dQueryV1DispatchPausesResponse\x12=\n" +
 	"\x06pauses\x18\x01 \x03(\v2\x1f.task.v1.V1DispatchPauseEntryV1B\x04\xc8\xde\x1f\x00R\x06pauses\x12\x16\n" +
 	"\x06height\x18\x02 \x01(\x04R\x06height\x12\x1c\n" +
-	"\ttruncated\x18\x03 \x01(\bR\ttruncated\"\x8b\x01\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\"a\n" +
+	"\x1cQueryV1PanelDrawRoundRequest\x12\x1f\n" +
+	"\bmodel_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12 \n" +
+	"\fenv_class_id\x18\x02 \x01(\tR\n" +
+	"envClassId\"\x89\x01\n" +
+	"\x1dQueryV1PanelDrawRoundResponse\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12:\n" +
+	"\x05round\x18\x02 \x01(\v2\x1e.task.v1.V1PanelDrawRoundStateB\x04\xc8\xde\x1f\x00R\x05round\x12\x16\n" +
+	"\x06height\x18\x03 \x01(\x04R\x06height\"\x7f\n" +
+	"\x1bQueryV1VerifierCoverRequest\x12\x1f\n" +
+	"\bmodel_id\x18\x01 \x01(\fB\x04\xc8\xf3\x18\x02R\amodelId\x12?\n" +
+	"\x0eworker_address\x18\x02 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\rworkerAddress\"\xe8\x02\n" +
+	"\x1cQueryV1VerifierCoverResponse\x12 \n" +
+	"\fenv_class_id\x18\x01 \x01(\tR\n" +
+	"envClassId\x128\n" +
+	"\x18force_reference_majority\x18\x02 \x01(\bR\x16forceReferenceMajority\x12+\n" +
+	"\x11required_entities\x18\x03 \x01(\rR\x10requiredEntities\x12\x1a\n" +
+	"\bentities\x18\x04 \x01(\rR\bentities\x12;\n" +
+	"\x1aentities_apart_from_worker\x18\x05 \x01(\rR\x17entitiesApartFromWorker\x12%\n" +
+	"\x0eworker_refused\x18\x06 \x01(\bR\rworkerRefused\x12'\n" +
+	"\x0fsnapshot_height\x18\a \x01(\x04R\x0esnapshotHeight\x12\x16\n" +
+	"\x06height\x18\b \x01(\x04R\x06height\"\x8b\x01\n" +
 	"\x1bQueryV1VerifierTasksRequest\x124\n" +
 	"\bverifier\x18\x01 \x01(\tB\x18Ҵ-\x14cosmos.AddressStringR\bverifier\x126\n" +
 	"\x14reference_scan_after\x18\x02 \x01(\fB\x04\xc8\xf3\x18\x02R\x12referenceScanAfter\"\x9a\x01\n" +
@@ -1721,7 +2027,7 @@ func file_task_v1_query_v1_material_proto_rawDescGZIP() []byte {
 	return file_task_v1_query_v1_material_proto_rawDescData
 }
 
-var file_task_v1_query_v1_material_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_task_v1_query_v1_material_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_task_v1_query_v1_material_proto_goTypes = []any{
 	(*QueryV1AuditMaterialRequest)(nil),        // 0: task.v1.QueryV1AuditMaterialRequest
 	(*V1AuditMaterialViewV1)(nil),              // 1: task.v1.V1AuditMaterialViewV1
@@ -1735,57 +2041,63 @@ var file_task_v1_query_v1_material_proto_goTypes = []any{
 	(*QueryV1DispatchPausesRequest)(nil),       // 9: task.v1.QueryV1DispatchPausesRequest
 	(*V1DispatchPauseEntryV1)(nil),             // 10: task.v1.V1DispatchPauseEntryV1
 	(*QueryV1DispatchPausesResponse)(nil),      // 11: task.v1.QueryV1DispatchPausesResponse
-	(*QueryV1VerifierTasksRequest)(nil),        // 12: task.v1.QueryV1VerifierTasksRequest
-	(*V1VerifierTaskEntryV1)(nil),              // 13: task.v1.V1VerifierTaskEntryV1
-	(*QueryV1VerifierTasksResponse)(nil),       // 14: task.v1.QueryV1VerifierTasksResponse
-	(*QueryV1PanelVoteRequest)(nil),            // 15: task.v1.QueryV1PanelVoteRequest
-	(*QueryV1PanelVoteResponse)(nil),           // 16: task.v1.QueryV1PanelVoteResponse
-	(*QueryV1TaskBillingInputsRequest)(nil),    // 17: task.v1.QueryV1TaskBillingInputsRequest
-	(*QueryV1TaskBillingInputsResponse)(nil),   // 18: task.v1.QueryV1TaskBillingInputsResponse
-	(*QueryV1OutageClockRequest)(nil),          // 19: task.v1.QueryV1OutageClockRequest
-	(*QueryV1OutageClockResponse)(nil),         // 20: task.v1.QueryV1OutageClockResponse
-	(*QueryGatewayStandingRequest)(nil),        // 21: task.v1.QueryGatewayStandingRequest
-	(*QueryGatewayStandingResponse)(nil),       // 22: task.v1.QueryGatewayStandingResponse
-	(*QueryGatewayReceiptCountsRequest)(nil),   // 23: task.v1.QueryGatewayReceiptCountsRequest
-	(*QueryGatewayReceiptCountsResponse)(nil),  // 24: task.v1.QueryGatewayReceiptCountsResponse
-	(*QueryWorkerRefusedReceiptsRequest)(nil),  // 25: task.v1.QueryWorkerRefusedReceiptsRequest
-	(*QueryWorkerRefusedReceiptsResponse)(nil), // 26: task.v1.QueryWorkerRefusedReceiptsResponse
-	(AuditConclusionV1)(0),                     // 27: task.v1.AuditConclusionV1
-	(*MaterialLockState)(nil),                  // 28: task.v1.MaterialLockState
-	(*V1PanelAssignmentState)(nil),             // 29: task.v1.V1PanelAssignmentState
-	(*DrawHeightSeedState)(nil),                // 30: task.v1.DrawHeightSeedState
-	(*V1HolderDisputeStatsState)(nil),          // 31: task.v1.V1HolderDisputeStatsState
-	(*OperatorEnvClassState)(nil),              // 32: task.v1.OperatorEnvClassState
-	(*V1PanelVoteState)(nil),                   // 33: task.v1.V1PanelVoteState
-	(v1.TaskType)(0),                           // 34: shared.v1.TaskType
-	(*OutagePauseClockState)(nil),              // 35: task.v1.OutagePauseClockState
-	(*V1ManualOutageDeclarationState)(nil),     // 36: task.v1.V1ManualOutageDeclarationState
-	(*GatewayStandingState)(nil),               // 37: task.v1.GatewayStandingState
-	(*GatewayReceiptCountState)(nil),           // 38: task.v1.GatewayReceiptCountState
-	(*WorkerRefusedReceiptCountState)(nil),     // 39: task.v1.WorkerRefusedReceiptCountState
+	(*QueryV1PanelDrawRoundRequest)(nil),       // 12: task.v1.QueryV1PanelDrawRoundRequest
+	(*QueryV1PanelDrawRoundResponse)(nil),      // 13: task.v1.QueryV1PanelDrawRoundResponse
+	(*QueryV1VerifierCoverRequest)(nil),        // 14: task.v1.QueryV1VerifierCoverRequest
+	(*QueryV1VerifierCoverResponse)(nil),       // 15: task.v1.QueryV1VerifierCoverResponse
+	(*QueryV1VerifierTasksRequest)(nil),        // 16: task.v1.QueryV1VerifierTasksRequest
+	(*V1VerifierTaskEntryV1)(nil),              // 17: task.v1.V1VerifierTaskEntryV1
+	(*QueryV1VerifierTasksResponse)(nil),       // 18: task.v1.QueryV1VerifierTasksResponse
+	(*QueryV1PanelVoteRequest)(nil),            // 19: task.v1.QueryV1PanelVoteRequest
+	(*QueryV1PanelVoteResponse)(nil),           // 20: task.v1.QueryV1PanelVoteResponse
+	(*QueryV1TaskBillingInputsRequest)(nil),    // 21: task.v1.QueryV1TaskBillingInputsRequest
+	(*QueryV1TaskBillingInputsResponse)(nil),   // 22: task.v1.QueryV1TaskBillingInputsResponse
+	(*QueryV1OutageClockRequest)(nil),          // 23: task.v1.QueryV1OutageClockRequest
+	(*QueryV1OutageClockResponse)(nil),         // 24: task.v1.QueryV1OutageClockResponse
+	(*QueryGatewayStandingRequest)(nil),        // 25: task.v1.QueryGatewayStandingRequest
+	(*QueryGatewayStandingResponse)(nil),       // 26: task.v1.QueryGatewayStandingResponse
+	(*QueryGatewayReceiptCountsRequest)(nil),   // 27: task.v1.QueryGatewayReceiptCountsRequest
+	(*QueryGatewayReceiptCountsResponse)(nil),  // 28: task.v1.QueryGatewayReceiptCountsResponse
+	(*QueryWorkerRefusedReceiptsRequest)(nil),  // 29: task.v1.QueryWorkerRefusedReceiptsRequest
+	(*QueryWorkerRefusedReceiptsResponse)(nil), // 30: task.v1.QueryWorkerRefusedReceiptsResponse
+	(AuditConclusionV1)(0),                     // 31: task.v1.AuditConclusionV1
+	(*MaterialLockState)(nil),                  // 32: task.v1.MaterialLockState
+	(*V1PanelAssignmentState)(nil),             // 33: task.v1.V1PanelAssignmentState
+	(*DrawHeightSeedState)(nil),                // 34: task.v1.DrawHeightSeedState
+	(*V1HolderDisputeStatsState)(nil),          // 35: task.v1.V1HolderDisputeStatsState
+	(*OperatorEnvClassState)(nil),              // 36: task.v1.OperatorEnvClassState
+	(*V1PanelDrawRoundState)(nil),              // 37: task.v1.V1PanelDrawRoundState
+	(*V1PanelVoteState)(nil),                   // 38: task.v1.V1PanelVoteState
+	(v1.TaskType)(0),                           // 39: shared.v1.TaskType
+	(*OutagePauseClockState)(nil),              // 40: task.v1.OutagePauseClockState
+	(*V1ManualOutageDeclarationState)(nil),     // 41: task.v1.V1ManualOutageDeclarationState
+	(*GatewayStandingState)(nil),               // 42: task.v1.GatewayStandingState
+	(*GatewayReceiptCountState)(nil),           // 43: task.v1.GatewayReceiptCountState
+	(*WorkerRefusedReceiptCountState)(nil),     // 44: task.v1.WorkerRefusedReceiptCountState
 }
 var file_task_v1_query_v1_material_proto_depIdxs = []int32{
-	27, // 0: task.v1.V1AuditMaterialViewV1.conclusion:type_name -> task.v1.AuditConclusionV1
-	28, // 1: task.v1.V1AuditMaterialViewV1.material:type_name -> task.v1.MaterialLockState
-	29, // 2: task.v1.V1AuditMaterialViewV1.panel:type_name -> task.v1.V1PanelAssignmentState
+	31, // 0: task.v1.V1AuditMaterialViewV1.conclusion:type_name -> task.v1.AuditConclusionV1
+	32, // 1: task.v1.V1AuditMaterialViewV1.material:type_name -> task.v1.MaterialLockState
+	33, // 2: task.v1.V1AuditMaterialViewV1.panel:type_name -> task.v1.V1PanelAssignmentState
 	1,  // 3: task.v1.QueryV1AuditMaterialResponse.view:type_name -> task.v1.V1AuditMaterialViewV1
-	30, // 4: task.v1.QueryV1DrawHeightSeedResponse.seed:type_name -> task.v1.DrawHeightSeedState
-	31, // 5: task.v1.QueryV1MaterialHolderStatsResponse.stats:type_name -> task.v1.V1HolderDisputeStatsState
-	32, // 6: task.v1.QueryOperatorEnvClassResponse.state:type_name -> task.v1.OperatorEnvClassState
+	34, // 4: task.v1.QueryV1DrawHeightSeedResponse.seed:type_name -> task.v1.DrawHeightSeedState
+	35, // 5: task.v1.QueryV1MaterialHolderStatsResponse.stats:type_name -> task.v1.V1HolderDisputeStatsState
+	36, // 6: task.v1.QueryOperatorEnvClassResponse.state:type_name -> task.v1.OperatorEnvClassState
 	10, // 7: task.v1.QueryV1DispatchPausesResponse.pauses:type_name -> task.v1.V1DispatchPauseEntryV1
-	13, // 8: task.v1.QueryV1VerifierTasksResponse.tasks:type_name -> task.v1.V1VerifierTaskEntryV1
-	33, // 9: task.v1.QueryV1PanelVoteResponse.vote:type_name -> task.v1.V1PanelVoteState
-	34, // 10: task.v1.QueryV1TaskBillingInputsResponse.task_type:type_name -> shared.v1.TaskType
-	35, // 11: task.v1.QueryV1OutageClockResponse.clock:type_name -> task.v1.OutagePauseClockState
-	36, // 12: task.v1.QueryV1OutageClockResponse.declarations:type_name -> task.v1.V1ManualOutageDeclarationState
-	37, // 13: task.v1.QueryGatewayStandingResponse.standing:type_name -> task.v1.GatewayStandingState
-	38, // 14: task.v1.QueryGatewayReceiptCountsResponse.counts:type_name -> task.v1.GatewayReceiptCountState
-	39, // 15: task.v1.QueryWorkerRefusedReceiptsResponse.counts:type_name -> task.v1.WorkerRefusedReceiptCountState
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	37, // 8: task.v1.QueryV1PanelDrawRoundResponse.round:type_name -> task.v1.V1PanelDrawRoundState
+	17, // 9: task.v1.QueryV1VerifierTasksResponse.tasks:type_name -> task.v1.V1VerifierTaskEntryV1
+	38, // 10: task.v1.QueryV1PanelVoteResponse.vote:type_name -> task.v1.V1PanelVoteState
+	39, // 11: task.v1.QueryV1TaskBillingInputsResponse.task_type:type_name -> shared.v1.TaskType
+	40, // 12: task.v1.QueryV1OutageClockResponse.clock:type_name -> task.v1.OutagePauseClockState
+	41, // 13: task.v1.QueryV1OutageClockResponse.declarations:type_name -> task.v1.V1ManualOutageDeclarationState
+	42, // 14: task.v1.QueryGatewayStandingResponse.standing:type_name -> task.v1.GatewayStandingState
+	43, // 15: task.v1.QueryGatewayReceiptCountsResponse.counts:type_name -> task.v1.GatewayReceiptCountState
+	44, // 16: task.v1.QueryWorkerRefusedReceiptsResponse.counts:type_name -> task.v1.WorkerRefusedReceiptCountState
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_task_v1_query_v1_material_proto_init() }
@@ -1803,7 +2115,7 @@ func file_task_v1_query_v1_material_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_v1_query_v1_material_proto_rawDesc), len(file_task_v1_query_v1_material_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

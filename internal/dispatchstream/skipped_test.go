@@ -10,6 +10,9 @@ import (
 
 	"github.com/TrueOpen/wire/dispatch"
 
+	"github.com/TrueOpen/cortex/internal/codec"
+	"github.com/TrueOpen/cortex/internal/dispatchwire"
+	"github.com/TrueOpen/cortex/internal/signer"
 	nexusv1 "github.com/TrueOpen/cortex/proto/nexus/v1"
 	taskv1 "github.com/TrueOpen/cortex/proto/task/v1"
 )
@@ -234,5 +237,47 @@ func TestSkippableTakesOnlyAnExactFrame(t *testing.T) {
 		if _, _, _, ok := skippable(raw, nonce); ok {
 			t.Errorf("%s: taken for a frame that can be skipped", name)
 		}
+	}
+}
+
+// A record refused because too few Verifiers are apart from the Worker (reject code
+// 50, a chain without reference Verifiers) reaches the Handler like any other
+// notice; a code this node does not know is skipped, and the stream goes on.
+func TestRecordNoticeWithTheLinkedVerifiersCode(t *testing.T) {
+	skipped := &SkippedFrames{}
+	h := startSession(t, func(c *Config) { c.Skipped = skipped })
+	c, nonce := h.bind(t)
+	notice := func(cursor uint64, code taskv1.DispatchRejectCodeV1) *nexusv1.DispatchStreamFrameV1 {
+		f := recordResultFrame(nonce, cursor)
+		n := f.GetRecordResult()
+		n.DispatchTicketHash = bytes.Repeat([]byte{byte(cursor)}, 32)
+		n.Status = taskv1.DispatchRecordStatusV1_DISPATCH_RECORD_STATUS_V1_REJECTED
+		n.RejectCode, n.ServiceAuthorizationNonce = code, 1
+		d, err := dispatchwire.Digest(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.BuilderServiceSignature, err = signer.SignDigestWithPrivateKeyHex(builderKeyHex, codec.Hash(d)); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	c.send(notice(1, taskv1.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED))
+	if f := c.recv(); f.GetAck().GetAckedCursor() != 1 {
+		t.Fatalf("got %v, want the ack of cursor 1", f)
+	}
+	calls := h.handler.calls()
+	if len(calls) != 1 || calls[0].GetRecordResult().GetRejectCode() != 50 || skipped.RecordResults() != 0 {
+		t.Fatalf("Handler calls %v, skipped %d; want the notice with code 50", calls, skipped.RecordResults())
+	}
+	later := notice(2, taskv1.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED)
+	later.GetRecordResult().RejectCode = 9999
+	c.send(later)
+	if f := c.recv(); f.GetAck().GetAckedCursor() != 2 || skipped.RecordResults() != 1 {
+		t.Fatalf("got %v, skipped %d; want an unknown code skipped", f, skipped.RecordResults())
+	}
+	c.send(offerFrame(nonce, 3))
+	if f := c.recv(); f.GetAck().GetAckedCursor() != 3 || len(h.handler.calls()) != 2 {
+		t.Fatalf("got %v, %d calls; want the stream to go on", f, len(h.handler.calls()))
 	}
 }

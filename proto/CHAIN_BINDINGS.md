@@ -3,11 +3,12 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`d6f47c160fea06824252c8f7ed534efaeab3e75330d08941950b45d9e50ac8cc`) is the
+`575f9b0da3c863179fbf2c97824e1357b2fa9b90a679c48860a593e32b1a678a`) is the
 `buf build` (buf v1.71.0) of TrueOpen/wire
-`feat/offer-media-input-session-notice` at `c56c8a7` (wire #137), which adds the
-input of a media order with the offer, the session notice of the dispatch stream
-and the pending penalty queries (wire #133) to `f194603efdad`. go.mod pins the same commit; it is not a release tag.
+`release/v0.7-usdc` at `e3519ccef592`, which adds to `c56c8a7` (the input of a media
+order with the offer and the session notice of the dispatch stream, wire #137) the
+reject code, the queries and the panel state of a chain without reference
+Verifiers (wire #136). go.mod pins the same commit; it is not a release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 
