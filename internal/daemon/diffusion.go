@@ -134,6 +134,11 @@ type DiffusionWorker struct {
 	// v1Flag holds the chain's v1_protocol_enabled (v1ProtocolOff).
 	v1FlagOnce sync.Once
 	v1Flag     *heldAnswer[v1ProtocolFlag]
+
+	// envClasses holds, by model id, what the chain says about this operator's
+	// environment class (operatorEnvClassProblem).
+	envClassMu sync.Mutex
+	envClasses map[[32]byte]*heldAnswer[envClassAnswer]
 }
 
 // DiffusionAuditChain is the chain read the opening watcher needs.

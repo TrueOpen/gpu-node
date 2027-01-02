@@ -439,6 +439,75 @@ func (d *DiffusionWorker) v1ProtocolOff() bool {
 	return known && flag.declared && !flag.enabled
 }
 
+// The operator's environment class is read again every envClassRefresh, and an
+// answer envClassMaxAge old is not used (about ten blocks of 0.25 s).
+//
+// The limit is short because one kind of change is not caught behind this node.
+// The chain checks the class itself when it records an order, so after a class
+// was taken off the model's list an order accepted on an old answer is refused
+// there: its work is lost and nothing else. But an operator that declared
+// another class the model also allows gets its order recorded, and checked,
+// under that new class, while this process still computes under the old one.
+// The chain refuses such a declaration while the operator has open work; an
+// order accepted and not yet recorded does not count as open.
+const (
+	envClassRefresh = time.Second
+	envClassMaxAge  = 2500 * time.Millisecond
+)
+
+// envClassAnswer is one answer of the chain. mismatch is nil when the chain
+// holds the class of the local registry for the operator and the model allows it.
+type envClassAnswer struct{ mismatch error }
+
+// operatorEnvClassProblem is nil while the chain holds this node's environment
+// class for operator and modelID allows it. It answers from a held answer
+// (heldAnswer), which the read-ahead loop keeps fresh (KeepChainAnswers). A
+// class that could not be read within envClassMaxAge is a problem too.
+func (d *DiffusionWorker) operatorEnvClassProblem(reader chainclient.OperatorEnvClassReader, operator string, modelID [32]byte) error {
+	d.envClassMu.Lock()
+	held := d.envClasses[modelID]
+	if held == nil {
+		held = &heldAnswer[envClassAnswer]{
+			read: func(ctx context.Context) (envClassAnswer, error) {
+				err := VerifyOperatorEnvClassOnChain(ctx, reader, operator, modelID[:], d.cfg.Registry.EnvClassID)
+				var mismatch *chainclient.EnvClassMismatchError
+				if errors.As(err, &mismatch) {
+					return envClassAnswer{mismatch: err}, nil
+				}
+				return envClassAnswer{}, err
+			},
+			refresh: envClassRefresh, maxAge: envClassMaxAge, timeout: envClassMaxAge, now: time.Now,
+			log: d.log, what: "operator environment class",
+		}
+		if d.envClasses == nil {
+			d.envClasses = map[[32]byte]*heldAnswer[envClassAnswer]{}
+		}
+		d.envClasses[modelID] = held
+	}
+	d.envClassMu.Unlock()
+	answer, known := held.get(context.Background())
+	if known {
+		return answer.mismatch
+	}
+	if err := held.failure(); err != nil {
+		return err
+	}
+	return fmt.Errorf("the environment class of operator %q is not known", operator)
+}
+
+// KeepChainAnswers starts the reads that keep the answers an offer needs
+// fresh, for every model asked about so far. It never waits.
+func (d *DiffusionWorker) KeepChainAnswers(ctx context.Context) {
+	if d == nil {
+		return
+	}
+	d.envClassMu.Lock()
+	defer d.envClassMu.Unlock()
+	for _, held := range d.envClasses {
+		held.keep(ctx)
+	}
+}
+
 // servesMM7Profile enforces R3-12 (H-8, M-1), R3-13 (M-6, M-8), and R4 (D-9, E-1, E-5, E-7, E-8) on ServesProfile:
 //   - refuses non-V1 profiles (video, ivc4, speech transcription, MediaCAS, or
 //     a chain whose v1_protocol_enabled flag is explicitly false);
@@ -448,7 +517,8 @@ func (d *DiffusionWorker) v1ProtocolOff() bool {
 //     AllowTestRecomputeBackend is set in unit tests), matching guidance_milli_by_model
 //     (7000 on P1), lora_whitelist_sha256s covering the catalog, and
 //     accepting_ivc_orders != false (backpressure on verify backlog / tmpfs space);
-//   - verifies OperatorEnvClass on chain when Chain implements OperatorEnvClassReader.
+//   - verifies OperatorEnvClass on chain when Chain implements OperatorEnvClassReader
+//     (operatorEnvClassProblem).
 func (d *DiffusionWorker) servesMM7Profile(profile chainclient.CurrentProfileSnapshot, name string, entry imgvid.Entry) error {
 	if err := diffusionAuditMaterialSupported(entry); err != nil {
 		return fmt.Errorf("mm7 loopback worker refuses non-V1 profile %q: %w", name, err)
@@ -558,10 +628,7 @@ func (d *DiffusionWorker) servesMM7Profile(profile chainclient.CurrentProfileSna
 	if envReader, ok := d.cfg.Chain.(chainclient.OperatorEnvClassReader); ok {
 		if op := strings.TrimSpace(d.cfg.Operator); op != "" && strings.TrimSpace(profile.ModelID) != "" {
 			if modelIDBytes, mErr := decodeHexHash32(profile.ModelID); mErr == nil {
-				probeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				vErr := VerifyOperatorEnvClassOnChain(probeCtx, envReader, op, modelIDBytes[:], d.cfg.Registry.EnvClassID)
-				cancel()
-				if vErr != nil {
+				if vErr := d.operatorEnvClassProblem(envReader, op, modelIDBytes); vErr != nil {
 					return fmt.Errorf("mm7 operator env_class on-chain check failed: %w", vErr)
 				}
 			}
