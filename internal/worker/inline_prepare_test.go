@@ -88,7 +88,7 @@ func TestInlineDeliverySignsNothingWithoutABinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	signed := len(dh.signer.digests)
-	err = dh.worker.deliverInlineMedia(t.Context(), rec, finalizedTask(), delivery, "video/mp4", 1, codec.HashBytes(delivery.File), codec.HashBytes(nil), reads, &inlineTiming{})
+	err = dh.worker.deliverInlineMedia(t.Context(), rec, finalizedTask(), delivery, "video/mp4", 1, codec.HashBytes(delivery.File), codec.HashBytes(nil), reads, &inlineTiming{}, nil)
 	if err == nil || len(dh.signer.digests) != signed || len(rec.inlineCalls()) != 0 {
 		t.Fatalf("err %v, %d digests signed, %d uploads", err, len(dh.signer.digests)-signed, len(rec.inlineCalls()))
 	}

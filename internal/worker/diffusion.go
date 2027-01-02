@@ -15,6 +15,7 @@ import (
 	"github.com/TrueOpen/cortex/internal/builderclient"
 	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/codec"
+	"github.com/TrueOpen/cortex/internal/modelservice"
 	"github.com/TrueOpen/cortex/internal/nodewire"
 	"github.com/TrueOpen/cortex/internal/signer"
 	"github.com/TrueOpen/cortex/internal/tasktrace"
@@ -87,6 +88,66 @@ type DiffusionGenerator interface {
 // passing (the store not reachable yet, a 5xx, a timeout).
 type DiffusionFileReader interface {
 	ReadDiffusionFile(ctx context.Context, taskID string) ([]byte, error)
+}
+
+// DiffusionMaterialSaver is implemented by a DiffusionGenerator whose node can be
+// told to have a task's audit material on disk before the task's file is delivered:
+// without it an audit of the task could not be answered after a restart.
+//
+// AwaitMaterialSaved returns nil once the material is on disk, or when this node
+// keeps none. It starts the write if none is under way, and returns an error
+// wrapping ErrMaterialNotSaved when ctx ends first, and ErrMaterialLost when the
+// material is gone for good.
+type DiffusionMaterialSaver interface {
+	// SavesMaterialFirst reports whether the delivery waits at all.
+	SavesMaterialFirst() bool
+	AwaitMaterialSaved(ctx context.Context, taskID string) error
+}
+
+var (
+	// ErrMaterialNotSaved: the file and the receipt stay here and the attempt is
+	// run again. The task's deadline bounds the wait.
+	ErrMaterialNotSaved = errors.New("the audit material is not on disk yet")
+	// ErrMaterialLost: the task is never delivered.
+	ErrMaterialLost = errors.New("the audit material is lost")
+)
+
+// materialSavedWait is how long one attempt waits before its receipt.
+var materialSavedWait = 10 * time.Second
+
+// materialSaved returns what has to have returned nil before the file is out in
+// full or its receipt is signed; nil when the generator asks for nothing.
+func (w *Worker) materialSaved(taskID string, generator DiffusionGenerator, path string) func(context.Context) error {
+	saver, ok := generator.(DiffusionMaterialSaver)
+	if !ok || !saver.SavesMaterialFirst() {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		startedAt := time.Now()
+		err := saver.AwaitMaterialSaved(ctx, taskID)
+		w.cfg.Trace.Event("diffusion_material_wait", tasktrace.Str("task", taskID), tasktrace.Str("path", path),
+			tasktrace.Bool("saved", err == nil), tasktrace.Millis("wait_ms", time.Since(startedAt)))
+		return err
+	}
+}
+
+// awaitMaterialBeforeReceipt holds a receipt that is not signed yet until the
+// task's material is saved. One signed by an earlier attempt passed here.
+func (w *Worker) awaitMaterialBeforeReceipt(ctx context.Context, taskID string, generator DiffusionGenerator) error {
+	saved := w.materialSaved(taskID, generator, "receipt")
+	if saved == nil {
+		return nil
+	}
+	if signed, err := w.cfg.Persistence.ReadArtifact(ctx, taskID, "worker-infer-receipt"); err == nil && len(signed) > 0 {
+		return nil
+	}
+	wctx, cancel := context.WithTimeout(ctx, materialSavedWait)
+	defer cancel()
+	err := saved(wctx)
+	if errors.Is(err, ErrMaterialLost) {
+		return modelservice.Deterministic("AUDIT_MATERIAL_LOST", err)
+	}
+	return err
 }
 
 // diffusionMediaType is the media type a task type's delivered file is
@@ -223,7 +284,8 @@ func (w *Worker) handleDiffusionAssignment(ctx context.Context, event chainclien
 	// Inline media relay is a best-effort zero-chain-wait acceleration path. It runs beside
 	// the receipt path, never in front of it: the upload has its own short deadline and its
 	// outcome is only traced, so a slow or unreachable Builder cannot delay the receipt.
-	w.startInlineMediaDelivery(ctx, event, delivery, mediaType, task.WorkUnits(), outputHash)
+	// The relay gets the end of the file only when the audit material is saved.
+	w.startInlineMediaDelivery(ctx, event, delivery, mediaType, task.WorkUnits(), outputHash, w.materialSaved(event.TaskID, generator, "inline"))
 	if w.cfg.AttachBillingTokenMetadata && delivery.MeasuredAudioDurationMS > 0 {
 		if metaErr := w.deliverPreChainAudioBillingMeta(ctx, event, delivery.MeasuredAudioDurationMS); metaErr != nil {
 			w.cfg.Trace.Event("worker_audio_billing_meta_fallback",
@@ -246,6 +308,9 @@ func (w *Worker) handleDiffusionAssignment(ctx context.Context, event chainclien
 	}
 	event.WinnerConfirmHeight, event.InferDeadlineHeight = state.RecordedHeight, state.InferDeadlineHeight
 
+	if err := w.awaitMaterialBeforeReceipt(ctx, event.TaskID, generator); err != nil {
+		return InferResult{}, err
+	}
 	receiptUnits, err := w.diffusionReceiptUnits(ctx, event.TaskID, generation.TaskType, delivery, task.WorkUnits())
 	if err != nil {
 		return InferResult{}, err
@@ -703,6 +768,7 @@ func (w *Worker) startInlineMediaDelivery(
 	mediaType string,
 	workUnits uint64,
 	outputHash codec.Hash,
+	saved func(context.Context) error,
 ) {
 	if w.cfg.InlineOutputMaxBytes == 0 || uint64(len(delivery.File)) > w.cfg.InlineOutputMaxBytes {
 		return
@@ -768,7 +834,7 @@ func (w *Worker) startInlineMediaDelivery(
 		defer stopReads()
 		ictx, cancel := w.inlineDeadline(context.WithoutCancel(ctx))
 		defer cancel()
-		err := w.deliverInlineMedia(ictx, deliverer, event, delivery, mediaType, workUnits, outputHash, acceptedTaskHash, reads, timing)
+		err := w.deliverInlineMedia(ictx, deliverer, event, delivery, mediaType, workUnits, outputHash, acceptedTaskHash, reads, timing, saved)
 		cause := context.Cause(ictx)
 		if err != nil && cause != nil {
 			err = fmt.Errorf("%w: %w", cause, err)
@@ -803,6 +869,7 @@ func (w *Worker) deliverInlineMedia(
 	acceptedTaskHash codec.Hash,
 	reads *inlineReads,
 	timing *inlineTiming,
+	saved func(context.Context) error,
 ) error {
 	startedAt := time.Now()
 	ctx = builderclient.WithUploadTimer(ctx, &timing.upload)
@@ -875,7 +942,7 @@ func (w *Worker) deliverInlineMedia(
 		return deliverer.DeliverInlineMedia(
 			builderclient.WithTLSPubkeyHash(ctx, endpoint.TLSPubkeyHash),
 			endpoint.Endpoint,
-			builderclient.InlineMediaDelivery{Proof: proof, OutputChunkSignature: chunkSig, Data: delivery.File},
+			builderclient.InlineMediaDelivery{Proof: proof, OutputChunkSignature: chunkSig, Data: delivery.File, Release: saved},
 		)
 	}
 	err = send(relay)

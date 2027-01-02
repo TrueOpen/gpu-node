@@ -622,9 +622,19 @@ func (c *ConnectTaskDataClient) DeliverInlineMedia(ctx context.Context, endpoint
 	if err != nil {
 		return err
 	}
+	body := func() io.ReadCloser { return io.NopCloser(bytes.NewReader(data)) }
 	if progress != nil {
-		req.Body = progress.body(data)
-		req.GetBody = func() (io.ReadCloser, error) { return progress.body(data), nil }
+		body = func() io.ReadCloser { return progress.body(data) }
+	}
+	var held *uploadTail
+	if delivery.Release != nil && len(data) > 0 {
+		held = &uploadTail{ctx: ctx, release: delivery.Release, progress: progress}
+		plain := body
+		body = func() io.ReadCloser { return held.body(plain(), len(data)) }
+	}
+	if progress != nil || held != nil {
+		req.Body = body()
+		req.GetBody = func() (io.ReadCloser, error) { return body(), nil }
 	}
 	req.ContentLength = int64(len(data))
 	c.authorize(req.Header)
@@ -636,16 +646,22 @@ func (c *ConnectTaskDataClient) DeliverInlineMedia(ctx context.Context, endpoint
 		req.Header.Set(InlineOutputChunkSignatureHeader, hex.EncodeToString(delivery.OutputChunkSignature))
 	}
 	resp, err := c.httpClient.Do(req)
+	if refused := held.refused(); refused != nil {
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return fmt.Errorf("the end of the file is held back: %w", refused)
+	}
 	if err != nil {
 		return Retryable(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if (resp.StatusCode >= 500 && resp.StatusCode != http.StatusNotImplemented) || resp.StatusCode == http.StatusRequestTimeout {
-		return Retryable(fmt.Errorf("deliver inline media answered HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))))
+		return Retryable(fmt.Errorf("deliver inline media answered HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(answer))))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("deliver inline media refused HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("deliver inline media refused HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(answer)))
 	}
 	return nil
 }

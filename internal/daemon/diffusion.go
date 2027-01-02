@@ -109,9 +109,11 @@ type DiffusionWorker struct {
 	// keepMaterial, when that plane is on, keeps the material of an order that was
 	// not sampled for an audit that can still come (AuditMaterialPlane.keepUnsampled).
 	keepMaterial atomic.Pointer[func(context.Context, [32]byte) error]
-	// videoKeeper, when the V1 audit material plane is on, parks video orders on
+	// videoKeeper, when the V1 audit material plane is on, parks orders on
 	// disk at delivery and raises their parked height at the lottery draw.
 	videoKeeper atomic.Pointer[videoMaterialKeeper]
+	// saves are the writes of that material at the delivery (media_save.go).
+	saves materialSaves
 
 	// serviceHealthProbed and serviceDeleteOrder record whether the ivc worker
 	// service's /v1/health advertised "delete_order": true.
@@ -157,6 +159,8 @@ type DiffusionAuditChain interface {
 
 // DiffusionWorkerConfig configures a DiffusionWorker.
 type DiffusionWorkerConfig struct {
+	// SaveBeforeDelivery is audit_material.save_before_delivery.
+	SaveBeforeDelivery bool
 	Service     *imgvid.Service
 	MM7Loopback *imgvid.MM7LoopbackClient
 	Registry    imgvid.Registry
@@ -393,6 +397,7 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 		tasks:             diffusionTaskStore{dir: filepath.Join(cfg.StateDir, "tasks")},
 		files:             files,
 		log:               cfg.Logger.With("component", "diffusion"),
+		saves:             materialSaves{early: make(chan struct{}, earlySaves)},
 		warned:            map[string]bool{},
 		prefetch:          map[string]*loraPrefetch{},
 		clock:             blockClock{maxAge: diffusionClockMaxAge},
@@ -1012,7 +1017,7 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 			room.Resize(id, auditMaterialEnvelopeBound(uint64(len(task.Input))+uint64(len(file))+generated.OpeningSizeBytes))
 		}
 	}
-	g.d.parkVideoAtDelivery(ctx, record)
+	g.d.startMaterialSave(ctx, record)
 	return worker.DiffusionDelivery{
 		File: generated.File, MediaType: generated.MediaType, AnchorRoot: generated.AnchorRoot, FilePath: generated.FilePath,
 		OpeningHash: generated.OpeningHash, OpeningSizeBytes: generated.OpeningSizeBytes,
@@ -2189,6 +2194,7 @@ func (d *DiffusionWorker) stepTask(ctx context.Context, record diffusionTaskReco
 	if record.PendingDelete {
 		return d.forgetWithContext(ctx, record, nonEmpty(record.DeleteWhy, "pending delete retry"))
 	}
+	d.retryMaterialSave(record)
 	// The chain draws anchor audits only for tasks outside the V1 protocol. A
 	// task is asked about after a read found no audit, and skips the read only
 	// once the chain has said it is V1; every other task is read on each pass,
@@ -2421,6 +2427,7 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	if err := d.tasks.remove(record.TaskID); err != nil {
 		return err
 	}
+	d.saves.settled(record.TaskID)
 	d.pruneFinalizedPrivateCASLoRAs(record.PrivateCASLoras)
 	d.SweepExpiredPrivateCASLoRAs(0)
 	d.log.Info("diffusion task record dropped", "task_id", record.TaskID, "why", why)

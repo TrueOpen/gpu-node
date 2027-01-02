@@ -118,6 +118,7 @@ func newDiffusionWorker(cfg config.Config, rt *daemon.Runtime) (*daemon.Diffusio
 		FeeCap:    txclient.Coin{Amount: cfg.Tx.MaxFeeAmount, Denom: cfg.Tx.FeeDenom},
 		PollEvery: time.Duration(d.OpeningPollMS) * time.Millisecond,
 		MediaCAS:                  rt.MediaCAS,
+		SaveBeforeDelivery:        bool(cfg.AuditMaterial.SaveBeforeDelivery),
 		CASDir:                    cfg.ADR0047.MediaCAS.SpoolDir,
 		EnforceASRPaidDurationCap: d.EnforceASRPaidDurationCap,
 		Logger:                    slog.Default(),
