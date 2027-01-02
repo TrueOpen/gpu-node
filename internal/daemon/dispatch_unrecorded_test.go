@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,6 +25,8 @@ type unrecordedHarness struct {
 	now time.Time
 	l   *unrecordedLimit
 	n   uint64
+
+	limits UnrecordedLimits
 }
 
 func newUnrecordedHarness(t *testing.T) *unrecordedHarness {
@@ -40,16 +43,22 @@ func newUnrecordedHarness(t *testing.T) *unrecordedHarness {
 
 func (h *unrecordedHarness) reopen() {
 	h.t.Helper()
-	l, err := openUnrecordedLimit(context.Background(), h.st, func() time.Time { return h.now }, slog.New(slog.DiscardHandler))
+	l, err := openUnrecordedLimit(context.Background(), h.st, func() time.Time { return h.now }, slog.New(slog.DiscardHandler), h.limits)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	h.l = l
 }
 
+// order is one whose price is its max_fee.
 func (h *unrecordedHarness) order(builder string, kind sharedv1.TaskType, fee uint64) layout.DispatchRecord {
+	return h.priced(builder, kind, fee, fee)
+}
+
+func (h *unrecordedHarness) priced(builder string, kind sharedv1.TaskType, fee, price uint64) layout.DispatchRecord {
 	h.t.Helper()
-	raw, err := proto.Marshal(&taskv1.SignedOrderV2{Order: &taskv1.TaskOrderV3{TaskType: kind, MaxFee: &sharedv1.Amount{AtomicUnits: fmt.Sprint(fee)}}})
+	raw, err := proto.Marshal(&taskv1.SignedOrderV2{Order: &taskv1.TaskOrderV3{TaskType: kind, MaxFee: &sharedv1.Amount{AtomicUnits: fmt.Sprint(fee)},
+		PriceBid: &sharedv1.Amount{AtomicUnits: fmt.Sprint(price)}, GenerationParams: &taskv1.GenerationParamsV1{MaxOutputTokens: 1_000_000}}})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -61,7 +70,8 @@ func (h *unrecordedHarness) order(builder string, kind sharedv1.TaskType, fee ui
 
 const (
 	unrecText  = sharedv1.TaskType_TASK_TYPE_CHAT
-	unrecImage = sharedv1.TaskType(5)
+	unrecImage = sharedv1.TaskType_TASK_TYPE_IMAGE_GENERATION
+	unrecVideo = sharedv1.TaskType_TASK_TYPE_VIDEO_GENERATION
 )
 
 // admitted offers n orders and returns those delivered ahead of the record.
@@ -80,22 +90,143 @@ func (h *unrecordedHarness) income(builder string, amount uint64) {
 	h.l.settled(context.Background(), builder, chainclient.EventPosition{Height: h.n}, amount)
 }
 
-func TestUnrecordedStartIsSixteenTextOrTwoMediaOrders(t *testing.T) {
+// The start: text orders by number, media orders by value.
+func TestUnrecordedStartCountsTextAndValuesMedia(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		kind       sharedv1.TaskType
+		fee        uint64
+		own, total int // delivered ahead of the record for one Builder and for four
+	}{
+		{"text", unrecText, 1000, 16, 32},
+		{"dear text", unrecText, 1_000_000, 16, 32},
+		{"image", unrecImage, 2_500, 8, 16},
+		{"image at a third of the amount and one unit", unrecImage, 6_667, 2, 5},
+		{"video of 480p", unrecVideo, 19_000, 1, 2},
+		{"the whole amount", unrecVideo, 20_000, 1, 2},
+		{"one unit above the amount", unrecVideo, 20_001, 0, 0},
+		{"video of 720p", unrecVideo, 45_000, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newUnrecordedHarness(t)
+			own := len(h.admitted("a", c.kind, c.fee, 40))
+			total := own
+			for _, b := range []string{"b", "c", "d"} {
+				total += len(h.admitted(b, c.kind, c.fee, 40))
+			}
+			if own != c.own || total != c.total {
+				t.Fatalf("%d for one Builder and %d for four, want %d and %d", own, total, c.own, c.total)
+			}
+		})
+	}
+}
+
+// An order counts with its max_fee or its price, whichever is more, against the start
+// and against the share of income, whatever its kind.
+func TestUnrecordedValueIsThePriceOrTheMaxFee(t *testing.T) {
+	ahead := func(h *unrecordedHarness, kind sharedv1.TaskType, fee, price uint64) (n int) {
+		for range 100 {
+			if h.l.admit(h.priced("a", kind, fee, price)) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, c := range []struct {
+		kind               sharedv1.TaskType
+		fee, price, income uint64
+		want               int
+	}{
+		{unrecImage, 2_500, 2_500, 0, 8},
+		{unrecImage, 2_600, 2_500, 0, 7},
+		{unrecImage, 1, 2_500, 0, 8},
+		{unrecVideo, 1, 45_000, 0, 0},
+		{unrecVideo, 45_000, 1, 0, 0},
+		{unrecVideo, 1, 45_000, 10_000_000, 2},
+		{unrecText, 1, 4_000, 10_000_000, 25},
+		{unrecText, 1, 4_000, 0, 16},
+	} {
+		h := newUnrecordedHarness(t)
+		h.income("a", c.income)
+		if got := ahead(h, c.kind, c.fee, c.price); got != c.want {
+			t.Errorf("type %v, max_fee %d, price %d, income %d: %d ahead of the record, want %d", c.kind, c.fee, c.price, c.income, got, c.want)
+		}
+	}
+	// An order that states no amount of work has no value to count: it waits.
 	h := newUnrecordedHarness(t)
-	if got := len(h.admitted("a", unrecText, 1000, 20)); got != 16 {
-		t.Fatalf("text start = %d", got)
+	raw, err := proto.Marshal(&taskv1.SignedOrderV2{Order: &taskv1.TaskOrderV3{TaskType: unrecText, MaxFee: &sharedv1.Amount{AtomicUnits: "5"}, PriceBid: &sharedv1.Amount{AtomicUnits: "5"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.l.admit(layout.DispatchRecord{Builder: "a", TicketHash: layout.StoredHash{1}, SignedOrder: raw}) {
+		t.Error("an order without max_output_tokens went ahead of its record")
+	}
+}
+
+// Neither kind takes from the other's start, and the amounts can be set.
+func TestUnrecordedKindsHaveTheirOwnStart(t *testing.T) {
+	h := newUnrecordedHarness(t)
+	if text, media := len(h.admitted("a", unrecText, 1_000_000, 40)), len(h.admitted("a", unrecImage, 2_500, 40)); text != 16 || media != 8 {
+		t.Fatalf("%d text and %d image orders, want 16 and 8", text, media)
+	}
+	h.limits = UnrecordedLimits{MediaAmount: 5_000, MediaAmountAll: 7_500, IncomeBPS: 1_000}
+	h.l.pending = nil
+	h.reopen()
+	if a, b := len(h.admitted("a", unrecImage, 2_500, 40)), len(h.admitted("b", unrecImage, 2_500, 40)); a != 2 || b != 1 {
+		t.Fatalf("with set amounts %d and %d, want 2 and 1", a, b)
+	}
+	h.income("c", 1_000_000)
+	if got := len(h.admitted("c", unrecImage, 50_000, 5)); got != 1 {
+		t.Fatalf("with a tenth of the income %d, want 1", got) // 100,000 in all less the 7,500 that are out
+	}
+}
+
+// A dear order goes ahead of its record on the share of income, and that share is
+// one for both kinds.
+func TestUnrecordedDearMediaNeedsIncome(t *testing.T) {
+	h := newUnrecordedHarness(t)
+	h.income("a", 10_000_000)
+	if got := len(h.admitted("a", unrecVideo, 45_000, 5)); got != 2 {
+		t.Fatalf("on 10 USDC a day %d, want 2", got)
 	}
 	h = newUnrecordedHarness(t)
-	if got := len(h.admitted("a", unrecImage, 1000, 5)); got != 2 {
-		t.Fatalf("media start = %d", got)
+	h.income("a", 10_000_000)
+	h.admitted("a", unrecText, 4_000, 16) // within their start
+	if got := len(h.admitted("a", unrecVideo, 45_000, 5)); got != 0 {
+		t.Fatalf("the share of income is one for both kinds: %d video orders beside the text orders, want 0", got)
 	}
-	// The other Builders share twice that.
-	total := 2
-	for _, b := range []string{"b", "c", "d"} {
-		total += len(h.admitted(b, unrecImage, 1000, 5))
+}
+
+// A missed media order does not come back with time. Records on time and the
+// income for its value forgive it.
+func TestUnrecordedMissedMediaIsNotForgivenByTime(t *testing.T) {
+	ctx := context.Background()
+	h := newUnrecordedHarness(t)
+	for _, rec := range h.admitted("a", unrecImage, 2_500, 8) {
+		h.l.missed(ctx, rec)
 	}
-	if total != 4 {
-		t.Fatalf("media start over all Builders = %d", total)
+	text := h.admitted("a", unrecText, 1_000, 2)
+	for _, rec := range text {
+		h.l.missed(ctx, rec)
+	}
+	h.now = h.now.Add(30 * 24 * time.Hour)
+	h.reopen()
+	if got := len(h.admitted("a", unrecImage, 2_500, 1)); got != 0 {
+		t.Fatal("a missed media order was forgiven by time")
+	}
+	if left := h.l.state.Builders["a"].Missed; len(left) != 8 || slices.ContainsFunc(left, unrecordedOrder.text) {
+		t.Fatalf("left after a month: %+v; want the media orders alone", left)
+	}
+	for range unrecordedForgiveStreak {
+		h.l.recorded(ctx, h.order("a", unrecImage, 2_500))
+	}
+	h.income("a", 25_000)
+	if got := len(h.admitted("a", unrecImage, 2_500, 3)); got != 1 {
+		t.Fatalf("after one streak with its income %d, want 1", got)
+	}
+	// Another Builder is not held back by it the day after.
+	if got := len(h.admitted("b", unrecImage, 2_500, 20)); got != 8 {
+		t.Fatalf("another Builder has %d, want 8", got)
 	}
 }
 
@@ -250,7 +381,7 @@ func TestWorkerIncomeCountsOnlyThisWorkersInference(t *testing.T) {
 func TestAcceptAboveTheUnrecordedBoundWaitsForTheRecord(t *testing.T) {
 	ctx := context.Background()
 	x := newDispatchHarness(t, 2, nil)
-	for i := range unrecordedStartUnits {
+	for i := range unrecordedStartText {
 		x.d.unrecorded.pending[layout.StoredHash{0xee, byte(i)}] = unrecordedOrder{Builder: hrBuilderA, Units: 1, Amount: 1000}
 	}
 	rec := x.committed(t)

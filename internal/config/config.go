@@ -752,6 +752,17 @@ type DispatchConfig struct {
 	// bound an order is still accepted and generated, and its output is sent
 	// once the chain has recorded it.
 	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
+	// UnrecordedMediaMaxFee bounds the image, video and speech orders sent ahead
+	// of their record by the sum of their values, per Builder, in atomic units of
+	// the fee denom (an order's value is its max_fee, or its price if that is more); UnrecordedMediaMaxFeeTotal is the same over all Builders. 0
+	// is the default, 20000 and 40000 (0.02 and 0.04 USDC). Text orders are
+	// bounded by their number (16 and 32).
+	UnrecordedMediaMaxFee      uint64 `yaml:"unrecorded_media_max_fee"`
+	UnrecordedMediaMaxFeeTotal uint64 `yaml:"unrecorded_media_max_fee_total"`
+	// UnrecordedIncomeShareBPS is the share of what settled for this node in the
+	// last 24 hours that may be out ahead of its record, when that is more. 0 is
+	// the default, 100 (1%).
+	UnrecordedIncomeShareBPS uint64 `yaml:"unrecorded_income_share_bps"`
 	// IssueHeightToleranceBlocks is how many blocks the issue_height of a
 	// dispatch ticket may be from this node's own height (wire PHASE1_CONTRACT
 	// "Input attestation"). 0 means the default, 50.
@@ -1170,6 +1181,9 @@ func (c *Config) dispatchProblems() []string {
 	}
 	if d.InlineInputMaxBytes > dispatch.MaxInlineInputBytes {
 		problems = append(problems, fmt.Sprintf("dispatch.inline_input_max_bytes must not exceed %d (the protocol ceiling of inline offer input); 0 turns it off", dispatch.MaxInlineInputBytes))
+	}
+	if d.UnrecordedIncomeShareBPS > 10_000 {
+		problems = append(problems, "dispatch.unrecorded_income_share_bps must not exceed 10000")
 	}
 	if d.InlineMediaInputMaxBytes > dispatch.MaxInlineInputBytes {
 		problems = append(problems, fmt.Sprintf("dispatch.inline_media_input_max_bytes must not exceed %d (the protocol ceiling of inline offer input); 0 turns it off", dispatch.MaxInlineInputBytes))

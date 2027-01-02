@@ -231,6 +231,8 @@ type DispatcherConfig struct {
 	// UnrecordedDeliveryLimitOff turns off the bound on output delivered
 	// ahead of the order's record (dispatch_unrecorded.go).
 	UnrecordedDeliveryLimitOff bool
+	// UnrecordedLimits are the amounts of that bound.
+	UnrecordedLimits UnrecordedLimits
 	// Diffusion serves image and video profiles (nil: an offer for one is
 	// refused PROFILE_UNAVAILABLE).
 	Diffusion *DiffusionWorker
@@ -480,7 +482,7 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if !cfg.UnrecordedDeliveryLimitOff {
 		var err error
-		if d.unrecorded, err = openUnrecordedLimit(ctx, cfg.Store, cfg.Now, cfg.Logger); err != nil {
+		if d.unrecorded, err = openUnrecordedLimit(ctx, cfg.Store, cfg.Now, cfg.Logger, cfg.UnrecordedLimits); err != nil {
 			return nil, fmt.Errorf("dispatcher: %w", err)
 		}
 	}

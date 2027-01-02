@@ -142,6 +142,8 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 		OfferInputCheckOff: d.OfferInputCheckOff,
 
 		UnrecordedDeliveryLimitOff: d.UnrecordedDeliveryLimitOff,
+		UnrecordedLimits: UnrecordedLimits{MediaAmount: d.UnrecordedMediaMaxFee, MediaAmountAll: d.UnrecordedMediaMaxFeeTotal,
+			IncomeBPS: d.UnrecordedIncomeShareBPS},
 
 		IssueHeightTolerance:    d.IssueHeightToleranceBlocks,
 		StoreInputBeforeAccept:  d.InputStoreBeforeAccept,
