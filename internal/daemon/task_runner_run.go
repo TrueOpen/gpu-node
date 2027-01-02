@@ -147,8 +147,9 @@ func (r *TaskRunner) dispatch(ctx context.Context) (*sync.WaitGroup, error) {
 	// without a model slot: an infer released at delivery that finishes from
 	// its held delivery (task_runner_finishing.go).
 	launch := func(key responsibilityKey, taskID string, unchanged func() bool, modelFree func() bool, run func(context.Context) taskOutcome) {
-		execCtx, cancel := context.WithCancel(ctx)
-		if !r.claimInflight(key, cancel) {
+		execCtx, cancelCause := context.WithCancelCause(worker.WithProcessStop(ctx))
+		cancel := func() { cancelCause(nil) }
+		if !r.claimInflight(key, cancelCause) {
 			cancel()
 			return
 		}
@@ -493,14 +494,14 @@ func (r *TaskRunner) rememberRecoveredRevealDeadline(hash codec.Hash, task store
 // executor for work already in the model. For a Worker that is two signed
 // answers to one question; for a Verifier it is a second commit attempt against
 // a round the first one is still committing.
-func (r *TaskRunner) claimInflight(key responsibilityKey, cancel context.CancelFunc) bool {
+func (r *TaskRunner) claimInflight(key responsibilityKey, cancel context.CancelCauseFunc) bool {
 	r.inflightMu.Lock()
 	defer r.inflightMu.Unlock()
 	if r.inflight == nil {
 		r.inflight = make(map[responsibilityKey]struct{})
 	}
 	if r.cancels == nil {
-		r.cancels = make(map[responsibilityKey]context.CancelFunc)
+		r.cancels = make(map[responsibilityKey]context.CancelCauseFunc)
 	}
 	if _, running := r.inflight[key]; running {
 		return false
@@ -511,19 +512,33 @@ func (r *TaskRunner) claimInflight(key responsibilityKey, cancel context.CancelF
 
 func (r *TaskRunner) releaseInflight(key responsibilityKey) {
 	r.inflightMu.Lock()
-	defer r.inflightMu.Unlock()
 	delete(r.inflight, key)
 	delete(r.cancels, key)
 	delete(r.execSlots, key)
+	delete(r.withdrawn, key)
+	after := r.afterStop[key]
+	delete(r.afterStop, key)
+	r.inflightMu.Unlock()
+	for _, fn := range after {
+		fn()
+	}
 }
 
-// cancelInflight ends the execution running for key, if any.
+// cancelInflight ends the execution running for key, if any, with
+// worker.ErrOrderWithdrawn as the cause. No other cancel of an execution carries
+// it, so an executor can tell a withdrawn order from a stopping process.
 func (r *TaskRunner) cancelInflight(key responsibilityKey) {
 	r.inflightMu.Lock()
 	cancel := r.cancels[key]
+	if cancel != nil {
+		if r.withdrawn == nil {
+			r.withdrawn = make(map[responsibilityKey]bool)
+		}
+		r.withdrawn[key] = true
+	}
 	r.inflightMu.Unlock()
 	if cancel != nil {
-		cancel()
+		cancel(worker.ErrOrderWithdrawn)
 	}
 }
 

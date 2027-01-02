@@ -28,6 +28,18 @@ type UploadProgress struct {
 	conn     syscall.RawConn
 	acked    uint64
 	measured bool
+	held     bool
+}
+
+// hold says that the upload waits for its own sender, not for the network:
+// until hold(false) it is not idle.
+func (p *UploadProgress) hold(on bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held, p.movedAt = on, time.Now()
 }
 
 // NewUploadProgress counts its own creation as the first move.
@@ -64,6 +76,9 @@ func (p *UploadProgress) Note() {
 func (p *UploadProgress) Idle() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.held {
+		return 0
+	}
 	if p.conn != nil {
 		if acked, ok := ackedBytes(p.conn); ok && acked != p.acked {
 			p.acked, p.movedAt = acked, time.Now()

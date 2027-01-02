@@ -92,7 +92,12 @@ type Config struct {
 	// It does not change what a frame may weigh: an inline offer fits the
 	// one frame bound (dispatch.MaxMessageBytes) every frame has.
 	InlineInputMaxBytes uint64
-	Logger              *slog.Logger
+	// InlineMediaInputMaxBytes is the same for image, video and speech orders
+	// (dispatch.inline_media_input_max_bytes), declared in its own header
+	// (dispatch.InlineMediaInputCapabilityHeader). The two are independent.
+	InlineMediaInputMaxBytes uint64
+	Skipped                  *SkippedFrames // counts skipped frames (skipped.go); nil: not counted
+	Logger                   *slog.Logger
 }
 
 // ErrInvalidOutgoing marks an Enqueue refusal of the message itself (wrong
@@ -144,6 +149,8 @@ type Session struct {
 
 	stateMu sync.Mutex
 	state   SessionState
+
+	skipLog skipLog
 }
 
 // SessionState is one Builder stream as readiness reports it (CD §14.1
@@ -209,6 +216,9 @@ func New(cfg Config) (*Session, error) {
 	}
 	if cfg.InlineInputMaxBytes > dispatch.MaxInlineInputBytes {
 		return nil, fmt.Errorf("dispatchstream: InlineInputMaxBytes %d is above the protocol ceiling %d", cfg.InlineInputMaxBytes, dispatch.MaxInlineInputBytes)
+	}
+	if cfg.InlineMediaInputMaxBytes > dispatch.MaxInlineInputBytes {
+		return nil, fmt.Errorf("dispatchstream: InlineMediaInputMaxBytes %d is above the protocol ceiling %d", cfg.InlineMediaInputMaxBytes, dispatch.MaxInlineInputBytes)
 	}
 	if cfg.HandlerTimeout >= window {
 		return nil, fmt.Errorf("dispatchstream: HandlerTimeout %v must be below KeepaliveEvery*MaxMissed %v", cfg.HandlerTimeout, window)
@@ -378,6 +388,9 @@ func (s *Session) serve(ctx context.Context) (progressed bool, err error) {
 		// nothing strictly decoded changes, so the declaration is safe towards
 		// every Builder release.
 		c.stream.RequestHeader().Set(dispatch.InlineInputCapabilityHeader, declared)
+	}
+	if declared := dispatch.FormatInlineMediaInputCapability(s.cfg.InlineMediaInputMaxBytes); declared != "" {
+		c.stream.RequestHeader().Set(dispatch.InlineMediaInputCapabilityHeader, declared)
 	}
 	s.attests.Store(false)
 	c.stream.RequestHeader().Set(dispatch.InputAttestationCapabilityHeader, dispatch.InputAttestationCapabilityValue)
@@ -818,7 +831,12 @@ func (s *Session) handleFrame(ctx context.Context, c *conn, envelope []byte) (bu
 	// message. Signature and digest are then taken from the received inner
 	// bytes, never from a re-encoding.
 	if err := dispatch.ValidateMessage(frameName, raw); err != nil {
-		return false, fmt.Errorf("strict decode: %w", err)
+		skipped, v, message, ok := skippable(raw, c.nonce)
+		if !ok {
+			return false, fmt.Errorf("strict decode: %w", err)
+		}
+		cursor, label = skipped, variantName(v)
+		return false, s.skip(c, cursor, v, message, "not decodable")
 	}
 	frame := &nexusv1.DispatchStreamFrameV1{}
 	if err := proto.Unmarshal(raw, frame); err != nil {
@@ -857,6 +875,14 @@ func (s *Session) handleFrame(ctx context.Context, c *conn, envelope []byte) (bu
 			return false, s.sendControl(c, &nexusv1.StreamKeepaliveV1{SentAtMs: echo})
 		}
 		return false, nil
+	case v == variantSessionNotice:
+		// Sent to a node that did not declare it: no fault of the stream, and
+		// not used.
+		in, err := innerRaw(raw, v)
+		if err != nil {
+			return false, err
+		}
+		return false, s.skip(c, cursor, v, in, "not declared by this node")
 	case !v.fromBuilder():
 		return false, fmt.Errorf("variant %d is not sent by a Builder", v)
 	}

@@ -353,6 +353,7 @@ func (h *videoHarness) generate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateDiffusion: %v", err)
 	}
+	h.worker.saves.saving.Wait()
 }
 
 func (h *videoHarness) advance(d time.Duration) {

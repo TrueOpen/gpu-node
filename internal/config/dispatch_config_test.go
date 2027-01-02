@@ -150,6 +150,25 @@ func TestDispatchInlineInputBoundDefaultsToOff(t *testing.T) {
 	}
 }
 
+// The bound for image, video and speech orders is a setting of its own, off by
+// default, whatever the one for text orders is.
+func TestDispatchInlineMediaInputBoundIsItsOwnSetting(t *testing.T) {
+	var d DispatchConfig
+	if err := yaml.Unmarshal([]byte("inline_input_max_bytes: 262144\n"), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.InlineMediaInputMaxBytes != 0 {
+		t.Fatalf("inline_media_input_max_bytes = %d with only the text bound set, want 0 (off)", d.InlineMediaInputMaxBytes)
+	}
+	d = DispatchConfig{}
+	if err := yaml.Unmarshal([]byte("inline_media_input_max_bytes: 65536\n"), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.InlineMediaInputMaxBytes != 65536 || d.InlineInputMaxBytes != 0 {
+		t.Fatalf("media bound %d, text bound %d; want 65536 and 0", d.InlineMediaInputMaxBytes, d.InlineInputMaxBytes)
+	}
+}
+
 // The two local order limits are read from the dispatch section.
 func TestDispatchLocalOrderLimitsAreRead(t *testing.T) {
 	var d DispatchConfig
@@ -158,5 +177,21 @@ func TestDispatchLocalOrderLimitsAreRead(t *testing.T) {
 	}
 	if d.MaxOutputTokens != 2048 || d.MaxInputBytes != 8192 || d.AnchorMaxSequenceTokens != 1500 || d.AnchorInputBytesPerToken != 3 {
 		t.Fatalf("limits = %+v", d)
+	}
+}
+
+func TestDispatchEarlyTextInferenceDefaultsToOff(t *testing.T) {
+	var d DispatchConfig
+	if err := yaml.Unmarshal([]byte("inline_input_max_bytes: 262144\n"), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.EarlyTextInference {
+		t.Fatal("early_text_inference must default to false")
+	}
+	if err := yaml.Unmarshal([]byte("early_text_inference: true\n"), &d); err != nil {
+		t.Fatal(err)
+	}
+	if !d.EarlyTextInference {
+		t.Fatal("early_text_inference must parse true when enabled")
 	}
 }

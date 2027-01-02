@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -86,6 +87,56 @@ var (
 	// from the local worker so TaskRunner halts immediately without retrying (中-2).
 	ErrMM7ContentPolicyRefused = errors.New("mm7 content policy refused (HTTP 451)")
 )
+
+// mm7EngineStateUncertainError wraps an error from an MM7 generation POST when
+// no definitive non-hung HTTP status response was received, leaving it
+// unconfirmed whether the local worker's inference thread has exited.
+type mm7EngineStateUncertainError struct {
+	err error
+}
+
+func (e *mm7EngineStateUncertainError) Error() string { return e.err.Error() }
+func (e *mm7EngineStateUncertainError) Unwrap() error { return e.err }
+
+// IsMM7EngineStateUncertain reports whether err came from an MM7 generation
+// POST whose server-side GPU execution state is unconfirmed: a client/context
+// timeout or transport disconnect before an HTTP status response arrived, an
+// HTTP 504 request_timeout / 499 client_disconnected where asyncio.wait_for
+// returned while the underlying ThreadPoolExecutor GPU thread may still be
+// running, or an explicit worker_hung status. Pre-POST PutStageInput errors,
+// HTTP 200 response-body read/size errors (sent only after run_ivc_blocking
+// exited and released the GPU slot), and other definite HTTP status responses
+// (e.g. 408, 409, 429, 451, 500, 503 verify_backlog_high / insufficient_vram)
+// return false.
+func IsMM7EngineStateUncertain(err error) bool {
+	var target *mm7EngineStateUncertainError
+	return errors.As(err, &target)
+}
+
+func wrapMM7GenerationPostError(status int, err error) error {
+	if err == nil {
+		return nil
+	}
+	if status == http.StatusOK {
+		return err
+	}
+	if errors.Is(err, ErrMM7UntrustedEndpoint) || errors.Is(err, ErrMM7RedirectRefused) || errors.Is(err, ErrMM7SecretInvalid) {
+		return err
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return err
+	}
+	var svcErr *ServiceError
+	if errors.As(err, &svcErr) {
+		if svcErr.Status == http.StatusGatewayTimeout ||
+			svcErr.Status == 499 ||
+			strings.Contains(strings.ToLower(svcErr.Message), "worker_hung") {
+			return &mm7EngineStateUncertainError{err: err}
+		}
+		return err
+	}
+	return &mm7EngineStateUncertainError{err: err}
+}
 
 // ValidateMM7OrderID checks the canonical 64-lowercase-hex order ID rule
 // enforced by cortexd and llm-multimodal-worker (R3-13 L-1: rejects ".", "..",
@@ -838,6 +889,50 @@ func (c *MM7LoopbackClient) Healthz(ctx context.Context) error {
 	return nil
 }
 
+// Idle probes GET /healthz across BaseURL and any mapped ModelBaseURLs and
+// reports whether every configured MM7 worker process is healthy and idle
+// (!busy && queue_depth == 0). A 404 answer from a minimal test server that
+// does not expose /healthz leaves supported false and idle true.
+func (c *MM7LoopbackClient) Idle(ctx context.Context) (idle, supported bool, err error) {
+	if _, _, _, err := c.ValidateConfig(); err != nil {
+		return false, false, err
+	}
+	timeout := min(orDefault(c.FetchTimeout, MM7DefaultFetchTimeout), 5*time.Second)
+	for _, baseURL := range c.AllBaseURLs() {
+		sub := *c
+		sub.BaseURL = baseURL
+		sub.ModelBaseURLs = nil
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		body, _, _, reqErr := sub.doRequest(reqCtx, http.MethodGet, "/healthz", nil, nil, maxServiceJSONBytes, false, true)
+		cancel()
+		if reqErr != nil {
+			var svcErr *ServiceError
+			if errors.As(reqErr, &svcErr) && svcErr.Status == http.StatusNotFound {
+				continue
+			}
+			return false, true, reqErr
+		}
+		supported = true
+		var snap struct {
+			Status     string `json:"status"`
+			Hung       bool   `json:"hung"`
+			Reason     string `json:"reason"`
+			Busy       *bool  `json:"busy"`
+			QueueDepth *int   `json:"queue_depth"`
+		}
+		if err := json.Unmarshal(body, &snap); err != nil {
+			return false, true, fmt.Errorf("decode mm7 /healthz (%s): %w", baseURL, err)
+		}
+		if snap.Hung || (snap.Status != "" && snap.Status != "ok") {
+			return false, true, fmt.Errorf("mm7 worker unhealthy (%s): status=%q hung=%v reason=%q", baseURL, snap.Status, snap.Hung, snap.Reason)
+		}
+		if (snap.Busy != nil && *snap.Busy) || (snap.QueueDepth != nil && *snap.QueueDepth > 0) {
+			return false, true, nil
+		}
+	}
+	return true, supported, nil
+}
+
 // MM7URLReadyz holds the detailed readiness and capability state reported by one
 // authenticated MM7 worker URL on GET /internal/ivc/readyz (D-9, E-1, E-5, E-8).
 type MM7URLReadyz struct {
@@ -1303,9 +1398,9 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 		}
 		// JSON base64 response is ~4/3 of raw PNG bytes per image plus JSON wrapper.
 		respLimit := maxBytes*int64(wantN)*2 + 4096
-		body, hdr, _, dErr := target.doRequest(reqCtx, http.MethodPost, endpoint, ivcHeaders, encoded, respLimit, true, true)
+		body, hdr, status, dErr := target.doRequest(reqCtx, http.MethodPost, endpoint, ivcHeaders, encoded, respLimit, true, true)
 		if dErr != nil {
-			return Generated{}, dErr
+			return Generated{}, wrapMM7GenerationPostError(status, dErr)
 		}
 		respHeaders = hdr
 		parsedFile, pErr := unpackMM7ImageResponseBody(body, wantN, maxBytes)
@@ -1381,9 +1476,9 @@ func (c *MM7LoopbackClient) GenerateWithInput(
 		if mErr != nil {
 			return Generated{}, fmt.Errorf("encode mm7 speech request: %w", mErr)
 		}
-		body, hdr, _, dErr := target.doRequest(reqCtx, http.MethodPost, "/audio/speech", ivcHeaders, encoded, maxBytes, true, true)
+		body, hdr, status, dErr := target.doRequest(reqCtx, http.MethodPost, "/audio/speech", ivcHeaders, encoded, maxBytes, true, true)
 		if dErr != nil {
-			return Generated{}, dErr
+			return Generated{}, wrapMM7GenerationPostError(status, dErr)
 		}
 		respHeaders = hdr
 		body = canonicalizeMM7StreamingWAV(body, entry.Speech.Channels, entry.Speech.SampleRate)

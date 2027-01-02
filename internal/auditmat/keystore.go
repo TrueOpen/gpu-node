@@ -77,9 +77,12 @@ type Usage struct {
 type KeyStore struct {
 	dir    string
 	limits Limits
-	// parkMu guards the parked bundles (parked.go), which are on disk only.
-	parkMu sync.Mutex
-	mu     sync.Mutex
+	// parkMu guards the parked bundles (parked.go), which are on disk only: held
+	// for reading with one task's bundle (lockParked), for writing to list them.
+	parkMu    sync.RWMutex
+	parkingMu sync.Mutex
+	parking   map[[32]byte]chan struct{} // tasks whose bundle is being changed
+	mu        sync.Mutex
 	used   int64
 	sizes  map[[32]byte]int64
 	brake  atomic.Bool
@@ -613,6 +616,52 @@ func (s *KeyStore) PhaseMaterial(chainID string, taskID [32]byte, phase string) 
 // zeroes the key.
 func (s *KeyStore) RetainedMaterial(chainID string, taskID [32]byte) ([32]byte, auditmaterial.Key, []byte, bool, error) {
 	return s.phaseMaterial(chainID, taskID, func(string) bool { return true })
+}
+
+// HasRetainedMaterial reports whether any phase of taskID has its key and
+// sealed envelope retained in the key directory (PreparePhase), without reading
+// the envelope bytes into memory.
+func (s *KeyStore) HasRetainedMaterial(chainID string, taskID [32]byte) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.taskDir(taskID)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".phase")
+		if !ok {
+			continue
+		}
+		fpRaw, err := hex.DecodeString(name)
+		if err != nil || len(fpRaw) != 32 {
+			continue
+		}
+		var fp [32]byte
+		copy(fp[:], fpRaw)
+		keyRaw, err := os.ReadFile(filepath.Join(dir, name+".key"))
+		if err != nil {
+			continue
+		}
+		key, err := auditmaterial.KeyFromBytes(keyRaw)
+		auditmaterial.ZeroBytes(keyRaw)
+		if err != nil {
+			continue
+		}
+		match := auditmaterial.Fingerprint(chainID, taskID, key) == fp
+		key.Zero()
+		if !match {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(dir, name+".enc")); err == nil && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *KeyStore) phaseMaterial(chainID string, taskID [32]byte, match func(string) bool) ([32]byte, auditmaterial.Key, []byte, bool, error) {

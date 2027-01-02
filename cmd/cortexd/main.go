@@ -449,7 +449,10 @@ func runDaemon(ctx context.Context, cfg config.Config) error {
 	if auditRunner != nil {
 		runners = append(runners, auditRunner.Run)
 	}
-	auditMaterial, err := newAuditMaterialPlane(cfg, runtime, diffusion)
+	var auditMaterial *daemon.AuditMaterialPlane
+	if err = checkLifecycleCap(ctx, cfg, runtime); err == nil {
+		auditMaterial, err = newAuditMaterialPlane(cfg, runtime, diffusion)
+	}
 	if err != nil {
 		cleanupRuntime()
 		stopRuntime()
@@ -608,6 +611,16 @@ func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *da
 					LastSuccessUnix:     snap.LastSuccessUnix,
 					RetainedBytes:       snap.RetainedBytes,
 				}
+			}
+		}
+		if rt.Dispatch != nil {
+			skipped := rt.Dispatch.Skipped()
+			state.SkippedMessages = []observability.SkippedMessageRow{{Kind: "offer", Count: skipped.Offers()}, {Kind: "record_result", Count: skipped.RecordResults()},
+				{Kind: "session_notice", Count: skipped.SessionNotices()}}
+			c := rt.Dispatch.Plane().InlineOfferCounts()
+			state.InlineOfferInputs = []observability.InlineOfferInputRow{
+				{Kind: "text", Used: true, Count: c.TextUsed}, {Kind: "text", Count: c.TextUnused},
+				{Kind: "media", Used: true, Count: c.MediaUsed}, {Kind: "media", Count: c.MediaUnused},
 			}
 		}
 		if rt.Store != nil && rt.Dispatch != nil {
@@ -1291,6 +1304,7 @@ func newTaskRunnerWithDiffusion(cfg config.Config, rt *daemon.Runtime, diffusion
 		Diagnostic:                 logTaskRunnerDiagnostic,
 		OnQuarantinedEffect:        logQuarantinedKeeperEffect,
 		Diffusion:                  diffusion,
+		EarlyTextInference:         cfg.Dispatch.EarlyTextInference,
 	}
 	link := wireDispatchRunnerConfig(&runnerCfg, rt)
 	if err := wireReleaseSlotAtDelivery(&runnerCfg, cfg, link); err != nil {

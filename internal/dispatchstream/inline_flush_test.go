@@ -44,6 +44,63 @@ func TestStreamDeclaresTheInlineCapability(t *testing.T) {
 	}
 }
 
+// The bound for image, video and speech orders has its own header: each of the
+// two settings declares itself and nothing of the other, and a node with both
+// off sends the headers it always sent.
+func TestStreamDeclaresTheInlineMediaCapabilityOnItsOwn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text, media         uint64
+		wantText, wantMedia string
+	}{
+		"both off (default)": {0, 0, "", ""},
+		"text only":          {dispatch.RecommendedInlineInputMaxBytes, 0, "262144", ""},
+		"media only":         {0, dispatch.RecommendedInlineMediaInputMaxBytes, "", "65536"},
+		"both":               {dispatch.RecommendedInlineInputMaxBytes, dispatch.MaxInlineInputBytes, "262144", "524288"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := startSession(t, func(c *Config) { c.InlineInputMaxBytes, c.InlineMediaInputMaxBytes = tc.text, tc.media })
+			for _, when := range []string{"first binding", "after a reconnect"} {
+				c, _ := h.bind(t)
+				for header, want := range map[string]string{
+					dispatch.InlineInputCapabilityHeader: tc.wantText, dispatch.InlineMediaInputCapabilityHeader: tc.wantMedia,
+				} {
+					got := c.stream.RequestHeader().Values(header)
+					if (want == "" && len(got) != 0) || (want != "" && (len(got) != 1 || got[0] != want)) {
+						t.Errorf("%s: %s = %q, want %q", when, header, got, want)
+					}
+				}
+				c.disconnect()
+			}
+		})
+	}
+	h := startSession(t, nil)
+	cfg := h.cfg
+	cfg.Store = newTestStore(t)
+	cfg.InlineMediaInputMaxBytes = dispatch.MaxInlineInputBytes + 1
+	if _, err := New(cfg); err == nil {
+		t.Fatal("an inline media bound above the protocol ceiling was accepted")
+	}
+}
+
+// A Builder must send only what a node declared it decodes: a frame whose
+// message this node does not know ends the stream, the message is not
+// delivered, and the node binds again. Nothing is taken from the frame and no
+// cursor is confirmed for it.
+func TestUnknownStreamMessageEndsTheBinding(t *testing.T) {
+	h := startSession(t, nil)
+	c, nonce := h.bind(t)
+	f := revokeFrame(nonce, 1, revoke(t, 1, builderKeyHex))
+	f.Message = nil
+	// Field 63, length-delimited, empty: a message of a later protocol.
+	f.ProtoReflect().SetUnknown([]byte{0xFA, 0x03, 0x00})
+	c.send(f)
+	c.waitGone()
+	_, _ = h.bind(t)
+	if n := len(h.handler.calls()); n != 0 {
+		t.Fatalf("handler called %d times", n)
+	}
+}
+
 // The receive bound of a stream is the one frame bound of the protocol,
 // whatever inline bound the node declares: declaring inline input does not
 // let a Builder send larger frames.

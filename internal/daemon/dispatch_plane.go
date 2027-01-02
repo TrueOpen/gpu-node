@@ -139,15 +139,18 @@ func NewDispatchPlane(ctx context.Context, cfg DispatchPlaneConfig) (*DispatchPl
 	warnAnchorSequenceLimit(cfg.Logger, d.AnchorMaxSequenceTokens, d.MaxOutputTokens, d.MaxInputBytes, cfg.AnchorAdmission)
 	disp, err := NewDispatcher(ctx, DispatcherConfig{
 		ChainID: cfg.ChainID, Operator: cfg.Operator, FeeDenom: cfg.FeeDenom, Profiles: cfg.Profiles, MinPriceBid: d.MinPriceBid, MaxOutputTokens: d.MaxOutputTokens, MaxInputBytes: d.MaxInputBytes,
-		OfferInputCheckOff:      d.OfferInputCheckOff,
+		OfferInputCheckOff: d.OfferInputCheckOff,
 
 		UnrecordedDeliveryLimitOff: d.UnrecordedDeliveryLimitOff,
+		UnrecordedLimits: UnrecordedLimits{MediaAmount: d.UnrecordedMediaMaxFee, MediaAmountAll: d.UnrecordedMediaMaxFeeTotal,
+			IncomeBPS: d.UnrecordedIncomeShareBPS},
 
 		IssueHeightTolerance:    d.IssueHeightToleranceBlocks,
 		StoreInputBeforeAccept:  d.InputStoreBeforeAccept,
 		AttestationAnswerMargin: ms(d.AttestationAnswerMarginMS),
-		InlineInputMaxBytes:     d.InlineInputMaxBytes,
+		InlineInputMaxBytes:     d.InlineInputMaxBytes, InlineMediaInputMaxBytes: d.InlineMediaInputMaxBytes,
 		AsyncInlineInputCommit:  d.AsyncInlineInputCommit,
+		EarlyTextInference:      d.EarlyTextInference,
 		AnchorMaxSequenceTokens: d.AnchorMaxSequenceTokens, AnchorInputBytesPerToken: d.AnchorInputBytesPerToken, AnchorRequireSequenceLimit: true,
 		SweepEvery: cfg.SweepEvery, Chain: cfg.DispatchChain, Local: cfg.Local, Anchor: cfg.Anchor, AnchorAdmission: cfg.AnchorAdmission, ChainPause: cfg.ChainPause, Admission: cfg.Admission, AuditOnly: cfg.AuditOnly, Diffusion: cfg.Diffusion, AuditMaterial: cfg.AuditMaterial, MaterialRoom: cfg.MaterialRoom, MaterialReservationGraceBlocks: cfg.MaterialReservationGraceBlocks, Handraise: hr, Leases: leases,
 		Infer: cfg.Runner, Inputs: cfg.Evidence, Evidence: cfg.Evidence, OutputConfirmation: storedOutputConfirmation(cfg.Evidence), TrashGrace: cfg.TrashGrace, Sign: cfg.Sign, Store: cfg.Store, Builders: dEnq,

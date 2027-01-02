@@ -24,6 +24,10 @@ func TestWireDispatchRunnerConfigWithoutStreamsLeavesTheRunnerAlone(t *testing.T
 	if got := workloadRunners(&daemon.Runtime{}, daemon.NewTaskRunner(daemon.TaskRunnerConfig{})); len(got) != 1 {
 		t.Fatalf("workload runners = %d, want the task runner only", len(got))
 	}
+	var parsed config.Config
+	if parsed.Dispatch.EarlyTextInference {
+		t.Fatal("dispatch.early_text_inference must default to false")
+	}
 }
 
 // S6 Q9: a per-ticket evidence scope follows its task's cleanup status.

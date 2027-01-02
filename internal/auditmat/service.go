@@ -67,6 +67,30 @@ type Chain interface {
 	TaskBuilders(ctx context.Context, taskID [32]byte) ([]string, error)
 }
 
+// LifecycleCapReader is the part of a Chain that states its longest audit, zero
+// when it states none. With it nothing is destroyed for its age before the chain's
+// own limit has passed too, and not while that limit cannot be read.
+type LifecycleCapReader interface {
+	MaxAuditLifecycleBlocks(ctx context.Context) (uint64, error)
+}
+
+// pastCap reports whether material counted from base is older than both this
+// node's cap and the chain's at head.
+func (s *Service) pastCap(ctx context.Context, base, head uint64) (bool, error) {
+	if head <= base+s.cfg.LifecycleCapBlocks {
+		return false, nil
+	}
+	reader, ok := s.chain.(LifecycleCapReader)
+	if !ok {
+		return true, nil
+	}
+	chain, err := reader.MaxAuditLifecycleBlocks(ctx)
+	if err != nil {
+		return false, fmt.Errorf("the chain's longest audit: %w", err)
+	}
+	return head > base+chain, nil
+}
+
 // TaskRef names one task this Worker executed.
 type TaskRef struct {
 	TaskID [32]byte
@@ -366,7 +390,12 @@ func (s *Service) Advance(ctx context.Context, task TaskRef) (Status, error) {
 		return StatusDone, fmt.Errorf("auditmat: task %x is another Worker's", task.TaskID)
 	}
 	concluded := view.GetConclusion() != taskv1.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED
-	capped := view.GetDrawHeight() != 0 && head > view.GetDrawHeight()+s.cfg.LifecycleCapBlocks
+	capped := false
+	if view.GetDrawHeight() != 0 && view.GetSampled() && !concluded {
+		if capped, err = s.pastCap(ctx, view.GetDrawHeight(), head); err != nil {
+			return StatusPending, err
+		}
+	}
 	if concluded || capped || (view.GetDrawHeight() != 0 && !view.GetSampled()) {
 		// Concluded, past the hard cap, or drawn and not sampled: nothing of
 		// this task is retained any longer (C4 §3.2).
@@ -471,7 +500,11 @@ func (s *Service) notFound(ctx context.Context, st *taskState, task TaskRef) (St
 	if err != nil {
 		return StatusPending, err
 	}
-	if head <= state.LifecycleBase()+s.cfg.LifecycleCapBlocks {
+	past, err := s.pastCap(ctx, state.LifecycleBase(), head)
+	if err != nil {
+		return StatusPending, err
+	}
+	if !past {
 		return StatusIdle, nil
 	}
 	if err := s.destroy(task.TaskID); err != nil {
@@ -643,6 +676,10 @@ func (s *Service) material(ctx context.Context, st *taskState, task TaskRef, pha
 // at first may have its bundle parked on disk (parked.go). Otherwise the bundle
 // is built from the sources. The caller zeroes the result.
 func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
+	return s.plaintextTimed(ctx, task, &saveTimes{})
+}
+
+func (s *Service) plaintextTimed(ctx context.Context, task TaskRef, t *saveTimes) ([]byte, error) {
 	if _, key, envelope, ok, err := s.cfg.Keys.RetainedMaterial(s.cfg.ChainID, task.TaskID); err != nil {
 		return nil, err
 	} else if ok {
@@ -660,7 +697,9 @@ func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
 		s.cfg.Log.Error("ALARM: the audit material kept on disk does not open; building the bundle again",
 			"task", fmt.Sprintf("%x", task.TaskID), "error", err)
 	}
+	at := time.Now()
 	bundle, err := s.source.Bundle(ctx, task)
+	lap(&at, &t.read)
 	if err != nil {
 		if errors.Is(err, ErrUnsupportedProfile) {
 			return nil, err
@@ -669,6 +708,7 @@ func (s *Service) plaintext(ctx context.Context, task TaskRef) ([]byte, error) {
 	}
 	packed, err := auditmaterial.Pack(bundle)
 	bundle.Zero()
+	lap(&at, &t.pack)
 	return packed, err
 }
 

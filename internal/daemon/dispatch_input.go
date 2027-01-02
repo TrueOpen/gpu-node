@@ -241,6 +241,7 @@ func (d *Dispatcher) commitInlineInputAsync(ctx context.Context, enq DispatchEnq
 	d.inputCommitWG.Add(1)
 	commit := func() {
 		defer d.inputCommitWG.Done()
+		defer d.settleEarlyInfer(ticket) // after syncInputCommit, which ends the commit
 		ctx, cancel := context.WithTimeout(context.Background(), inlineInputCommitTimeout)
 		defer cancel()
 		// As in HandleOffer, the store writes share one WAL sync:

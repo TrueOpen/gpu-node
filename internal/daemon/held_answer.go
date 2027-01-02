@@ -33,10 +33,15 @@ const heldAnswerFailingWarn = time.Minute
 // A failed read keeps the previous answer and does not make it younger. If the
 // read a caller waited for fails as well, that caller still gets the previous
 // answer; a warning is logged once reads have failed for heldAnswerFailingWarn.
+//
+// With maxAge set the last rule is the other way round: an answer that old is
+// never given out, whether or not the chain can be read, and get reports that
+// nothing is known.
 type heldAnswer[T any] struct {
 	read    func(context.Context) (T, error)
 	settle  func(got T, err error) // called with every outcome, before callers see it; may be nil
 	refresh time.Duration
+	maxAge  time.Duration // zero: heldAnswerRefreshes intervals, and failed reads leave the answer in use
 	timeout time.Duration
 	now     func() time.Time
 	log     *slog.Logger
@@ -50,16 +55,64 @@ type heldAnswer[T any] struct {
 	notUntil time.Time // no read before this (hold)
 	reading  chan struct{}
 
+	lastErr      error     // what the last read failed with, nil once one succeeds
 	failingSince time.Time // when the first of the reads that failed in a row began
 	warned       bool
 }
 
+// young reports whether the held answer may be used without waiting for the
+// next one. mu is held.
+func (h *heldAnswer[T]) young(now time.Time) bool {
+	limit := h.maxAge
+	if limit == 0 {
+		limit = heldAnswerRefreshes * h.refresh
+	}
+	return h.known && now.Sub(h.goodAt) < limit
+}
+
+// due reports whether a read may begin: none is out, and the last one began at
+// least one interval ago. mu is held.
+func (h *heldAnswer[T]) due(now time.Time) bool {
+	return h.reading == nil && !now.Before(h.notUntil) && (h.askedAt.IsZero() || now.Sub(h.askedAt) >= h.refresh)
+}
+
+// begin marks a read as out. mu is held; the caller runs ask.
+func (h *heldAnswer[T]) begin(now time.Time) chan struct{} {
+	h.askedAt, h.reading = now, make(chan struct{})
+	return h.reading
+}
+
+// answer is what a caller that waits no longer gets. mu is held.
+func (h *heldAnswer[T]) answer() (last T, known bool) {
+	if h.maxAge != 0 && !h.young(h.now()) {
+		return last, false
+	}
+	return h.last, h.known
+}
+
+// keep starts the read that is due, if any, and returns at once. A loop that
+// calls it keeps the answer fresh without anybody waiting for it.
+func (h *heldAnswer[T]) keep(ctx context.Context) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if now := h.now(); h.due(now) {
+		go h.ask(context.WithoutCancel(ctx), now, h.begin(now))
+	}
+}
+
+// failure is what the last read failed with, nil when it succeeded.
+func (h *heldAnswer[T]) failure() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastErr
+}
+
 // get is the answer to act on. known is false while there is none: the chain
-// never answered, or forget was called.
+// never answered, forget was called, or the answer reached maxAge.
 func (h *heldAnswer[T]) get(ctx context.Context) (last T, known bool) {
 	h.mu.Lock()
 	now := h.now()
-	usable := h.known && now.Sub(h.goodAt) < heldAnswerRefreshes*h.refresh
+	usable := h.young(now)
 	if wait := h.reading; wait != nil {
 		if usable {
 			defer h.mu.Unlock()
@@ -72,15 +125,13 @@ func (h *heldAnswer[T]) get(ctx context.Context) (last T, known bool) {
 		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return h.last, h.known
+		return h.answer()
 	}
-	if now.Before(h.notUntil) || (!h.askedAt.IsZero() && now.Sub(h.askedAt) < h.refresh) {
+	if !h.due(now) {
 		defer h.mu.Unlock()
-		return h.last, h.known
+		return h.answer()
 	}
-	h.askedAt = now
-	done := make(chan struct{})
-	h.reading = done
+	done := h.begin(now)
 	if usable {
 		defer h.mu.Unlock()
 		// The read outlives the offer that found it due.
@@ -91,7 +142,7 @@ func (h *heldAnswer[T]) get(ctx context.Context) (last T, known bool) {
 	h.ask(ctx, now, done)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.last, h.known
+	return h.answer()
 }
 
 func (h *heldAnswer[T]) ask(ctx context.Context, began time.Time, done chan struct{}) {
@@ -106,6 +157,7 @@ func (h *heldAnswer[T]) ask(ctx context.Context, began time.Time, done chan stru
 		h.settle(got, err)
 	}
 	h.report(began, err)
+	h.lastErr = err
 	if err == nil {
 		h.last, h.known, h.goodAt = got, true, began
 	}
@@ -130,7 +182,11 @@ func (h *heldAnswer[T]) report(began time.Time, err error) {
 		if h.known {
 			age = h.now().Sub(h.goodAt).Round(time.Second).String()
 		}
-		h.log.Warn("a chain read keeps failing; its last answer stays in use", "read", h.what,
+		use := "its last answer stays in use"
+		if h.maxAge != 0 {
+			use = "its last answer is not used any more"
+		}
+		h.log.Warn("a chain read keeps failing; "+use, "read", h.what,
 			"failing_for", failed.Round(time.Second), "answer_age", age, "error", err)
 	}
 }

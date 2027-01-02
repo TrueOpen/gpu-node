@@ -752,6 +752,17 @@ type DispatchConfig struct {
 	// bound an order is still accepted and generated, and its output is sent
 	// once the chain has recorded it.
 	UnrecordedDeliveryLimitOff bool `yaml:"unrecorded_delivery_limit_off"`
+	// UnrecordedMediaMaxFee bounds the image, video and speech orders sent ahead
+	// of their record by the sum of their values, per Builder, in atomic units of
+	// the fee denom (an order's value is its max_fee, or its price if that is more); UnrecordedMediaMaxFeeTotal is the same over all Builders. 0
+	// is the default, 20000 and 40000 (0.02 and 0.04 USDC). Text orders are
+	// bounded by their number (16 and 32).
+	UnrecordedMediaMaxFee      uint64 `yaml:"unrecorded_media_max_fee"`
+	UnrecordedMediaMaxFeeTotal uint64 `yaml:"unrecorded_media_max_fee_total"`
+	// UnrecordedIncomeShareBPS is the share of what settled for this node in the
+	// last 24 hours that may be out ahead of its record, when that is more. 0 is
+	// the default, 100 (1%).
+	UnrecordedIncomeShareBPS uint64 `yaml:"unrecorded_income_share_bps"`
 	// IssueHeightToleranceBlocks is how many blocks the issue_height of a
 	// dispatch ticket may be from this node's own height (wire PHASE1_CONTRACT
 	// "Input attestation"). 0 means the default, 50.
@@ -779,6 +790,22 @@ type DispatchConfig struct {
 	// frame bound of the stream (1 MiB). Inline input that is above this
 	// bound, or that comes with another kind of order, is not used.
 	InlineInputMaxBytes uint64 `yaml:"inline_input_max_bytes"`
+	// InlineMediaInputMaxBytes is the same for image, video and speech orders
+	// (IMAGE_GENERATION, VIDEO_GENERATION, SPEECH_GENERATION). It is declared
+	// to the Builders on its own, and neither setting depends on the other.
+	// 0, the default, takes none: the input of such an order is read from the
+	// Builder before the accept, as before. The recommended value is 65536
+	// (64 KiB); the protocol ceiling is 524288. The input is checked the same
+	// way wherever it came from, and the generation starts only once it is
+	// stored.
+	InlineMediaInputMaxBytes uint64 `yaml:"inline_media_input_max_bytes"`
+	// EarlyTextInference asks the engine for a text order that carries its
+	// input (inline_input_max_bytes) as soon as the order has passed every
+	// check and holds its slot, instead of after the accept is sent and the
+	// input stored. Nothing of the answer leaves the node before all of that is
+	// done, as without it; an order that is not accepted, or is withdrawn, ends
+	// the request. Off by default.
+	EarlyTextInference bool `yaml:"early_text_inference"`
 	// AsyncInlineInputCommit commits an inline offer's input on its own
 	// goroutine once the accept is on the stream, so the stream loop takes the
 	// next offer without waiting for the input's file and WAL syncs. Off by
@@ -1154,6 +1181,12 @@ func (c *Config) dispatchProblems() []string {
 	}
 	if d.InlineInputMaxBytes > dispatch.MaxInlineInputBytes {
 		problems = append(problems, fmt.Sprintf("dispatch.inline_input_max_bytes must not exceed %d (the protocol ceiling of inline offer input); 0 turns it off", dispatch.MaxInlineInputBytes))
+	}
+	if d.UnrecordedIncomeShareBPS > 10_000 {
+		problems = append(problems, "dispatch.unrecorded_income_share_bps must not exceed 10000")
+	}
+	if d.InlineMediaInputMaxBytes > dispatch.MaxInlineInputBytes {
+		problems = append(problems, fmt.Sprintf("dispatch.inline_media_input_max_bytes must not exceed %d (the protocol ceiling of inline offer input); 0 turns it off", dispatch.MaxInlineInputBytes))
 	}
 	if s.ReconnectMaxMS != 0 && s.ReconnectMinMS > s.ReconnectMaxMS {
 		problems = append(problems, "dispatch.stream.reconnect_min_ms must not exceed dispatch.stream.reconnect_max_ms")

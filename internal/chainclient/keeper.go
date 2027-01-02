@@ -202,6 +202,8 @@ func (c *KeeperABCIClient) Params(ctx context.Context) (ParamsSnapshot, error) {
 	return ParamsSnapshot{
 		ServiceUnbondingPeriodBlocks: Uint64String(params.Service.ServiceUnbondingPeriodBlocks),
 		DailySupportWindowBlocks:     Uint64String(epochLength * supportWindowEpochs),
+		EpochLengthBlocks:            Uint64String(epochLength),
+		CandidatePoolBuildLeadBlocks: Uint64String(params.GetCandidatePool().GetCandidatePoolBuildLeadBlocks()),
 		MaxManifestURIBytes:          params.GetModel().GetMaxManifestUriBytes(),
 	}, nil
 }

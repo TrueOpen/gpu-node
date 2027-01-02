@@ -932,6 +932,56 @@ func TestUnknownTaskIsDestroyedAfterTheLifecycleCap(t *testing.T) {
 	}
 }
 
+// cappedChain states its longest audit.
+type cappedChain struct {
+	*fakeChain
+	longest uint64
+	err     error
+}
+
+func (c *cappedChain) MaxAuditLifecycleBlocks(context.Context) (uint64, error) {
+	return c.longest, c.err
+}
+
+// Material older than this node's cap is kept while the chain can still audit the
+// task, and while the chain's limit cannot be read, whether the chain still answers
+// for the task or not.
+func TestMaterialIsKeptAsLongAsTheChainAudits(t *testing.T) {
+	const longest = DefaultLifecycleCapBlocks + 80_000
+	for _, known := range []bool{true, false} {
+		f := newFixture(t)
+		if err := f.step(); err != nil {
+			t.Fatal(err)
+		}
+		chain := &cappedChain{fakeChain: f.chain, longest: longest}
+		f.svc.chain = chain
+		if !known {
+			f.chain.mu.Lock()
+			delete(f.chain.views, f.task.TaskID)
+			f.chain.mu.Unlock()
+		}
+		at := func(head uint64) (Status, error) {
+			f.chain.mu.Lock()
+			f.chain.head = head
+			f.chain.mu.Unlock()
+			return f.svc.Advance(context.Background(), f.task)
+		}
+		for _, head := range []uint64{90 + DefaultLifecycleCapBlocks + 1, 90 + longest} {
+			if status, _ := at(head); status == StatusDone || !f.keys.Has(f.task.TaskID) {
+				t.Fatalf("known %v: destroyed at %d, the chain audits until %d", known, head, 90+longest)
+			}
+		}
+		chain.err = errors.New("connection refused")
+		if status, err := at(90 + longest + 1); err == nil || status == StatusDone || !f.keys.Has(f.task.TaskID) {
+			t.Fatalf("known %v: destroyed without the chain's limit: %v %v", known, status, err)
+		}
+		chain.err = nil
+		if status, err := at(90 + longest + 1); err != nil || status != StatusDone || f.keys.Has(f.task.TaskID) {
+			t.Fatalf("known %v: kept past both limits: %v %v", known, status, err)
+		}
+	}
+}
+
 // H6: the key directory refuses to prepare material above its byte or task
 // limit, never refuses a receipt or task state, never evicts, and reports the
 // admission brake from 80% of a limit; it measures what it holds on reopen.

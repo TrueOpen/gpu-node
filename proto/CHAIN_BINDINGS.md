@@ -3,11 +3,12 @@
 ## Current descriptor (not a release)
 
 `proto/testdata/wire-v1-offchain.binpb` (SHA-256
-`e39a00815d0053c8ce08517671a34c03bf73bbc3738a355913fa847ef9d691cb`) is the
-`buf build` (buf v1.71.0) of TrueOpen/wire `release/v0.7-usdc` at
-`f194603efdad`, which adds the pause for faults of being late, the freeze of a
-Worker's pay with its reviews, and the service pause of a Worker (wire #129,
-#132) to `0e00282a9ee0`. go.mod pins the same commit; it is not a release tag.
+`575f9b0da3c863179fbf2c97824e1357b2fa9b90a679c48860a593e32b1a678a`) is the
+`buf build` (buf v1.71.0) of TrueOpen/wire
+`release/v0.7-usdc` at `e3519ccef592`, which adds to `c56c8a7` (the input of a media
+order with the offer and the session notice of the dispatch stream, wire #137) the
+reject code, the queries and the panel state of a chain without reference
+Verifiers (wire #136). go.mod pins the same commit; it is not a release tag.
 
 ## Off-chain integration descriptor (its predecessor, not a release)
 

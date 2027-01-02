@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/TrueOpen/cortex/internal/store"
 	"github.com/TrueOpen/cortex/internal/store/layout"
@@ -29,6 +30,11 @@ type DispatchLeases struct {
 	mu        sync.Mutex
 	held      uint32
 	finishing uint32
+	// stopping are the slots kept for stopped executions that have not
+	// returned, by ticket, with the time of the stop; intakeClosed is
+	// CloseIntake's (dispatch_stopping.go).
+	stopping     map[layout.StoredHash]time.Time
+	intakeClosed bool
 }
 
 // NewDispatchLeases counts the leases already held, so a restart resumes
@@ -111,7 +117,7 @@ func (l *DispatchLeases) Finishing() (finishing, limit uint32) {
 func (l *DispatchLeases) Acquire(ctx context.Context, lease layout.WorkerLease) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	ok, created, err := layout.AcquireWorkerLease(ctx, l.st, lease, l.capacity)
+	ok, created, err := layout.AcquireWorkerLease(ctx, l.st, lease, l.openLocked())
 	if err != nil {
 		return false, err
 	}
@@ -173,17 +179,15 @@ func (l *DispatchLeases) ReleaseTaskOf(ctx context.Context, taskID, ticket layou
 	return released, nil
 }
 
-// FreeSlots is capacity minus held leases (CD §4.2.0 free_slot_count);
-// finishing leases are not held against it. It
-// reads only the in-memory count, so it takes no context; WithLeaseSlots adapts
-// it to HandraiseLocal.FreeSlots(ctx).
+// FreeSlots is capacity minus held leases (CD §4.2.0 free_slot_count) and
+// minus the slots of stopped executions that have not returned; finishing
+// leases are not held against it. It reads only the in-memory count, so it
+// takes no context; WithLeaseSlots adapts it to HandraiseLocal.FreeSlots(ctx).
 func (l *DispatchLeases) FreeSlots() (uint32, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.held >= l.capacity {
-		return 0, true
-	}
-	return l.capacity - l.held, true
+	open := l.openLocked()
+	return open - min(open, l.held), true
 }
 
 // WithLeaseSlots is the lease-backed HandraiseLocal.FreeSlots(ctx) (Q10, Q18):

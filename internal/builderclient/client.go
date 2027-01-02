@@ -388,6 +388,9 @@ type InlineMediaDelivery struct {
 	// OutputChunkSignature is 64 bytes (r||s); empty sends no signature header.
 	OutputChunkSignature []byte
 	Data                 []byte
+	// Release, when set, is waited for before the last inlineTailBytes of Data
+	// are sent. An error ends the upload, which is then not to be tried again.
+	Release func(context.Context) error
 }
 type SubmitVerifyCommitRequest struct{ Commit nodewire.VerifyCommitV1 }
 type SubmitVerifyResultRequest struct{ Receipt nodewire.ResultReceiptV3 }

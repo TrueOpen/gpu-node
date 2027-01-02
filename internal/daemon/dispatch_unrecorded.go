@@ -36,22 +36,39 @@ import (
 //   - pending: orders being delivered ahead of a record that may still land;
 //   - missed: delivered orders whose record did not land by the deadline.
 //
-// Either of two conditions is enough: the count is within a small fixed start
-// (a node with no income yet serves its first orders normally), or the value
-// is within a share of what settled for this node in the last 24 hours (a
-// busy Builder is bounded by the business it brings, not by a count).
+// Either of two conditions is enough. One is a small fixed start, so that a node
+// with no income yet serves its first orders normally: a number of text orders,
+// and for image, video and speech orders, whose prices lie far apart, a sum of
+// their values (unrecordedOrderOf). Neither kind takes from the other's start. The other condition is
+// a share of what settled for this node in the last 24 hours (a busy Builder is
+// bounded by the business it brings); there is one such share, and the orders of
+// both kinds together have to be within it.
+//
+// A media order worth more than the start is never within it and has the share alone.
+// It waits for its record like any order above the bound. That costs the user
+// nothing as a rule: the dear orders are the videos, which take tens of seconds to
+// generate, and a record takes a few blocks.
 const (
-	// unrecordedStartUnits is the start per Builder: 16 text orders or 2
-	// image, video or speech orders (unrecordedMediaUnits each).
-	unrecordedStartUnits    = 16
-	unrecordedStartUnitsAll = 32
-	unrecordedMediaUnits    = 8
-	// unrecordedCreditBPS is the share of the last 24 hours' settled income.
-	unrecordedCreditBPS = 100
+	// unrecordedStartText is the start of text orders per Builder, and
+	// unrecordedStartTextAll over all Builders.
+	unrecordedStartText    = 16
+	unrecordedStartTextAll = 32
+	// The start of image, video and speech orders in atomic units of the fee
+	// denom, 0.02 and 0.04 USDC (UnrecordedLimits).
+	defaultUnrecordedMediaAmount    = 20_000
+	defaultUnrecordedMediaAmountAll = 40_000
+	// defaultUnrecordedIncomeBPS is the share of the last 24 hours' settled income.
+	defaultUnrecordedIncomeBPS = 100
+	// unrecordedTextUnits and unrecordedMediaUnits tell the two kinds apart in the
+	// stored state.
+	unrecordedTextUnits  = 1
+	unrecordedMediaUnits = 8
 	// A missed record is forgiven, oldest first, after this many consecutive
 	// records on time from the same Builder, once what settled for this node
 	// through that Builder meanwhile is this many times the missed order's value
-	// (many small orders do not make up for a large one), or after this long.
+	// (many small orders do not make up for a large one). A text order is also
+	// forgiven after this long; a media order is forgiven by records and income
+	// alone.
 	unrecordedForgiveStreak = 20
 	unrecordedForgiveIncome = 10
 	unrecordedForgiveEvery  = 24 * time.Hour
@@ -65,6 +82,29 @@ const unrecordedHoldReason = "delivery waits for the order's record on chain: to
 
 const eventTaskSettled = "task.v1.EventTaskSettled"
 
+// UnrecordedLimits are the amounts of the bound that an operator can set; zero is
+// the default.
+type UnrecordedLimits struct {
+	// MediaAmount and MediaAmountAll are the start of image, video and speech
+	// orders per Builder and over all Builders, by value in atomic units.
+	MediaAmount, MediaAmountAll uint64
+	// IncomeBPS is the share of the last 24 hours' settled income.
+	IncomeBPS uint64
+}
+
+func (u UnrecordedLimits) withDefaults() UnrecordedLimits {
+	if u.MediaAmount == 0 {
+		u.MediaAmount = defaultUnrecordedMediaAmount
+	}
+	if u.MediaAmountAll == 0 {
+		u.MediaAmountAll = defaultUnrecordedMediaAmountAll
+	}
+	if u.IncomeBPS == 0 {
+		u.IncomeBPS = defaultUnrecordedIncomeBPS
+	}
+	return u
+}
+
 var unrecordedStateKey = []byte("dispatch-unrecorded/v1")
 
 type unrecordedOrder struct {
@@ -74,6 +114,8 @@ type unrecordedOrder struct {
 	Amount  uint64 `json:"amount"`
 	AtUnix  int64  `json:"at"`
 }
+
+func (o unrecordedOrder) text() bool { return o.Units == unrecordedTextUnits }
 
 type incomeBucket struct {
 	StartUnix int64  `json:"start"`
@@ -85,8 +127,8 @@ type unrecordedBuilder struct {
 	Streak int               `json:"streak,omitempty"`
 	// Earned is what settled through this Builder since Streak started.
 	Earned uint64 `json:"earned,omitempty"`
-	// ForgivenUnix is when the last missed record was forgiven by time, or
-	// when the oldest one was added to an empty list.
+	// ForgivenUnix is when the last missed text order was forgiven by time, or
+	// when one was added while none was missed.
 	ForgivenUnix int64          `json:"forgiven,omitempty"`
 	Income       []incomeBucket `json:"income,omitempty"`
 }
@@ -101,6 +143,7 @@ type unrecordedState struct {
 // unrecordedLimit decides which accepted orders are delivered before their
 // record. All methods are safe on a nil receiver (the bound is off).
 type unrecordedLimit struct {
+	limits  UnrecordedLimits
 	mu      sync.Mutex
 	st      *store.Store
 	now     func() time.Time
@@ -109,8 +152,8 @@ type unrecordedLimit struct {
 	pending map[layout.StoredHash]unrecordedOrder
 }
 
-func openUnrecordedLimit(ctx context.Context, st *store.Store, now func() time.Time, log *slog.Logger) (*unrecordedLimit, error) {
-	l := &unrecordedLimit{st: st, now: now, log: log, pending: map[layout.StoredHash]unrecordedOrder{}}
+func openUnrecordedLimit(ctx context.Context, st *store.Store, now func() time.Time, log *slog.Logger, limits UnrecordedLimits) (*unrecordedLimit, error) {
+	l := &unrecordedLimit{limits: limits.withDefaults(), st: st, now: now, log: log, pending: map[layout.StoredHash]unrecordedOrder{}}
 	raw, err := st.GetRaw(ctx, unrecordedStateKey)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -142,22 +185,40 @@ func openUnrecordedLimit(ctx context.Context, st *store.Store, now func() time.T
 	return l, nil
 }
 
-// unrecordedOrderOf values an order at its max_fee: the most it can settle for.
+// unrecordedOrderOf values an order at its max_fee or at its price for all the
+// work it allows, whichever is more.
 func unrecordedOrderOf(rec layout.DispatchRecord) (unrecordedOrder, error) {
 	so := &taskv1.SignedOrderV2{}
 	if err := proto.Unmarshal(rec.SignedOrder, so); err != nil {
 		return unrecordedOrder{}, fmt.Errorf("stored order: %w", err)
 	}
-	fee, ok := new(big.Int).SetString(so.GetOrder().GetMaxFee().GetAtomicUnits(), 10)
+	o := so.GetOrder()
+	fee, ok := new(big.Int).SetString(o.GetMaxFee().GetAtomicUnits(), 10)
 	if !ok || !fee.IsUint64() {
-		return unrecordedOrder{}, fmt.Errorf("max_fee %q is not an amount", so.GetOrder().GetMaxFee().GetAtomicUnits())
+		return unrecordedOrder{}, fmt.Errorf("max_fee %q is not an amount", o.GetMaxFee().GetAtomicUnits())
+	}
+	price, ok := new(big.Int).SetString(o.GetPriceBid().GetAtomicUnits(), 10)
+	if !ok || !price.IsUint64() {
+		return unrecordedOrder{}, fmt.Errorf("price_bid %q is not an amount", o.GetPriceBid().GetAtomicUnits())
+	}
+	work := o.GetGenerationParams().GetMaxOutputTokens()
+	if work == 0 {
+		return unrecordedOrder{}, errors.New("max_output_tokens is not set")
+	}
+	amount := price.Mul(price, new(big.Int).SetUint64(work))
+	amount.Add(amount, big.NewInt(999_999)).Quo(amount, big.NewInt(1_000_000))
+	if fee.Cmp(amount) > 0 {
+		amount = fee
+	}
+	if !amount.IsUint64() {
+		return unrecordedOrder{}, errors.New("price_bid times max_output_tokens is not an amount")
 	}
 	units := unrecordedMediaUnits
-	switch so.GetOrder().GetTaskType() {
+	switch o.GetTaskType() {
 	case sharedv1.TaskType_TASK_TYPE_TEXT_GENERATION, sharedv1.TaskType_TASK_TYPE_CHAT:
-		units = 1
+		units = unrecordedTextUnits
 	}
-	return unrecordedOrder{Ticket: rec.TicketHash.String(), Builder: rec.Builder, Units: units, Amount: fee.Uint64()}, nil
+	return unrecordedOrder{Ticket: rec.TicketHash.String(), Builder: rec.Builder, Units: units, Amount: amount.Uint64()}, nil
 }
 
 // admit counts the order as delivered ahead of its record and returns true, or
@@ -178,7 +239,9 @@ func (l *unrecordedLimit) admit(rec layout.DispatchRecord) bool {
 	}
 	now := l.now()
 	since := now.Add(-unrecordedWindow).Unix()
-	own, all := newExposure(o), newExposure(o)
+	var own, all exposure
+	own.add(o)
+	all.add(o)
 	for _, p := range l.pending {
 		all.add(p)
 		if p.Builder == rec.Builder {
@@ -204,27 +267,37 @@ func (l *unrecordedLimit) admit(rec layout.DispatchRecord) bool {
 			}
 		}
 	}
-	if !own.within(unrecordedStartUnits, ownIncome) || !all.within(unrecordedStartUnitsAll, allIncome) {
+	if !own.within(o, unrecordedStartText, l.limits.MediaAmount, ownIncome, l.limits.IncomeBPS) ||
+		!all.within(o, unrecordedStartTextAll, l.limits.MediaAmountAll, allIncome, l.limits.IncomeBPS) {
 		return false
 	}
 	l.pending[rec.TicketHash] = o
 	return true
 }
 
+// exposure is what is out ahead of its record: text orders by number, media orders
+// by value, and both by value.
 type exposure struct {
-	units  int
-	amount uint64
+	texts         int
+	media, amount uint64
 }
 
-func newExposure(o unrecordedOrder) exposure { return exposure{units: o.Units, amount: o.Amount} }
-
 func (e *exposure) add(o unrecordedOrder) {
-	e.units += o.Units
+	if o.text() {
+		e.texts++
+	} else {
+		e.media = hrAddSat(e.media, o.Amount)
+	}
 	e.amount = hrAddSat(e.amount, o.Amount)
 }
 
-func (e exposure) within(start int, income uint64) bool {
-	return e.units <= start || e.amount <= income/10_000*unrecordedCreditBPS+income%10_000*unrecordedCreditBPS/10_000
+// within reports whether e, which has o in it, is within the start of o's kind or
+// within the share of income.
+func (e exposure) within(o unrecordedOrder, startText int, startMedia, income, bps uint64) bool {
+	if o.text() && e.texts <= startText || !o.text() && e.media <= startMedia {
+		return true
+	}
+	return e.amount <= income/10_000*bps+income%10_000*bps/10_000
 }
 
 // recorded settles a ticket whose record is on chain.
@@ -269,7 +342,7 @@ func (l *unrecordedLimit) missed(ctx context.Context, rec layout.DispatchRecord)
 		return // counted before a restart
 	}
 	o.Builder, o.AtUnix = "", now.Unix()
-	if len(b.Missed) == 0 {
+	if o.text() && !slices.ContainsFunc(b.Missed, unrecordedOrder.text) {
 		b.ForgivenUnix = now.Unix()
 	}
 	b.Missed, b.Streak, b.Earned = append(b.Missed, o), 0, 0
@@ -348,8 +421,12 @@ func (b *unrecordedBuilder) forgiveByRecords() {
 }
 
 func (l *unrecordedLimit) forgiveByTime(b *unrecordedBuilder, now time.Time) {
-	for len(b.Missed) > 0 && now.Sub(time.Unix(b.ForgivenUnix, 0)) >= unrecordedForgiveEvery {
-		b.Missed = b.Missed[1:]
+	for now.Sub(time.Unix(b.ForgivenUnix, 0)) >= unrecordedForgiveEvery {
+		i := slices.IndexFunc(b.Missed, unrecordedOrder.text)
+		if i < 0 {
+			return
+		}
+		b.Missed = slices.Delete(b.Missed, i, i+1)
 		b.ForgivenUnix += int64(unrecordedForgiveEvery / time.Second)
 	}
 }

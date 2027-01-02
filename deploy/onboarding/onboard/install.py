@@ -22,6 +22,8 @@ from .ui import Refused, say, step
 
 SERVICE_USER = "trueopen"
 PORTS = {"engine": 0, "tunnel": 1, "health": 2, "data": 3, "keys": 4, "engine_aux": 5}
+# Audit material is kept this long at most. cortexd does not start with less than the chain's max_audit_lifecycle_blocks.
+LIFECYCLE_CAP_BLOCKS = 275000
 # git: some engines are a checkout and report their version with it, also at run time.
 PACKAGES = {"openssl": "openssl", "git": "git"}
 ADDRESS = re.compile(r"^[a-z]+1[02-9ac-hj-np-z]{38,58}$")
@@ -162,6 +164,7 @@ def node_config(cfg: Dict[str, Any], pin: str) -> Dict[str, Any]:
         audit_material: Dict[str, Any] = {
             "enabled": True,
             "key_dir": f"{root}/ram/audit-keys",
+            "lifecycle_cap_blocks": LIFECYCLE_CAP_BLOCKS,
             "key_service_listen": "",
             "key_service_endpoint": relay_cfg["endpoint"],
             "outbound_relay": {
@@ -177,6 +180,7 @@ def node_config(cfg: Dict[str, Any], pin: str) -> Dict[str, Any]:
         audit_material = {
             "enabled": True,
             "key_dir": f"{root}/ram/audit-keys",
+            "lifecycle_cap_blocks": LIFECYCLE_CAP_BLOCKS,
             "key_service_listen": f"0.0.0.0:{cfg['ports']['keys']}",
             "key_service_endpoint": f"https://{cfg['public_host']}:{cfg['public_port']}",
         }

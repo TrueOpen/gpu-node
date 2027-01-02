@@ -4,14 +4,25 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	hubv1 "github.com/TrueOpen/cortex/proto/hub/v1"
 )
 
 func validPayload(t testing.TB, kind Kind) []byte {
 	t.Helper()
 	hash := strings.Repeat("ab", 32)
 	sig := strings.Repeat("cd", 64)
+	generated := map[Kind]proto.Message{
+		MsgWithdrawModelSupport: &hubv1.MsgWithdrawModelSupport{SubmitterAddress: "trueopen1service", OperatorAddress: "trueopen1operator", ModelId: make([]byte, 32)},
+		MsgReactivateVerifier:   &hubv1.MsgReactivateVerifier{OperatorAddress: "trueopen1operator"},
+	}
 	if kind == MsgChallengeDispatchOmission {
-		payload, err := MarshalDispatchMessage(kind, validOmission())
+		generated[kind] = validOmission()
+	}
+	if msg, ok := generated[kind]; ok {
+		payload, err := MarshalDispatchMessage(kind, msg)
 		if err != nil {
 			t.Fatal(err)
 		}

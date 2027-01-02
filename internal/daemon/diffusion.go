@@ -109,9 +109,11 @@ type DiffusionWorker struct {
 	// keepMaterial, when that plane is on, keeps the material of an order that was
 	// not sampled for an audit that can still come (AuditMaterialPlane.keepUnsampled).
 	keepMaterial atomic.Pointer[func(context.Context, [32]byte) error]
-	// videoKeeper, when the V1 audit material plane is on, parks video orders on
+	// videoKeeper, when the V1 audit material plane is on, parks orders on
 	// disk at delivery and raises their parked height at the lottery draw.
 	videoKeeper atomic.Pointer[videoMaterialKeeper]
+	// saves are the writes of that material at the delivery (media_save.go).
+	saves materialSaves
 
 	// serviceHealthProbed and serviceDeleteOrder record whether the ivc worker
 	// service's /v1/health advertised "delete_order": true.
@@ -134,6 +136,19 @@ type DiffusionWorker struct {
 	// v1Flag holds the chain's v1_protocol_enabled (v1ProtocolOff).
 	v1FlagOnce sync.Once
 	v1Flag     *heldAnswer[v1ProtocolFlag]
+
+	// engineGate coordinates waiting for the media engine to stop on withdrawn
+	// or failed orders and gating the intake of new orders until idle.
+	// Lock ordering: taskExecLock.mu (acquired via lockTaskExecution) ALWAYS
+	// wraps engineGate.mu; engineGate.mu and taskLocksMu are strict leaf locks.
+	engineGate  engineIdleGate
+	taskLocksMu sync.Mutex
+	taskLocks   map[string]*taskExecLock
+
+	// envClasses holds, by model id, what the chain says about this operator's
+	// environment class (operatorEnvClassProblem).
+	envClassMu sync.Mutex
+	envClasses map[[32]byte]*heldAnswer[envClassAnswer]
 }
 
 // DiffusionAuditChain is the chain read the opening watcher needs.
@@ -144,9 +159,13 @@ type DiffusionAuditChain interface {
 
 // DiffusionWorkerConfig configures a DiffusionWorker.
 type DiffusionWorkerConfig struct {
-	Service     *imgvid.Service
-	MM7Loopback *imgvid.MM7LoopbackClient
-	Registry    imgvid.Registry
+	// SaveAtDelivery and SaveBeforeDelivery are audit_material.save_at_delivery
+	// and audit_material.save_before_delivery.
+	SaveAtDelivery     bool
+	SaveBeforeDelivery bool
+	Service            *imgvid.Service
+	MM7Loopback        *imgvid.MM7LoopbackClient
+	Registry           imgvid.Registry
 	// StateDir keeps the task records and the openings fetched for sampled
 	// tasks. It must survive restarts.
 	StateDir string
@@ -214,8 +233,15 @@ type DiffusionWorkerConfig struct {
 	// single-copy MM7 RAM cache limits (defaults: 64 tasks, 256 MiB, R3-13 M-4).
 	MM7CacheMaxEntries int
 	MM7CacheMaxBytes   int64
-	Now                func() time.Time
-	Logger             *slog.Logger
+	// EngineStopLimit bounds how long a withdrawn or failed generation waits for
+	// the local media engine to confirm idle before closing the intake of new
+	// orders and logging an ALARM; zero means DefaultEngineStopLimit (5m).
+	EngineStopLimit time.Duration
+	// EngineIdlePoll paces engine-idle checks while waiting for a stopped or
+	// recovering engine; zero means DefaultEngineIdlePoll (500ms).
+	EngineIdlePoll time.Duration
+	Now            func() time.Time
+	Logger         *slog.Logger
 }
 
 // ErrASRPaidDurationCapExceeded marks an ASR input whose audio duration exceeds the
@@ -373,6 +399,7 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 		tasks:             diffusionTaskStore{dir: filepath.Join(cfg.StateDir, "tasks")},
 		files:             files,
 		log:               cfg.Logger.With("component", "diffusion"),
+		saves:             materialSaves{early: make(chan struct{}, earlySaves)},
 		warned:            map[string]bool{},
 		prefetch:          map[string]*loraPrefetch{},
 		clock:             blockClock{maxAge: diffusionClockMaxAge},
@@ -382,6 +409,7 @@ func NewDiffusionWorker(cfg DiffusionWorkerConfig) (*DiffusionWorker, error) {
 		mm7Cache:          map[string]*mm7TaskArtifacts{},
 		mm7KnownTasks:     map[string]string{},
 		mm7PendingDeletes: map[string]MM7PendingDeleteEntry{},
+		taskLocks:         map[string]*taskExecLock{},
 	}
 	if strings.TrimSpace(cfg.LoraDir) != "" {
 		// R3-CX-06: Sweep any leftover .cas-stream-*.tmp files left by an interrupted download.
@@ -889,9 +917,13 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 		workerLoraReadDir = g.d.cfg.LoraDir
 	}
 	// From here the order is the engine's: its request is out until this
-	// attempt returns.
+	// attempt returns. Serialize per-taskID execution and record persistence
+	// against any background uncommitted-order cleanup from a previous timed-out
+	// attempt so a retried order's committed artifacts can never be deleted.
 	g.d.engineGenerations.Add(1)
 	defer g.d.engineGenerations.Add(-1)
+	unlockTask := g.d.lockTaskExecution(request.RequestID)
+	defer unlockTask()
 	if g.d.isMM7Loopback() {
 		delivery, mErr := g.generateMM7Loopback(ctx, task, request, kind, recorded)
 		if mErr == nil {
@@ -902,9 +934,17 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 	// R5-CX-01: Recompute generation timeout AFTER CAS / LoRA downloads finish so GPU generation
 	// is bounded by the true remaining time to `InferDeadlineHeight`, not pre-download wall time.
 	timeout := g.d.generateTimeout(ctx, task.WorkUnits(), recorded)
+	_, preRecErr := g.d.tasks.get(request.RequestID)
+	uncommitted := errors.Is(preRecErr, os.ErrNotExist)
 	g.d.log.Info("generating a diffusion order", "task_id", task.TaskID, "work_units", task.WorkUnits(),
 		"infer_deadline_height", recorded, "timeout", timeout)
-	commitment, err := g.d.cfg.Service.GenerateWithDirectories(ctx, request, task.Input, casRoot, workerLoraReadDir, timeout)
+	engineCtx, stopDeadline, cancelEngine := g.d.newEngineRequestContext(ctx)
+	commitment, err := g.d.cfg.Service.GenerateWithDirectories(engineCtx, request, task.Input, casRoot, workerLoraReadDir, timeout)
+	cancelEngine()
+	if isOrderWithdrawn(ctx) {
+		g.d.afterWithdrawnServiceOrder(ctx, request.RequestID, request.Model, uncommitted, stopDeadline(), err)
+		return worker.DiffusionDelivery{}, ctx.Err()
+	}
 	if err != nil {
 		if len(request.Loras) > 0 && imgvid.IsLoraUnavailable(err) && g.d.lorasHeld(request) {
 			// Every file is in diffusion.lora_dir with the right hash, yet the
@@ -917,6 +957,7 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 		if imgvid.IsServiceRefusal(err) {
 			return worker.DiffusionDelivery{}, err
 		}
+		g.d.afterFailedServiceOrder(ctx, request.RequestID, request.Model, uncommitted, err)
 		return worker.DiffusionDelivery{}, builderclient.Retryable(err)
 	}
 	file, err := g.d.cfg.Service.File(ctx, task.TaskID)
@@ -978,7 +1019,7 @@ func (g diffusionGenerator) GenerateDiffusion(ctx context.Context, task worker.D
 			room.Resize(id, auditMaterialEnvelopeBound(uint64(len(task.Input))+uint64(len(file))+generated.OpeningSizeBytes))
 		}
 	}
-	g.d.parkVideoAtDelivery(ctx, record)
+	g.d.startMaterialSave(ctx, record)
 	return worker.DiffusionDelivery{
 		File: generated.File, MediaType: generated.MediaType, AnchorRoot: generated.AnchorRoot, FilePath: generated.FilePath,
 		OpeningHash: generated.OpeningHash, OpeningSizeBytes: generated.OpeningSizeBytes,
@@ -2034,6 +2075,7 @@ func (d *DiffusionWorker) ServeData(ctx context.Context, listen string) error {
 
 // Run watches the audits of the recorded tasks until ctx ends.
 func (d *DiffusionWorker) Run(ctx context.Context) error {
+	defer d.CloseEngineGate()
 	var wg sync.WaitGroup
 	if d.isMM7Loopback() {
 		wg.Add(1)
@@ -2154,6 +2196,7 @@ func (d *DiffusionWorker) stepTask(ctx context.Context, record diffusionTaskReco
 	if record.PendingDelete {
 		return d.forgetWithContext(ctx, record, nonEmpty(record.DeleteWhy, "pending delete retry"))
 	}
+	d.retryMaterialSave(record)
 	// The chain draws anchor audits only for tasks outside the V1 protocol. A
 	// task is asked about after a read found no audit, and skips the read only
 	// once the chain has said it is V1; every other task is read on each pass,
@@ -2386,6 +2429,7 @@ func (d *DiffusionWorker) forgetWithContext(ctx context.Context, record diffusio
 	if err := d.tasks.remove(record.TaskID); err != nil {
 		return err
 	}
+	d.saves.settled(record.TaskID)
 	d.pruneFinalizedPrivateCASLoRAs(record.PrivateCASLoras)
 	d.SweepExpiredPrivateCASLoRAs(0)
 	d.log.Info("diffusion task record dropped", "task_id", record.TaskID, "why", why)

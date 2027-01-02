@@ -14,7 +14,21 @@ func TestSendPendingSyncsDeferredWritesBeforeSending(t *testing.T) {
 	var mu sync.Mutex
 	var pendingAtSend []bool
 	var st *store.Store
-	h := startPrepared(t, nil, func(s *Session) {
+	ready := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(ready) }) }
+	defer unblock()
+
+	h := startPrepared(t, func(cfg *Config) {
+		cfg.AuthNonce = func(ctx context.Context) (uint64, error) {
+			select {
+			case <-ready:
+				return 7, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}
+	}, func(s *Session) {
 		st = s.outbox.st
 		s.sendFrame = func(c *conn, f *rawFrame) error {
 			mu.Lock()
@@ -29,6 +43,7 @@ func TestSendPendingSyncsDeferredWritesBeforeSending(t *testing.T) {
 	if !st.SyncPending() {
 		t.Fatal("the deferred enqueue left nothing pending; the test proves nothing")
 	}
+	unblock()
 	c, _ := h.bind(t)
 	if f := c.recvSkippingKeepalive(); f.GetReject() == nil {
 		t.Fatalf("first business frame = %v, want the reject", f)

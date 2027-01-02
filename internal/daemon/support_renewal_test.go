@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/TrueOpen/cortex/internal/chainclient"
+	"github.com/TrueOpen/cortex/internal/modelregistry"
 )
 
 type renewalConfirmer struct {
@@ -178,6 +180,39 @@ func TestSupportRenewerRetriesAFailureOnTheNextTick(t *testing.T) {
 	renewer.RunOnce(context.Background())
 	if len(confirmer.calls) != 2 {
 		t.Fatalf("renewals = %v, want a retry on every tick after a failure", confirmer.calls)
+	}
+}
+
+// A service address that cannot pay does not send the same transaction on every tick.
+func TestSupportRenewerSpacesTriesItCannotPayFor(t *testing.T) {
+	testSpacedTries(t, fmt.Errorf("service address: %w", modelregistry.ErrSupportFeeRefused))
+}
+
+// Neither does one whose renewals run out of gas.
+func TestSupportRenewerSpacesTriesOutOfGas(t *testing.T) {
+	testSpacedTries(t, fmt.Errorf("service address: %w", modelregistry.ErrSupportOutOfGas))
+}
+
+func testSpacedTries(t *testing.T, failure error) {
+	t.Helper()
+	renewer, confirmer := renewalFixture(t, 1000, 900, nil)
+	now := time.Unix(1000, 0)
+	renewer.cfg.Now = func() time.Time { return now }
+	renewer.cfg.ResubmitAfter = time.Minute
+	confirmer.err = failure
+	reported := 0
+	renewer.cfg.OnFailure = func(string, error) { reported++ }
+
+	for range 3 {
+		renewer.RunOnce(context.Background())
+	}
+	if len(confirmer.calls) != 1 || reported != 1 {
+		t.Fatalf("%d renewals, %d reports; want one of each", len(confirmer.calls), reported)
+	}
+	now = now.Add(time.Minute)
+	renewer.RunOnce(context.Background())
+	if len(confirmer.calls) != 2 {
+		t.Fatalf("%d renewals, want another one after the pause", len(confirmer.calls))
 	}
 }
 

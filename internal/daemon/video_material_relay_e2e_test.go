@@ -377,6 +377,7 @@ func TestRestartedVideoNodeDeliversPersistedMaterialThroughOutboundRelay(t *test
 	}); err != nil {
 		t.Fatalf("GenerateDiffusion: %v", err)
 	}
+	dw1.saves.saving.Wait()
 	if got, ok := plane1.keys.ParkedTask(taskIDBytes); !ok || got.Height != 100 {
 		t.Fatalf("video not parked at delivery: ok=%v %+v", ok, got)
 	}

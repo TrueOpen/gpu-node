@@ -98,6 +98,17 @@ func (c *KeeperABCIClient) MaterialRules(ctx context.Context) (lockRule, recheck
 	return v.GetMaterialLockRule(), v.GetRecheckUnpaidOrders(), nil
 }
 
+// MaxAuditLifecycleBlocks is the chain's verification.max_audit_lifecycle_blocks:
+// the longest time from the draw of a task to the end of its audit. Zero means
+// that the chain states none.
+func (c *KeeperABCIClient) MaxAuditLifecycleBlocks(ctx context.Context) (uint64, error) {
+	var response taskv1.QueryTaskParamsResponse
+	if err := c.query(ctx, taskQuery+"Params", 0, &taskv1.QueryTaskParamsRequest{}, &response); err != nil {
+		return 0, err
+	}
+	return response.GetParams().GetVerification().GetMaxAuditLifecycleBlocks(), nil
+}
+
 // BillingCheckFlag finds BillingCheckFieldName in m or one of its direct
 // sub-messages.
 func BillingCheckFlag(m proto.Message) (enabled, declared bool) {

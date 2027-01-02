@@ -33,6 +33,7 @@ const (
 	variantKeepalive             variant = 18
 	variantDispatchRecord        variant = 23 // only on a stream that declared it; this node does not
 	variantInputPending          variant = 24 // not retained: SendInputPending
+	variantSessionNotice         variant = 25 // only on a stream that declared it; this node does not
 )
 
 // Frame field numbers outside the oneof.

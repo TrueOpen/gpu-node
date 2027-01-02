@@ -36,6 +36,9 @@ import (
 // the chain nor the Builders count), anything else with the accept. The bytes
 // read are kept for the accepted path, which then needs no second transfer.
 //
+// An offer that carries the input (DispatchOfferV1.inline_input, within
+// InlineMediaInputMaxBytes) skips the read and goes straight to the check.
+//
 // The check never costs the order its answer: when the Builder does not serve
 // the read (a Builder without it refuses it), the input does not arrive, or
 // the service cannot answer before OfferInputAnswerMargin is left of the
@@ -188,7 +191,11 @@ func (d *Dispatcher) startOfferInputCheck(ctx context.Context, enq DispatchEnque
 		return false, nil
 	}
 	stop := d.afterFunc(answerBy.Sub(now), func() {
-		d.finishOfferInputCheck(c, offerInputResult{why: "the input was not read and checked in time", input: attest.inline})
+		// Inline input is at hand, checked against the ticket, whether or not
+		// its content check is done: the accept may say so unless the input
+		// has to be stored first.
+		d.finishOfferInputCheck(c, offerInputResult{why: "the input was not read and checked in time", input: attest.inline,
+			held: attest.on && attest.inline != nil && !d.cfg.StoreInputBeforeAccept})
 	})
 	var stopPending func() bool
 	if attest.required && attest.inline == nil {
@@ -355,6 +362,7 @@ func (d *Dispatcher) finishOfferInputCheck(c *offerInputCheck, res offerInputRes
 	}
 	// The accept took the input (sendAccept); whatever is left goes.
 	d.forgetOfferInputCheck(c.ticketHash, c)
+	d.settleEarlyInfer(c.ticketHash)
 }
 
 // offerInputPending reports an input still missing shortly before answer_by_ms.
@@ -413,7 +421,7 @@ func (d *Dispatcher) answerOfferInputCheck(ctx context.Context, c *offerInputChe
 	} else {
 		d.cfg.Logger.Info("offer-stage input check passed", "builder", rec.Builder, "ticket", rec.TicketHash.String(), "elapsed_ms", elapsed)
 	}
-	if c.attest.inline != nil && !res.held {
+	if c.attest.inline != nil && !res.stored {
 		d.putInlineInput(rec.TicketHash, c.attest.inline)
 		defer d.dropInlineInput(rec.TicketHash)
 	}

@@ -224,6 +224,24 @@ self_rescue:
   max_fee_amount: 1000000
 challenge_verifier:
   enabled: false
+# The V1 audit material of this Worker (README, "Audit material"). Uncomment the
+# block with your own key directory and endpoint to turn it on.
+# audit_material:
+#   enabled: true
+#   key_dir: /mnt/trueopen-ramfs/audit-keys
+#   key_service_listen: 0.0.0.0:9443
+#   key_service_endpoint: https://node.example:9443
+#   # How long material is kept at most. Not below the chain's
+#   # verification.max_audit_lifecycle_blocks: the node does not start then.
+#   lifecycle_cap_blocks: 275000
+#   # Write the material of an image or speech order to disk as soon as it is
+#   # generated, beside the delivery, and log the time it took. Off by default;
+#   # true is the recommended value.
+#   save_at_delivery: false
+#   # Hold the end of the file and the receipt back until the material is on disk.
+#   # Off by default; look at the times of save_at_delivery first.
+#   save_before_delivery: false
+
 # Phase 1 direct dispatch (ADR-0038; cortex 详细设计 §4.2.0, §15). Real mode
 # refuses to start without it. Nothing here names an address: each Builder's
 # endpoint and TLS pin come from its on-chain service descriptor only.
@@ -264,14 +282,22 @@ dispatch:
   # accepts first and checks after, as before.
   # offer_input_check_off: false
   # The node sends output to the dispatching Builder before the order's record
-  # is on chain, up to a bound: 16 text orders or 2 image, video or speech
-  # orders per Builder (32 and 4 over all Builders), or 1% of what settled for
+  # is on chain, up to a bound: 16 text orders per Builder and 32 over all
+  # Builders, and image, video and speech orders worth 0.02 USDC in all per
+  # Builder and 0.04 USDC over all Builders (an order counts with its max_fee, or
+  # with its price if that is more); or 1% of what settled for
   # this node in the last 24 hours when that is more. Above it an order is
   # still accepted and generated, and its output is sent once the chain has
   # recorded it (a few blocks later). Records that never land count against
-  # their Builder until later ones land on time and are paid, or days pass.
-  # true turns the bound off.
+  # their Builder until later ones land on time and are paid; for text orders
+  # also until days pass. true turns the bound off.
   # unrecorded_delivery_limit_off: false
+  # The amounts of that bound, in atomic units of the fee denom, and the share in
+  # basis points. Absent or 0: the values shown. A media order worth more than the
+  # amount is sent after its record, unless the share covers it.
+  # unrecorded_media_max_fee: 20000
+  # unrecorded_media_max_fee_total: 40000
+  # unrecorded_income_share_bps: 100
   # Largest text order input (bytes) this node takes inline in a dispatch
   # offer, so the order starts without a separate input read. Absent or 0: off
   # (the node declares nothing; Builders send offers as before). 262144
@@ -280,6 +306,15 @@ dispatch:
   # Builder sends inline input only to nodes that set it. Frames stay within
   # the stream's 1 MiB bound either way.
   # inline_input_max_bytes: 262144
+  # The same for image, video and speech orders, declared on its own. Absent or
+  # 0: off (the input is read from the Builder before the accept, as before).
+  # 65536 (64 KiB) is the recommended value, 524288 the protocol ceiling. The
+  # input is checked before the accept either way.
+  # inline_media_input_max_bytes: 65536
+  # Ask the engine for an inline text order as soon as it has passed every
+  # check and holds its slot, beside the accept and input writes; nothing of
+  # the answer leaves the node until all of that is done. Off by default.
+  # early_text_inference: false
   # How many blocks the issue_height of a dispatch ticket may be from this
   # node's own height. 0 means the default, 50.
   # issue_height_tolerance_blocks: 50

@@ -166,8 +166,9 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 		return d.reject(ctx, enq, rec, t, ev.nonce, ev.verdict)
 	}
 	inline := d.usableInlineInput(offer, so.GetOrder())
-	if ev.diffusion != "" {
-		inline = nil // an image, video or speech order: its input is read and checked as before
+	media := ev.diffusion != ""
+	if media != dispatch.InlineMediaInputTaskType(uint32(so.GetOrder().GetTaskType())) {
+		inline = nil // the Profile and the order disagree on the kind: the input is read as before
 	}
 	if len(inline) > 0 {
 		// Inline input is checked against the ticket's and the order's
@@ -175,7 +176,9 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 		// or a slot taken; a mismatch is refused INVALID_TICKET and never
 		// reaches the engine.
 		// Under input attestation such input has not arrived.
-		if err := dispatch.VerifyInlineOfferInput(inline, rec.InputSizeBytes, rec.InputHash[:]); err != nil && ev.attest.on {
+		err := dispatch.VerifyInlineOfferInput(inline, rec.InputSizeBytes, rec.InputHash[:])
+		d.inlineOffers.note(uint32(so.GetOrder().GetTaskType()), err == nil)
+		if err != nil && ev.attest.on {
 			d.cfg.Logger.Warn("inline offer input not used: it does not match the ticket", "builder", builder, "ticket", ticket.String(), "err", err)
 			inline = nil
 		} else if err != nil {
@@ -183,8 +186,10 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 			v.builderSide = true
 			return d.reject(ctx, enq, rec, t, ev.nonce, v)
 		}
-		if v := mediaInputRefusal(inline); v != nil {
-			return d.reject(ctx, enq, rec, t, ev.nonce, v)
+		if !media { // the input of a media order has its own check (offerInputCheck)
+			if v := mediaInputRefusal(inline); v != nil {
+				return d.reject(ctx, enq, rec, t, ev.nonce, v)
+			}
 		}
 	}
 	// W3: only a round that passed every check replaces an older one, and
@@ -267,14 +272,24 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 			return d.reject(ctx, enq, rec, t, ev.nonce, refuse(reasonNoCapacity, classMaterialRoom, "%v", rerr))
 		}
 	}
-	if len(inline) > 0 && ev.attest.on && !d.cfg.StoreInputBeforeAccept {
+	if len(inline) > 0 && !media {
+		// Every check has passed and the slot is held. Nothing the engine
+		// answers leaves the node before the writes below are durable
+		// (early_infer.go).
+		d.beginEarlyInfer(rec, inline)
+		defer d.settleEarlyInfer(ticket)
+	}
+	// The accept may say input_held for input at hand that is stored behind it.
+	heldInline := len(inline) > 0 && ev.attest.on && !d.cfg.StoreInputBeforeAccept
+	if heldInline && !media {
 		d.putInlineInput(ticket, inline)
 		defer d.dropInlineInput(ticket)
 		return d.accept(ctx, enq, rec, t, ev.nonce, true)
 	}
-	if ev.diffusion != "" || ev.attest.on {
-		// Inline input that is stored before the accept goes this way too, so
-		// its file writes hold up no other offer.
+	if media || ev.attest.on {
+		// Inline input of a media order is checked here instead of being read
+		// first. Inline input that is stored before the accept goes this way
+		// too, so its file writes hold up no other offer.
 		ev.attest.inline = inline
 		// The input is read and checked first; the answer follows the check
 		// (offerInputCheck), the lease held meanwhile. It runs on its own and
@@ -293,6 +308,13 @@ func (d *Dispatcher) HandleOffer(ctx context.Context, builder string, offer *nex
 			}
 			return err
 		}
+	}
+	if heldInline {
+		// A media order with no time left for the check: its input is at hand,
+		// and is checked when the request is built.
+		d.putInlineInput(ticket, inline)
+		defer d.dropInlineInput(ticket)
+		return d.accept(ctx, enq, rec, t, ev.nonce, true)
 	}
 	if ev.attest.required {
 		v := inputNotReceived("no time is left to read the order input")
@@ -314,13 +336,19 @@ func inputNotReceived(why string) *verdict {
 	return v
 }
 
+// inlineInputLimit is the largest inline_input this node uses for an order of
+// taskType: InlineInputMaxBytes for a text order, InlineMediaInputMaxBytes for
+// an image, video or speech order, 0 (none) for any other.
+func (d *Dispatcher) inlineInputLimit(taskType uint32) uint64 {
+	return dispatch.InlineOfferInputBound(taskType, d.cfg.InlineInputMaxBytes, d.cfg.InlineMediaInputMaxBytes)
+}
+
 // usableInlineInput is the offer's inline_input when this node uses it: inline
-// input is on (InlineInputMaxBytes > 0), the bytes are within that bound, and
-// the order is a text order (wire dispatch.InlineInputTaskType). Otherwise it
-// is nil and the offer is handled as one without inline input: the input is
-// read from the Builder after the accept. A Builder that sends inline input
-// this node did not declare, above what it declared or for another kind of
-// order breaks the contract; not using the bytes costs this node nothing
+// input is on for the kind of order (inlineInputLimit) and the bytes are within
+// that bound. Otherwise it is nil and the offer is handled as one without
+// inline input: the input is read from the Builder. A Builder that sends inline
+// input this node did not declare, above what it declared or for another kind
+// of order breaks the contract; not using the bytes costs this node nothing
 // (the frame was within the one frame bound either way), where a reject
 // would count against it.
 func (d *Dispatcher) usableInlineInput(offer *nexusv1.DispatchOfferV1, o *taskv1.TaskOrderV3) []byte {
@@ -328,10 +356,11 @@ func (d *Dispatcher) usableInlineInput(offer *nexusv1.DispatchOfferV1, o *taskv1
 	if len(inline) == 0 {
 		return nil
 	}
-	limit := d.cfg.InlineInputMaxBytes
-	if limit == 0 || uint64(len(inline)) > limit || !dispatch.InlineInputTaskType(uint32(o.GetTaskType())) {
-		d.cfg.Logger.Warn("inline offer input not used: it is off here, above this node's bound, or not a text order; the input is read after the accept",
-			"inline_bytes", len(inline), "inline_input_max_bytes", limit, "task_type", uint32(o.GetTaskType()))
+	taskType := uint32(o.GetTaskType())
+	if limit := d.inlineInputLimit(taskType); uint64(len(inline)) > limit {
+		d.inlineOffers.note(taskType, false)
+		d.cfg.Logger.Warn("inline offer input not used: it is off here for this kind of order, or above this node's bound; the input is read from the Builder",
+			"inline_bytes", len(inline), "max_bytes", limit, "task_type", taskType)
 		return nil
 	}
 	return inline

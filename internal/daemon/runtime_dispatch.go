@@ -196,5 +196,6 @@ func newRuntimeDispatchStreams(cfg config.Config, r *Runtime) (*DispatchStreams,
 		Endpoints: r.BuilderEndpoints, Members: members, HTTP: builderclient.NewDispatchStreamHTTPClient(),
 		Downgrade: cfg.Nexus.DowngradeDescriptorTLS, Keys: keys, Sign: r.DispatchSigner(),
 		Height: r.ChainTipHeight, Store: r.Store, InlineInputMaxBytes: cfg.Dispatch.InlineInputMaxBytes,
+		InlineMediaInputMaxBytes: cfg.Dispatch.InlineMediaInputMaxBytes,
 	})
 }

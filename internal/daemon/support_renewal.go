@@ -7,7 +7,9 @@ import (
 	"math"
 	"time"
 
+	"github.com/TrueOpen/cortex/internal/chainclient"
 	"github.com/TrueOpen/cortex/internal/config"
+	"github.com/TrueOpen/cortex/internal/modelregistry"
 	"github.com/TrueOpen/cortex/internal/v1verify"
 )
 
@@ -26,9 +28,9 @@ import (
 // the rest of it as retry budget.
 type SupportRenewer struct {
 	cfg SupportRenewerConfig
-	// submittedAt is when the last successful submission was made while support
-	// still reads stale; zero once the chain shows support fresh. Only Run's
-	// goroutine touches it.
+	// submittedAt is when the last submission succeeded, or was refused for its
+	// fee, while support still reads stale; zero once the chain shows support
+	// fresh. Only Run's goroutine touches it.
 	submittedAt time.Time
 	// withdrawnAt spaces the withdrawals of support for models this node
 	// cannot judge, per model.
@@ -214,8 +216,15 @@ func (r *SupportRenewer) RunOnce(ctx context.Context) (settled bool) {
 			// The last submission has not shown on chain yet.
 			return false
 		}
+		if r.waitForClosedPool(ctx, profiles, skip, height, params) {
+			return false
+		}
 		if err := r.cfg.Confirmer.RenewDailySupport(ctx, profile.ModelID); err != nil {
 			r.report(profile.ModelID, fmt.Errorf("renew daily support: %w", err))
+			if errors.Is(err, modelregistry.ErrSupportFeeRefused) || errors.Is(err, modelregistry.ErrSupportOutOfGas) {
+				// Neither money nor a cheaper block comes between two ticks: spaced like a submission.
+				r.submittedAt = now
+			}
 			return false
 		}
 		r.submittedAt = now
@@ -226,6 +235,41 @@ func (r *SupportRenewer) RunOnce(ctx context.Context) (settled bool) {
 	}
 	r.submittedAt = time.Time{}
 	return settled
+}
+
+// supportInclusionBlocks is how many blocks before the candidate pool opens a renewal is held
+// back: it runs in a block a little later than it is sent.
+const supportInclusionBlocks = 5
+
+// waitForClosedPool reports whether a renewal is better sent a little later. While a candidate
+// pool is open the chain writes the node's rows there again for every model renewed, which takes
+// many times the gas. It goes by the height alone, so a restart or a halt of the chain changes
+// nothing, and never waits when the support of a model would have less than a whole epoch left
+// afterwards, or when any of this cannot be read.
+func (r *SupportRenewer) waitForClosedPool(ctx context.Context, profiles []config.ModelProfileRef, skip map[string]bool, height uint64, params chainclient.ParamsSnapshot) bool {
+	length, lead := params.EpochLengthBlocks.Uint64(), params.CandidatePoolBuildLeadBlocks.Uint64()
+	if length <= supportInclusionBlocks+1 || lead >= length-supportInclusionBlocks-1 {
+		return false // there is hardly a block without an open pool
+	}
+	next := height + 1
+	if at := next % length; at != 0 && at < length-lead-supportInclusionBlocks {
+		return false
+	}
+	for _, profile := range profiles {
+		if skip[profile.ModelID] {
+			continue
+		}
+		support, err := r.cfg.Keeper.ModelSupport(ctx, r.cfg.Identity.OperatorAddress, profile.ModelID)
+		if err != nil {
+			return false
+		}
+		// The pool closes in the epoch after that of height at the latest. Support ends when the
+		// epoch freshUntil begins.
+		if freshUntil := support.SupportFreshUntilEpoch.Uint64(); support.DeclaredSupport && freshUntil < height/length+3 {
+			return false
+		}
+	}
+	return true
 }
 
 // withdrawUnjudgeable asks Judge about every configured model and returns

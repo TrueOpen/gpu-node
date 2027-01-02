@@ -945,8 +945,12 @@ with the values to publish. Under `material_lock_rule` 1 it also takes no
 new orders until they match; a different `protocol_version` alone stops them only
 while `recheck_unpaid_orders` is not 0.
 
-`audit_material.lifecycle_cap_blocks` must be at least 194,475 (default
-195,000); the node does not start with less.
+`audit_material.lifecycle_cap_blocks` (default 195,000) must be at least 194,475
+and at least the chain's `verification.max_audit_lifecycle_blocks`; the node does
+not start with less. Set 275000 for a chain whose Verifiers may wait six hours for
+a seat. When the chain raises its limit under a running node, the node logs an
+alarm and keeps material as long as the chain asks for; raise the setting before
+the next restart.
 
 `key_service_listen` is the local address the node binds, `key_service_endpoint`
 the one others connect to. Behind a port mapping or a proxy that passes TLS
@@ -971,7 +975,16 @@ until the chain says that it is no longer needed:
 
 - Text orders: `cortexctl evidence cleanup` leaves the evidence of such an order.
 - Image and speech orders: the bundle is encrypted and written to
-  `<disk_copy_dir>/parked`, and then the staged files are released. This needs
+  `<disk_copy_dir>/parked` after the draw, and then the staged files are released.
+  With `audit_material.save_at_delivery: true` (default false, true is the
+  recommended value; any other value counts as false) the bundle of every order is
+  written at delivery already, beside the upload, and `audit material saved` in the
+  log says how long it took (`took_ms`). The delivery does not wait for that write,
+  and a write that fails is tried again after the draw. With
+  `audit_material.save_before_delivery: true` (default false; any other value
+  counts as false) the end of the file and the receipt go out only once the bundle
+  of an image, speech or video order is on disk, and a disk that is slow or takes
+  no writes stops new orders. This needs
   the disk copy described below. Without it the node logs an alarm, and such an
   order is refunded to the user if it is audited. The node pauses taking new
   orders (both on the standing handraise and when answering offers) when a write

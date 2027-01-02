@@ -276,6 +276,7 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 	if reconcile <= 0 {
 		reconcile = defaultAuditMaterialReconcile
 	}
+	go p.probeDiskLoop(ctx)
 	pollTicker, reconcileTicker := time.NewTicker(poll), time.NewTicker(reconcile)
 	defer pollTicker.Stop()
 	defer reconcileTicker.Stop()
@@ -298,6 +299,25 @@ func (p *AuditMaterialPlane) Run(ctx context.Context) error {
 		case <-reconcileTicker.C:
 			p.reconcile(ctx)
 		}
+	}
+}
+
+// checkLifecycleCap tells on every pass that the chain's longest audit has become
+// longer than this node's cap. Nothing is dropped for it (auditmat's pastCap), but
+// the node does not start again with this setting.
+func (p *AuditMaterialPlane) checkLifecycleCap(ctx context.Context) {
+	chain, err := auditMaterialChain{keeper: p.cfg.Keeper}.MaxAuditLifecycleBlocks(ctx)
+	if err != nil {
+		p.log.Warn("audit material: the chain's longest audit is not known", "error", err)
+		return
+	}
+	own := p.cfg.LifecycleCap
+	if own == 0 {
+		own = auditmat.DefaultLifecycleCapBlocks
+	}
+	if own < chain {
+		p.log.Error("ALARM: audit_material.lifecycle_cap_blocks is below the chain's max_audit_lifecycle_blocks; material is kept as long as the chain asks for, and this node will not start again until it is raised",
+			"lifecycle_cap_blocks", own, "max_audit_lifecycle_blocks", chain)
 	}
 }
 
@@ -398,6 +418,7 @@ func (p *AuditMaterialPlane) driveOne(ctx context.Context, task auditmat.TaskRef
 // the watch set is advanced here directly.
 func (p *AuditMaterialPlane) reconcile(ctx context.Context) {
 	p.keys.RetryDisk()
+	p.checkLifecycleCap(ctx)
 	// Room held for orders whose draw has passed unsampled goes back (N5).
 	p.expireRoom(ctx)
 	tasks, err := p.keys.Tasks()
