@@ -779,6 +779,15 @@ type DispatchConfig struct {
 	// frame bound of the stream (1 MiB). Inline input that is above this
 	// bound, or that comes with another kind of order, is not used.
 	InlineInputMaxBytes uint64 `yaml:"inline_input_max_bytes"`
+	// InlineMediaInputMaxBytes is the same for image, video and speech orders
+	// (IMAGE_GENERATION, VIDEO_GENERATION, SPEECH_GENERATION). It is declared
+	// to the Builders on its own, and neither setting depends on the other.
+	// 0, the default, takes none: the input of such an order is read from the
+	// Builder before the accept, as before. The recommended value is 65536
+	// (64 KiB); the protocol ceiling is 524288. The input is checked the same
+	// way wherever it came from, and the generation starts only once it is
+	// stored.
+	InlineMediaInputMaxBytes uint64 `yaml:"inline_media_input_max_bytes"`
 	// AsyncInlineInputCommit commits an inline offer's input on its own
 	// goroutine once the accept is on the stream, so the stream loop takes the
 	// next offer without waiting for the input's file and WAL syncs. Off by
@@ -1154,6 +1163,9 @@ func (c *Config) dispatchProblems() []string {
 	}
 	if d.InlineInputMaxBytes > dispatch.MaxInlineInputBytes {
 		problems = append(problems, fmt.Sprintf("dispatch.inline_input_max_bytes must not exceed %d (the protocol ceiling of inline offer input); 0 turns it off", dispatch.MaxInlineInputBytes))
+	}
+	if d.InlineMediaInputMaxBytes > dispatch.MaxInlineInputBytes {
+		problems = append(problems, fmt.Sprintf("dispatch.inline_media_input_max_bytes must not exceed %d (the protocol ceiling of inline offer input); 0 turns it off", dispatch.MaxInlineInputBytes))
 	}
 	if s.ReconnectMaxMS != 0 && s.ReconnectMinMS > s.ReconnectMaxMS {
 		problems = append(problems, "dispatch.stream.reconnect_min_ms must not exceed dispatch.stream.reconnect_max_ms")

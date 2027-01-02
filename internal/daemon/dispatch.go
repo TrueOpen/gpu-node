@@ -250,10 +250,15 @@ type DispatcherConfig struct {
 	OfferInputCheckOff bool
 	// InlineInputMaxBytes is the largest DispatchOfferV1.inline_input this
 	// node uses (config dispatch.inline_input_max_bytes); 0 uses none. It is
-	// the bound the node's streams declare to their Builders. Inline input of
-	// an order that is not a text order, or above the bound, is not used: the
-	// input is then read after the accept, as before.
+	// the bound the node's streams declare to their Builders for text orders.
+	// Inline input above the bound is not used: the input is then read after
+	// the accept, as before.
 	InlineInputMaxBytes uint64
+	// InlineMediaInputMaxBytes is the same bound for image, video and speech
+	// orders (config dispatch.inline_media_input_max_bytes), declared on its
+	// own; 0 uses none. Inline input above it is read before the accept
+	// (offerInputCheck), as before.
+	InlineMediaInputMaxBytes uint64
 	// AsyncInlineInputCommit commits an inline offer's input on its own
 	// goroutine after the accept is on the stream (commitInlineInputAsync)
 	// instead of on the stream loop. The zero value keeps the input commit on
@@ -352,12 +357,14 @@ type Dispatcher struct {
 
 	// offerMu guards offerChecks (the offer-stage input reads in flight by
 	// ticket) and inlineInputs (verified inline_input payloads staged between
-	// HandleOffer and sendAccept, each at most InlineInputMaxBytes and dropped
-	// when HandleOffer returns); afterFunc runs a function after a delay and
-	// returns its stop (time.AfterFunc; tests replace it).
+	// HandleOffer, or the offer-stage check, and sendAccept, each within the
+	// node's inline bound and dropped once the offer is answered); afterFunc
+	// runs a function after a delay and returns its stop (time.AfterFunc; tests
+	// replace it).
 	offerMu      sync.Mutex
 	offerChecks  map[layout.StoredHash]*offerInputCheck
 	inlineInputs map[layout.StoredHash][]byte
+	inlineOffers inlineOfferCounter
 	// inputCommits are the tickets whose inline input is being committed off
 	// the stream loop (commitInlineInputAsync), guarded by offerMu; the sweep
 	// and a redelivered offer leave them alone. inputCommitWG counts them.
@@ -478,6 +485,9 @@ func NewDispatcher(ctx context.Context, cfg DispatcherConfig) (*Dispatcher, erro
 	}
 	if err := d.recoverAnchorSlots(ctx); err != nil {
 		return nil, err
+	}
+	if g, ok := any(cfg.Diffusion).(intakeGated); ok && cfg.Diffusion != nil {
+		g.GateIntake(d.gateIntake)
 	}
 	return d, nil
 }
@@ -627,8 +637,8 @@ func (d *Dispatcher) release(ctx context.Context, rec layout.DispatchRecord, sta
 // releaseWith is release that also applies set to the record in the state
 // write.
 func (d *Dispatcher) releaseWith(ctx context.Context, rec layout.DispatchRecord, state layout.DispatchState, why string, set func(*layout.DispatchRecord)) error {
-	if err := d.cfg.Infer.StopDispatchedInfer(ctx, rec.TaskHash, rec.TicketHash); err != nil {
-		return builderclient.Retryable(fmt.Errorf("stop inference: %w", err))
+	if err := d.stopInfer(ctx, rec); err != nil {
+		return err
 	}
 	if err := d.releaseLease(ctx, rec.TicketHash); err != nil {
 		return err

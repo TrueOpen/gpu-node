@@ -1050,3 +1050,121 @@ func TestMM7SpeechV1HubRegistryFormCompatibility(t *testing.T) {
 		t.Fatal("expected phonemes to be rejected on mm7-speech-v1")
 	}
 }
+
+func TestMM7EngineStateUncertainClassification(t *testing.T) {
+	reg, err := ParseRegistry([]byte(`{
+		"format":"ivc-registry-1",
+		"env_class_id":"` + strings.Repeat("77", 32) + `",
+		"models":{
+			"m":{
+				"kind":"image",
+				"calls_per_step":1,
+				"guidance_milli_min":1000,
+				"guidance_milli_max":20000,
+				"specs":[{"width":256,"height":256,"frames":null,"steps":4,"batch_cap":1,"n":1,"work_units":200}]
+			}
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{
+		Model:     "m",
+		RequestID: strings.Repeat("ab", 32),
+		Prompt:    "hello",
+		Width:     256,
+		Height:    256,
+		Steps:     4,
+		Guidance:  7.0,
+		Seed:      1,
+	}
+
+	var mode atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		curMode, _ := mode.Load().(string)
+		switch curMode {
+		case "504_request_timeout":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte(`{"error":{"code":"request_timeout","message":"Image generation timed out"}}`))
+		case "499_client_disconnected":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(499)
+			_, _ = w.Write([]byte(`{"error":{"code":"client_disconnected","message":"client disconnected"}}`))
+		case "503_worker_hung":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"worker_hung","message":"worker thread hung"}}`))
+		case "503_verify_backlog":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"verify_backlog_high","message":"verify backlog"}}`))
+		case "408_body_timeout":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusRequestTimeout)
+			_, _ = w.Write([]byte(`{"error":{"code":"body_read_timeout","message":"request body read timeout"}}`))
+		case "429_queue_full":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":"queue_full","message":"queue full"}}`))
+		case "500_internal":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"code":"internal_error","message":"boom"}}`))
+		case "200_over_limit":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(bytes.Repeat([]byte("x"), 6000))
+		case "200_truncated_body":
+			w.Header().Set("Content-Length", "512")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("short"))
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, hErr := hj.Hijack(); hErr == nil {
+					_ = conn.Close()
+				}
+			}
+		case "drop_before_status":
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, hErr := hj.Hijack(); hErr == nil {
+					_ = conn.Close()
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	client := &MM7LoopbackClient{
+		BaseURL:                        srv.URL,
+		Secret:                         "0123456789abcdef0123456789abcdef",
+		MaxFileBytes:                   512,
+		AllowInsecurePlainHTTPForTests: true,
+	}
+
+	for _, tc := range []struct {
+		mode          string
+		wantUncertain bool
+	}{
+		{mode: "504_request_timeout", wantUncertain: true},
+		{mode: "499_client_disconnected", wantUncertain: true},
+		{mode: "503_worker_hung", wantUncertain: true},
+		{mode: "drop_before_status", wantUncertain: true},
+		{mode: "503_verify_backlog", wantUncertain: false},
+		{mode: "408_body_timeout", wantUncertain: false},
+		{mode: "429_queue_full", wantUncertain: false},
+		{mode: "500_internal", wantUncertain: false},
+		{mode: "200_over_limit", wantUncertain: false},
+		{mode: "200_truncated_body", wantUncertain: false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			mode.Store(tc.mode)
+			_, gErr := client.GenerateWithInput(context.Background(), reg, req, []byte(`{"prompt":"hello"}`), ImageGeneration, 2*time.Second)
+			if gErr == nil {
+				t.Fatalf("%s unexpectedly succeeded", tc.mode)
+			}
+			if got := IsMM7EngineStateUncertain(gErr); got != tc.wantUncertain {
+				t.Fatalf("%s: IsMM7EngineStateUncertain(%v) = %v, want %v", tc.mode, gErr, got, tc.wantUncertain)
+			}
+		})
+	}
+}

@@ -758,21 +758,28 @@ func (g diffusionGenerator) generateMM7Loopback(
 		"infer_deadline_height", recorded,
 		"timeout", timeout,
 	)
-	generated, err := client.GenerateWithInput(ctx, d.cfg.Registry, request, task.Input, kind, timeout)
-	if err != nil && isMM7ConflictError(err) && errors.Is(recErr, os.ErrNotExist) {
+	engineCtx, stopDeadline, cancelEngine := d.newEngineRequestContext(ctx)
+	generated, err := client.GenerateWithInput(engineCtx, d.cfg.Registry, request, task.Input, kind, timeout)
+	if err != nil && isMM7ConflictError(err) && errors.Is(recErr, os.ErrNotExist) && !isOrderWithdrawn(ctx) {
 		// R3-8 H-3: A 409 before any local commitment/receipt is recorded means a
 		// stale uncommitted stage exists on the worker. Delete the stale stage and
 		// retry once; a 409 is NEVER a permanent refusal.
 		d.log.Warn("mm7 worker returned 409 before receipt signing; deleting stale stage and retrying once",
 			"task_id", request.RequestID, "model", request.Model, "error", err)
-		_, _ = client.DestroyStage(ctx, request.RequestID)
-		generated, err = client.GenerateWithInput(ctx, d.cfg.Registry, request, task.Input, kind, timeout)
+		_, _ = client.DestroyStage(engineCtx, request.RequestID)
+		generated, err = client.GenerateWithInput(engineCtx, d.cfg.Registry, request, task.Input, kind, timeout)
+	}
+	cancelEngine()
+	if isOrderWithdrawn(ctx) {
+		d.afterWithdrawnMM7Order(ctx, client, request.RequestID, request.Model, errors.Is(recErr, os.ErrNotExist), stopDeadline(), err)
+		return worker.DiffusionDelivery{}, ctx.Err()
 	}
 	if err != nil {
 		if errors.Is(err, imgvid.ErrMM7UntrustedEndpoint) || errors.Is(err, imgvid.ErrMM7RedirectRefused) || errors.Is(err, imgvid.ErrMM7SecretInvalid) {
 			return worker.DiffusionDelivery{}, err
 		}
 		if isMM7ConflictError(err) {
+			d.afterFailedMM7Order(ctx, client, request.RequestID, request.Model, false, err)
 			return worker.DiffusionDelivery{}, builderclient.Retryable(err)
 		}
 		if imgvid.IsServiceRefusal(err) || IsInputRefusal(err) {
@@ -799,6 +806,7 @@ func (g diffusionGenerator) generateMM7Loopback(
 			}
 			return worker.DiffusionDelivery{}, err
 		}
+		d.afterFailedMM7Order(ctx, client, request.RequestID, request.Model, errors.Is(recErr, os.ErrNotExist), err)
 		return worker.DiffusionDelivery{}, builderclient.Retryable(err)
 	}
 

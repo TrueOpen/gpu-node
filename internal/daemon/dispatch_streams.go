@@ -43,7 +43,10 @@ type DispatchStreamsConfig struct {
 	Logger             *slog.Logger
 	// InlineInputMaxBytes is dispatch.inline_input_max_bytes: what every
 	// stream declares to its Builder for inline offer input (0: nothing).
-	InlineInputMaxBytes uint64
+	// InlineMediaInputMaxBytes is dispatch.inline_media_input_max_bytes, the
+	// same for image, video and speech orders.
+	InlineInputMaxBytes      uint64
+	InlineMediaInputMaxBytes uint64
 }
 
 // DispatchStreams is one dispatchstream.Session per configured Builder, the
@@ -59,6 +62,7 @@ type DispatchStreams struct {
 	plane    atomic.Pointer[DispatchPlane]
 	mu       sync.Mutex
 	retired  map[string]bool
+	skipped  dispatchstream.SkippedFrames
 }
 
 func NewDispatchStreams(cfg DispatchStreamsConfig) (*DispatchStreams, error) {
@@ -99,7 +103,8 @@ func NewDispatchStreams(cfg DispatchStreamsConfig) (*DispatchStreams, error) {
 			Store: cfg.Store, Handler: s.router, KeepaliveEvery: cfg.Stream.Keepalive(), MaxMissed: cfg.Stream.MaxMissed,
 			HandlerTimeout: cfg.Stream.HandlerTimeout(), Backoff: streamBackoff(cfg.Stream.ReconnectMin(), cfg.Stream.ReconnectMax()),
 			Now: cfg.Now, Height: cfg.Height, OnBound: s.router.onBound, Logger: cfg.Logger,
-			InlineInputMaxBytes: cfg.InlineInputMaxBytes,
+			InlineInputMaxBytes: cfg.InlineInputMaxBytes, InlineMediaInputMaxBytes: cfg.InlineMediaInputMaxBytes,
+			Skipped: &s.skipped,
 		})
 		if err != nil {
 			return nil, err
@@ -136,6 +141,9 @@ func streamBackoff(minD, maxD time.Duration) func(int) time.Duration {
 
 // Fanout is the Verifier FrameSender and NoticeSender (S7).
 func (s *DispatchStreams) Fanout() *StreamFanout { return s.fanout }
+
+// Skipped counts the frames the streams skipped.
+func (s *DispatchStreams) Skipped() *dispatchstream.SkippedFrames { return &s.skipped }
 
 // Plane is the bound plane, or nil before NewDispatchPlane.
 func (s *DispatchStreams) Plane() *DispatchPlane { return s.plane.Load() }

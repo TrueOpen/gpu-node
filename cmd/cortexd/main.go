@@ -610,6 +610,16 @@ func nodeStateSource(rt *daemon.Runtime, health *observability.Health, tasks *da
 				}
 			}
 		}
+		if rt.Dispatch != nil {
+			skipped := rt.Dispatch.Skipped()
+			state.SkippedMessages = []observability.SkippedMessageRow{{Kind: "offer", Count: skipped.Offers()}, {Kind: "record_result", Count: skipped.RecordResults()},
+				{Kind: "session_notice", Count: skipped.SessionNotices()}}
+			c := rt.Dispatch.Plane().InlineOfferCounts()
+			state.InlineOfferInputs = []observability.InlineOfferInputRow{
+				{Kind: "text", Used: true, Count: c.TextUsed}, {Kind: "text", Count: c.TextUnused},
+				{Kind: "media", Used: true, Count: c.MediaUsed}, {Kind: "media", Count: c.MediaUnused},
+			}
+		}
 		if rt.Store != nil && rt.Dispatch != nil {
 			answers, err := layout.DispatchAnswerCounts(ctx, rt.Store)
 			if err != nil {
